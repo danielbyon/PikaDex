@@ -32,6 +32,30 @@ final class PipelineCoordinatorTests: XCTestCase {
     private var root: URL!
     private var crawlersRoot: URL!
 
+    func testProcessRunnerReturnsOrdinaryExitStatus() throws {
+        let status = try PipelineProcessRunner().run(
+            executable: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "exit 6"],
+            workingDirectory: nil
+        )
+
+        XCTAssertEqual(status, 6)
+    }
+
+    func testProcessRunnerClassifiesSignalTerminationAsInfrastructure() throws {
+        XCTAssertThrowsError(
+            try PipelineProcessRunner().run(
+                executable: URL(fileURLWithPath: "/bin/sh"),
+                arguments: ["-c", "kill -ABRT $$"],
+                workingDirectory: nil
+            )
+        ) { error in
+            guard case .infrastructure = error as? PipelineError else {
+                return XCTFail("Expected signal termination to remain infrastructure, got \(error)")
+            }
+        }
+    }
+
     override func setUpWithError() throws {
         fixtureRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("PikaDex Pipeline Coordinator Tests-\(UUID().uuidString)", isDirectory: true)
@@ -92,11 +116,11 @@ final class PipelineCoordinatorTests: XCTestCase {
             } else if executable.lastPathComponent == "DatabaseValidator" {
                 let reportPath = try XCTUnwrap(Self.value(after: "--report", in: arguments))
                 let summaryPath = try XCTUnwrap(Self.value(after: "--summary", in: arguments))
-                try Data("{\"status\":\"passed\"}".utf8).write(
+                try Data("{\"databaseRole\":\"candidate\",\"passed\":true,\"snapshotSchemaVersion\":2,\"modelFingerprint\":\"fixture\",\"semanticDigest\":\"fixture\",\"issues\":[],\"rowCounts\":{}}".utf8).write(
                     to: URL(fileURLWithPath: reportPath),
                     options: .atomic
                 )
-                try "status: passed\\n".write(
+                try "status: passed\n".write(
                     to: URL(fileURLWithPath: summaryPath),
                     atomically: true,
                     encoding: .utf8
@@ -194,6 +218,180 @@ final class PipelineCoordinatorTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(
             atPath: root.appendingPathComponent("Modules/PokedexCore/Resources/Database/Pokedex.sqlite").path
         ))
+    }
+
+    func testCachedCandidateValidationRunsCurrentPreflightAndValidatorWithoutLoader() throws {
+        let database = root.appendingPathComponent("cached/Pokedex.sqlite")
+        try Self.createSQLiteDatabase(at: database)
+        let originalBytes = try Data(contentsOf: database)
+        let tools = try makeTools()
+        let runner = makeSuccessfulRunner(statuses: [0])
+        let output = root.appendingPathComponent("build/cached-validation", isDirectory: true)
+        let options = try parseOptions(
+            [
+                "validate-cached",
+                "--database", database.path,
+                "--output-dir", output.path,
+                "--repository-root", root.path,
+            ],
+            currentDirectory: root
+        )
+
+        try PipelineCoordinator(processRunner: runner, toolDirectory: tools).run(options)
+
+        XCTAssertEqual(runner.invocations, ["DatabaseValidator"])
+        XCTAssertEqual(try Data(contentsOf: database), originalBytes)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: output.appendingPathComponent("reports/preflight.json").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: output.appendingPathComponent("reports/validation.json").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: output.appendingPathComponent("reports/cache-candidate-validation.json").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: URL(fileURLWithPath: database.path + "-wal").path))
+    }
+
+    func testCachedCandidateRejectsSidecarsBeforeDatabaseValidation() throws {
+        let database = root.appendingPathComponent("cached/Pokedex.sqlite")
+        try Self.createSQLiteDatabase(at: database)
+        try Data("unexpected WAL".utf8).write(to: URL(fileURLWithPath: database.path + "-wal"))
+        let tools = try makeTools()
+        let runner = makeSuccessfulRunner(statuses: [0])
+        let options = try parseOptions(
+            ["validate-cached", "--database", database.path, "--output-dir", root.appendingPathComponent("build/sidecar").path, "--repository-root", root.path],
+            currentDirectory: root
+        )
+
+        XCTAssertThrowsError(try PipelineCoordinator(processRunner: runner, toolDirectory: tools).run(options)) { error in
+            guard case .candidateRejected = error as? PipelineError else {
+                return XCTFail("Expected typed cached-candidate rejection, got \(error)")
+            }
+        }
+        XCTAssertTrue(runner.invocations.isEmpty)
+    }
+
+    func testCachedCandidateRejectsCorruptSQLiteBytes() throws {
+        let database = root.appendingPathComponent("cached/Pokedex.sqlite")
+        try FileManager.default.createDirectory(at: database.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not a SQLite database".utf8).write(to: database)
+        let tools = try makeTools()
+        let runner = ProcessRunner(statuses: [6])
+        let options = try parseOptions(
+            ["validate-cached", "--database", database.path, "--output-dir", root.appendingPathComponent("build/corrupt").path, "--repository-root", root.path],
+            currentDirectory: root
+        )
+
+        XCTAssertThrowsError(try PipelineCoordinator(processRunner: runner, toolDirectory: tools).run(options)) { error in
+            guard case .candidateRejected = error as? PipelineError else {
+                return XCTFail("Expected typed cached-candidate rejection, got \(error)")
+            }
+        }
+        XCTAssertEqual(runner.invocations, ["DatabaseValidator"])
+    }
+
+    func testCachedSQLiteIntegrityReportsCorruptCandidateSeparately() throws {
+        let database = root.appendingPathComponent("cached/corrupt.sqlite")
+        try FileManager.default.createDirectory(at: database.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not a SQLite database".utf8).write(to: database)
+
+        XCTAssertThrowsError(try SQLiteDatabase.verifyIntegrity(at: database, cacheCandidate: true)) { error in
+            guard case .candidateRejected = error as? PipelineError else {
+                return XCTFail("Expected corrupt SQLite bytes to be a candidate rejection, got \(error)")
+            }
+        }
+    }
+
+    func testCachedSQLiteOpenFailureRemainsInfrastructureFailure() throws {
+        let database = root.appendingPathComponent("missing.sqlite")
+
+        XCTAssertThrowsError(try SQLiteDatabase.verifyIntegrity(at: database, cacheCandidate: true)) { error in
+            guard case .infrastructure = error as? PipelineError else {
+                return XCTFail("Expected SQLite open failure to remain infrastructure, got \(error)")
+            }
+        }
+    }
+
+    func testCachedCandidatePathInspectionFailureIsInfrastructure() throws {
+        let parentFile = root.appendingPathComponent("not-a-directory")
+        try Data("file".utf8).write(to: parentFile)
+        let candidate = parentFile.appendingPathComponent("Pokedex.sqlite")
+
+        XCTAssertThrowsError(try SQLiteFileAccess.itemType(at: candidate, cacheCandidate: true)) { error in
+            guard let pipelineError = error as? PipelineError else {
+                return XCTFail("Unexpected error type: \(error)")
+            }
+            guard case .infrastructure = pipelineError else {
+                return XCTFail("Expected infrastructure failure, got \(pipelineError)")
+            }
+        }
+        XCTAssertThrowsError(try SQLiteFileAccess.itemType(at: candidate)) { error in
+            guard let pipelineError = error as? PipelineError else {
+                return XCTFail("Unexpected error type: \(error)")
+            }
+            guard case .generation = pipelineError else {
+                return XCTFail("Expected existing generation failure, got \(pipelineError)")
+            }
+        }
+    }
+
+    func testCachedCandidateSourceDriftRemainsAHardFailure() throws {
+        let database = root.appendingPathComponent("cached/Pokedex.sqlite")
+        try Self.createSQLiteDatabase(at: database)
+        try "changed input".write(to: root.appendingPathComponent("input.json"), atomically: true, encoding: .utf8)
+        let tools = try makeTools()
+        let runner = makeSuccessfulRunner(statuses: [0])
+        let options = try parseOptions(
+            ["validate-cached", "--database", database.path, "--output-dir", root.appendingPathComponent("build/drift").path, "--repository-root", root.path],
+            currentDirectory: root
+        )
+
+        XCTAssertThrowsError(try PipelineCoordinator(processRunner: runner, toolDirectory: tools).run(options)) { error in
+            guard case .inputDrift = error as? PipelineError else {
+                return XCTFail("Expected hard input-drift failure, got \(error)")
+            }
+        }
+        XCTAssertTrue(runner.invocations.isEmpty)
+    }
+
+    func testCachedValidatorInfrastructureFailureIsNotRecoverableRejection() throws {
+        let database = root.appendingPathComponent("cached/Pokedex.sqlite")
+        try Self.createSQLiteDatabase(at: database)
+        let tools = try makeTools()
+        let runner = ProcessRunner(statuses: [7])
+        let options = try parseOptions(
+            ["validate-cached", "--database", database.path, "--output-dir", root.appendingPathComponent("build/validator-failure").path, "--repository-root", root.path],
+            currentDirectory: root
+        )
+
+        XCTAssertThrowsError(try PipelineCoordinator(processRunner: runner, toolDirectory: tools).run(options)) { error in
+            guard case .infrastructure = error as? PipelineError else {
+                return XCTFail("Expected hard validator infrastructure failure, got \(error)")
+            }
+        }
+        XCTAssertEqual(runner.invocations, ["DatabaseValidator"])
+    }
+
+    func testCachedValidatorMutationIsRejectedInsteadOfBlessed() throws {
+        let database = root.appendingPathComponent("cached/Pokedex.sqlite")
+        try Self.createSQLiteDatabase(at: database)
+        let tools = try makeTools()
+        let runner = ProcessRunner(statuses: [0]) { executable, arguments, _, _ in
+            guard executable.lastPathComponent == "DatabaseValidator" else { return }
+            let reportPath = try XCTUnwrap(Self.value(after: "--report", in: arguments))
+            let summaryPath = try XCTUnwrap(Self.value(after: "--summary", in: arguments))
+            try Data("{\"databaseRole\":\"candidate\",\"passed\":true,\"snapshotSchemaVersion\":2,\"modelFingerprint\":\"fixture\",\"semanticDigest\":\"fixture\",\"issues\":[],\"rowCounts\":{}}".utf8).write(to: URL(fileURLWithPath: reportPath), options: .atomic)
+            try "status: passed\n".write(to: URL(fileURLWithPath: summaryPath), atomically: true, encoding: .utf8)
+            let handle = try FileHandle(forWritingTo: database)
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data("changed".utf8))
+            try handle.close()
+        }
+        let options = try parseOptions(
+            ["validate-cached", "--database", database.path, "--output-dir", root.appendingPathComponent("build/mutated").path, "--repository-root", root.path],
+            currentDirectory: root
+        )
+
+        XCTAssertThrowsError(try PipelineCoordinator(processRunner: runner, toolDirectory: tools).run(options)) { error in
+            guard case .candidateRejected = error as? PipelineError else {
+                return XCTFail("Expected mutation rejection, got \(error)")
+            }
+        }
     }
 
     func testVerifyRejectsNonzeroValidatorStatusEvenWhenReportsExist() throws {

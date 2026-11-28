@@ -1020,17 +1020,34 @@ class VerificationRunner:
         repository_build = REPOSITORY_ROOT / "build"
         if resolved.is_relative_to(REPOSITORY_ROOT.resolve()) and not resolved.is_relative_to(repository_build.resolve()):
             raise VerificationError("A verification root inside the checkout must be beneath build/")
+        if self.root.exists():
+            root_information = self.root.lstat()
+            if (
+                not stat.S_ISDIR(root_information.st_mode)
+                or root_information.st_uid != os.getuid()
+                or root_information.st_mode & 0o022
+            ):
+                raise VerificationError(f"Verification root is not a private, owned directory: {self.root}")
         if self.root.exists() and not self.root_marker.exists():
             if any(self.root.iterdir()):
                 raise VerificationError(f"Existing verification root is not owned by this runner: {self.root}")
         if self.root_marker.is_symlink():
             raise VerificationError(f"Verification root ownership marker cannot be a symbolic link: {self.root_marker}")
-        if self.root_marker.exists() and self.root_marker.read_text(encoding="utf-8") != "PikaDex A2 verification runner owns this directory.\n":
-            raise VerificationError(f"Verification root ownership marker is invalid: {self.root_marker}")
+        if self.root_marker.exists():
+            marker_information = self.root_marker.lstat()
+            if (
+                not stat.S_ISREG(marker_information.st_mode)
+                or marker_information.st_uid != os.getuid()
+                or marker_information.st_mode & 0o022
+            ):
+                raise VerificationError(f"Verification root ownership marker is unsafe: {self.root_marker}")
+            if self.root_marker.read_text(encoding="utf-8") != "PikaDex A2 verification runner owns this directory.\n":
+                raise VerificationError(f"Verification root ownership marker is invalid: {self.root_marker}")
 
     def _initialize(self) -> None:
         self._validate_root()
         self.root.mkdir(parents=True, exist_ok=True)
+        self._validate_root()
         if self.root_marker.is_symlink():
             raise VerificationError(f"Verification root ownership marker cannot be a symbolic link: {self.root_marker}")
         self.root_marker.write_text("PikaDex A2 verification runner owns this directory.\n", encoding="utf-8")
@@ -1048,13 +1065,35 @@ class VerificationRunner:
             (self.evidence / "logs" / f"{name}.log").parent.mkdir(parents=True, exist_ok=True)
             (self.evidence / "logs" / f"{name}.log").touch()
             (self.evidence / "logs" / f"{name}.exit").write_text("not_run\n", encoding="utf-8")
+        task_name = getattr(self, "task_name", "PikaDex Issue #10 A2 CI and local verification parity")
+        workflow_identity = getattr(self, "_workflow_identity", None)
+        self.manifest = {
+            "schemaVersion": 1,
+            "task": task_name,
+            "startedAt": utc_now(),
+            "repository": "danielbyon/PikaDex",
+            "repositoryRoot": str(REPOSITORY_ROOT),
+            "configuredSimulatorDestination": self.simulator_destination_text,
+            "requiredSuites": sorted(self.configuration["requiredSuites"]),
+            "suiteConfigurationError": self.configuration_error,
+            "artifactRoot": "evidence/",
+            "initializationState": "started",
+        }
+        if callable(workflow_identity):
+            self.manifest["workflowIdentity"] = workflow_identity()
+        self.provenance = {"initializationState": "started"}
+        if callable(workflow_identity):
+            self.provenance["workflowIdentity"] = workflow_identity()
+        atomic_json(self.evidence / "provenance.json", self.provenance)
+        self._write_manifest()
+        self._reserve_failure_space()
         self.initial_lock_sha = sha256_file(PACKAGE_LOCK)
         workspace_lock = PROJECT_PATH / "project.xcworkspace" / "xcshareddata" / "swiftpm" / "Package.resolved"
         self.initial_workspace_lock = self._lock_snapshot(workspace_lock)
         self.source_database_snapshot = self._snapshot_source_database()
         self.manifest = {
             "schemaVersion": 1,
-            "task": "PikaDex Issue #10 A2 CI and local verification parity",
+            "task": task_name,
             "startedAt": utc_now(),
             "repository": "danielbyon/PikaDex",
             "repositoryRoot": str(REPOSITORY_ROOT),
@@ -1067,6 +1106,8 @@ class VerificationRunner:
                 "DerivedData, build products, source copies, and the generated SQLite candidate are excluded",
             ],
         }
+        if callable(workflow_identity):
+            self.manifest["workflowIdentity"] = workflow_identity()
         self.provenance = {
             "source": self._source_provenance(),
             "packageLock": {
@@ -1191,8 +1232,6 @@ class VerificationRunner:
         log_path = self.evidence / "logs" / f"{name}.log"
         print(f"Gate started: {name}", flush=True)
         try:
-            if name == "preflight":
-                self._reserve_failure_space()
             record["status"] = "running"
             record["startedAt"] = utc_now()
             (self.evidence / "logs" / f"{name}.exit").write_text("in_progress\n", encoding="utf-8")
@@ -1545,7 +1584,13 @@ class VerificationRunner:
     def _collect_pipeline_reports(self) -> list[str]:
         report_root = self.evidence / "reports" / "pipeline"
         reports: list[str] = []
-        for name in ("preflight.json", "preflight.txt", "validation.json", "validation.txt"):
+        for name in (
+            "preflight.json",
+            "preflight.txt",
+            "validation.json",
+            "validation.txt",
+            "cache-candidate-validation.json",
+        ):
             path = self.pipeline_output / "reports" / name
             if not path.is_file() or path.is_symlink():
                 continue
@@ -1963,6 +2008,25 @@ class VerificationRunner:
             missing.append("toolchain.json")
         if not (self.evidence / "provenance.json").is_file():
             missing.append("provenance.json")
+        if self.gates.get("catalog_verify", {}).get("status") == "passed":
+            reported_pipeline_files = set(self.provenance.get("pipelineReports", []))
+            required_pipeline_reports = (
+                "preflight.json",
+                "preflight.txt",
+                "validation.json",
+                "validation.txt",
+            )
+            cache_validation_passed = (
+                self.provenance.get("catalogCache", {}).get("candidateValidation", {}).get("status")
+                == "passed"
+            )
+            if cache_validation_passed:
+                required_pipeline_reports += ("cache-candidate-validation.json",)
+            for name in required_pipeline_reports:
+                relative = f"reports/pipeline/{name}"
+                report_path = self.evidence / relative
+                if relative not in reported_pipeline_files or report_path.is_symlink() or not report_path.is_file():
+                    missing.append(relative)
         for suite in self.configuration["suites"]:
             name = suite["name"]
             inventory_gate = self.gates.get(f"enumerate_{name}", {})
@@ -1984,6 +2048,9 @@ class VerificationRunner:
                     suite_missing, suite_invalid = self._validate_simulator_xcresult_artifacts(name)
                     missing.extend(suite_missing)
                     invalid.extend(suite_invalid)
+        for gate_name, gate_record in self.gates.items():
+            if gate_name != "evidence_completeness" and gate_record.get("status") == "running":
+                invalid.append(f"gates/{gate_name}: gate was still running during finalization")
         forbidden = []
         for path in self.evidence.rglob("*"):
             if path.is_file() and path.suffix.lower() in {".sqlite", ".db", ".profraw", ".o", ".swiftmodule"}:
@@ -2026,19 +2093,103 @@ class VerificationRunner:
         return plan
 
     def run(self) -> int:
-        self._initialize()
+        initialized = True
         try:
-            for name, action in self._plan():
-                if not self._gate(name, action):
-                    break
+            self._initialize()
         except Exception as error:
-            if self.first_failure is None:
+            initialized = False
+            disk_full = isinstance(error, OSError) and error.errno == errno.ENOSPC
+            failure_kind = "disk_exhaustion" if disk_full else "runner_error"
+            failure_code = errno.ENOSPC if disk_full else 2
+            try:
+                self._validate_root()
+            except Exception as root_error:
+                self._release_failure_reserve()
+                print(
+                    f"release verification refused unsafe failure recovery: {type(root_error).__name__}: {root_error}",
+                    file=sys.stderr,
+                )
+                return failure_code
+            if not self.evidence.is_dir() or self.evidence.is_symlink():
+                self._release_failure_reserve()
+                print(
+                    f"release verification could not initialize evidence ({failure_kind}): {type(error).__name__}: {error}",
+                    file=sys.stderr,
+                )
+                return failure_code
+
+            if not isinstance(self.manifest, dict):
+                self.manifest = {}
+            if not isinstance(self.provenance, dict):
+                self.provenance = {}
+            if not isinstance(self.gates, dict):
+                self.gates = {
+                    name: {"status": "not_run", "exitCode": None, "failureKind": None}
+                    for name in self.gate_names
+                }
+            self.suite_records = getattr(self, "suite_records", {})
+            for name in self.gate_names:
+                self.gates.setdefault(
+                    name,
+                    {"status": "not_run", "exitCode": None, "failureKind": None},
+                )
+            try:
+                self.initial_lock_sha = sha256_file(PACKAGE_LOCK)
+                workspace_lock = PROJECT_PATH / "project.xcworkspace" / "xcshareddata" / "swiftpm" / "Package.resolved"
+                self.initial_workspace_lock = self._lock_snapshot(workspace_lock)
+                self.source_database_snapshot = self._snapshot_source_database()
+            except Exception:
+                pass
+            self.provenance.setdefault(
+                "packageLock",
+                {
+                    "path": "Scripts/DataPipeline/Package.resolved",
+                    "sha256Before": self.initial_lock_sha,
+                    "workspaceLockBefore": self.initial_workspace_lock,
+                },
+            )
+            self.provenance.setdefault("sourceDatabaseBefore", self.source_database_snapshot)
+            self.manifest.setdefault("task", "PikaDex Issue #10 A2 CI and local verification parity")
+            self.manifest.setdefault("startedAt", utc_now())
+            self.manifest["initializationState"] = "failed"
+
+            gate_name = "preflight" if "preflight" in self.gates else next(iter(self.gates), "runner")
+
+            def record_initialization_failure(_log: Path) -> None:
+                raise GateFailure(
+                    f"Verification runner initialization failed: {type(error).__name__}: {error}",
+                    failure_code,
+                    failure_kind,
+                )
+
+            if gate_name in self.gates:
+                self._gate(gate_name, record_initialization_failure)
+            elif self.first_failure is None:
                 self.first_failure = {
-                    "gate": "runner",
-                    "exitCode": 2,
-                    "failureKind": "runner_error",
+                    "gate": "runner_initialization",
+                    "exitCode": failure_code,
+                    "failureKind": failure_kind,
                     "message": f"{type(error).__name__}: {error}",
                 }
+            try:
+                atomic_json(self.evidence / "provenance.json", self.provenance)
+                self._write_manifest()
+            except OSError:
+                pass
+
+        if initialized:
+            try:
+                for name, action in self._plan():
+                    if not self._gate(name, action):
+                        break
+            except Exception as error:
+                if self.first_failure is None:
+                    self.first_failure = {
+                        "gate": "runner",
+                        "exitCode": 2,
+                        "failureKind": "runner_error",
+                        "message": f"{type(error).__name__}: {error}",
+                    }
         # Integrity and evidence finalization run even after a gate failure.
         for name, action in (
             ("source_database_integrity", self._source_database_integrity),

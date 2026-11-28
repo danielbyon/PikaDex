@@ -465,14 +465,19 @@ class EnumerationResultSelectionTests(unittest.TestCase):
         workflow = (REPOSITORY_ROOT / ".github" / "workflows" / "ci.yml").read_text(
             encoding="utf-8"
         )
-        step = workflow.split("      - name: Run canonical release verification\n", 1)[1]
+        step = workflow.split("      - name: Build app and run canonical suites\n", 1)[1]
         run_block = step.split("        run: |\n", 1)[1].split("      # Run this before", 1)[0]
         shell = textwrap.dedent(run_block)
         scripts = self.root / "workflow-fixture" / "Scripts"
         scripts.mkdir(parents=True)
-        verifier = scripts / "pokedex-release-verification"
-        verifier.write_text("#!/bin/sh\nexit \"$CANONICAL_STATUS\"\n", encoding="utf-8")
-        verifier.chmod(0o755)
+        verifier = scripts / "ci_catalog_verification.py"
+        verifier.write_text(
+            "import os, sys\n"
+            "if sys.argv[1:] != ['app']:\n"
+            "    raise SystemExit(2)\n"
+            "raise SystemExit(int(os.environ['CANONICAL_STATUS']))\n",
+            encoding="utf-8",
+        )
         observer = scripts / "capture_enumeration_xcresult.py"
         observer.write_text(
             "import os, sys\n"

@@ -426,24 +426,49 @@ enum SQLiteDatabase {
         }
     }
 
-    static func verifyIntegrity(at url: URL) throws {
-        try withDatabase(at: url, flags: SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX) { database in
+    static func verifyIntegrity(at url: URL, cacheCandidate: Bool = false) throws {
+        try withDatabase(
+            at: url,
+            flags: SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX,
+            cacheCandidate: cacheCandidate
+        ) { database in
             let results: [[String]]
             do {
-                results = try rows("PRAGMA integrity_check", database: database)
+                results = try rows("PRAGMA integrity_check", database: database, cacheCandidate: cacheCandidate)
             } catch {
+                if cacheCandidate { throw error }
                 throw PipelineError.validation("SQLite integrity_check could not read the candidate: \(error)")
             }
             guard results == [["ok"]] else {
                 let findings = results.flatMap { $0 }.joined(separator: "; ")
-                throw PipelineError.validation("SQLite integrity_check failed: \(findings)")
+                throw cacheCandidate
+                    ? PipelineError.candidateRejected("SQLite integrity_check failed: \(findings)")
+                    : PipelineError.validation("SQLite integrity_check failed: \(findings)")
             }
+        }
+    }
+
+    static func verifyCoreDataMetadataTable(at url: URL) throws {
+        let metadataRows = try withDatabase(
+            at: url,
+            flags: SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX,
+            cacheCandidate: true
+        ) { database in
+            try rows(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'Z_METADATA' LIMIT 1",
+                database: database,
+                cacheCandidate: true
+            )
+        }
+        guard metadataRows == [["1"]] else {
+            throw PipelineError.candidateRejected("Cached SQLite file does not contain the Core Data metadata table")
         }
     }
 
     private static func withDatabase<T>(
         at url: URL,
         flags: Int32,
+        cacheCandidate: Bool = false,
         operation: (OpaquePointer) throws -> T
     ) throws -> T {
         var database: OpaquePointer?
@@ -451,17 +476,25 @@ enum SQLiteDatabase {
         guard status == SQLITE_OK, let database else {
             let detail = database.map { String(cString: sqlite3_errmsg($0)) } ?? String(cString: sqlite3_errstr(status))
             if let database { sqlite3_close_v2(database) }
-            throw PipelineError.validation("SQLite open failed: \(detail)")
+            throw databaseFailure("SQLite open failed: \(detail)", code: status, cacheCandidate: cacheCandidate)
         }
         defer { sqlite3_close_v2(database) }
         return try operation(database)
     }
 
-    private static func rows(_ sql: String, database: OpaquePointer) throws -> [[String]] {
+    private static func rows(
+        _ sql: String,
+        database: OpaquePointer,
+        cacheCandidate: Bool = false
+    ) throws -> [[String]] {
         var statement: OpaquePointer?
         let prepareStatus = sqlite3_prepare_v2(database, sql, -1, &statement, nil)
         guard prepareStatus == SQLITE_OK, let statement else {
-            throw PipelineError.validation("\(sql) could not be prepared: \(String(cString: sqlite3_errmsg(database)))")
+            throw databaseFailure(
+                "\(sql) could not be prepared: \(String(cString: sqlite3_errmsg(database)))",
+                code: prepareStatus,
+                cacheCandidate: cacheCandidate
+            )
         }
         defer { sqlite3_finalize(statement) }
 
@@ -470,12 +503,30 @@ enum SQLiteDatabase {
             let stepStatus = sqlite3_step(statement)
             if stepStatus == SQLITE_DONE { return result }
             guard stepStatus == SQLITE_ROW else {
-                throw PipelineError.validation("\(sql) failed: \(String(cString: sqlite3_errmsg(database)))")
+                throw databaseFailure(
+                    "\(sql) failed: \(String(cString: sqlite3_errmsg(database)))",
+                    code: stepStatus,
+                    cacheCandidate: cacheCandidate
+                )
             }
             result.append((0..<sqlite3_column_count(statement)).map { column in
                 guard let value = sqlite3_column_text(statement, column) else { return "" }
                 return String(cString: value)
             })
+        }
+    }
+
+    static func databaseFailure(
+        _ message: String,
+        code: Int32,
+        cacheCandidate: Bool
+    ) -> PipelineError {
+        guard cacheCandidate else { return .validation(message) }
+        switch code & 0xff {
+        case SQLITE_ERROR, SQLITE_CORRUPT, SQLITE_NOTADB, SQLITE_FORMAT, SQLITE_SCHEMA:
+            return .candidateRejected(message)
+        default:
+            return .infrastructure(message)
         }
     }
 }
@@ -527,13 +578,31 @@ public enum CanonicalSnapshotBuilder {
     ]
 
     public static func build(databaseURL: URL) throws -> (CanonicalDatabaseSnapshot, [ValidationIssue]) {
+        try build(databaseURL: databaseURL, cacheCandidate: false)
+    }
+
+    public static func buildCacheCandidate(databaseURL: URL) throws -> (CanonicalDatabaseSnapshot, [ValidationIssue]) {
+        try build(databaseURL: databaseURL, cacheCandidate: true)
+    }
+
+    private static func build(
+        databaseURL: URL,
+        cacheCandidate: Bool
+    ) throws -> (CanonicalDatabaseSnapshot, [ValidationIssue]) {
         guard FileManager.default.fileExists(atPath: databaseURL.path) else {
-            throw PipelineError.missingPrerequisite("Database is missing: \(databaseURL.path)")
+            throw cacheCandidate
+                ? PipelineError.candidateRejected("Cached database is missing: \(databaseURL.path)")
+                : PipelineError.missingPrerequisite("Database is missing: \(databaseURL.path)")
         }
-        try SQLiteDatabase.verifyIntegrity(at: databaseURL)
+        try SQLiteDatabase.verifyIntegrity(at: databaseURL, cacheCandidate: cacheCandidate)
+        if cacheCandidate {
+            try SQLiteDatabase.verifyCoreDataMetadataTable(at: databaseURL)
+        }
         guard let modelURL = Bundle.pokedexCore.url(forResource: "Pokedex", withExtension: "momd"),
               let model = NSManagedObjectModel(contentsOf: modelURL) else {
-            throw PipelineError.missingPrerequisite("Compiled Pokedex Core Data model is unavailable")
+            throw cacheCandidate
+                ? PipelineError.infrastructure("Compiled Pokedex Core Data model is unavailable")
+                : PipelineError.missingPrerequisite("Compiled Pokedex Core Data model is unavailable")
         }
 
         let metadata: [String: Any]
@@ -544,10 +613,15 @@ public enum CanonicalSnapshotBuilder {
                 options: [NSReadOnlyPersistentStoreOption: true]
             )
         } catch {
+            if cacheCandidate {
+                throw cacheCandidateFailure(error, operation: "Could not read cached Core Data store metadata")
+            }
             throw PipelineError.validation("Could not read Core Data store metadata: \(error.localizedDescription)")
         }
         guard model.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata) else {
-            throw PipelineError.validation("Database schema is incompatible with the authoritative compiled catalog model")
+            throw cacheCandidate
+                ? PipelineError.candidateRejected("Database schema is incompatible with the authoritative compiled catalog model")
+                : PipelineError.validation("Database schema is incompatible with the authoritative compiled catalog model")
         }
 
         let container = NSPersistentContainer(name: "Pokedex", managedObjectModel: model)
@@ -559,6 +633,9 @@ public enum CanonicalSnapshotBuilder {
         var loadError: Error?
         container.loadPersistentStores { _, error in loadError = error }
         if let loadError {
+            if cacheCandidate {
+                throw cacheCandidateFailure(loadError, operation: "Could not open cached database read-only")
+            }
             throw PipelineError.validation("Could not open candidate database read-only: \(loadError.localizedDescription)")
         }
 
@@ -589,6 +666,9 @@ public enum CanonicalSnapshotBuilder {
             do {
                 objects = try context.fetch(request)
             } catch {
+                if cacheCandidate {
+                    throw cacheCandidateFailure(error, operation: "Failed to read cached entity \(entity)")
+                }
                 throw PipelineError.validation("Failed to fetch \(entity): \(error.localizedDescription)")
             }
 
@@ -635,6 +715,57 @@ public enum CanonicalSnapshotBuilder {
             entities: entities.sorted(by: { $0.name < $1.name })
         )
         return (snapshot, issues.sorted())
+    }
+
+    static func cacheCandidateFailure(_ error: Error, operation: String) -> PipelineError {
+        // SQLite's low byte is the primary result code. Operational codes keep
+        // the failure as infrastructure; malformed database codes reject only
+        // the cached candidate so CI can regenerate it from reviewed inputs.
+        let infrastructureCodes: Set<Int32> = [
+            SQLITE_BUSY, SQLITE_LOCKED, SQLITE_NOMEM, SQLITE_IOERR, SQLITE_FULL,
+            SQLITE_CANTOPEN, SQLITE_PROTOCOL, SQLITE_CONSTRAINT, SQLITE_MISUSE, SQLITE_WARNING
+        ]
+        // SQLITE_ERROR is generic, but during these fixed read-only queries it
+        // can mean that a cache candidate lacks the required database schema.
+        // Explicit operational codes above still keep infrastructure failures fatal.
+        let candidateFormatCodes: Set<Int32> = [SQLITE_ERROR, SQLITE_CORRUPT, SQLITE_SCHEMA, SQLITE_FORMAT, SQLITE_NOTADB]
+        var current: NSError? = error as NSError
+        var visited = Set<ObjectIdentifier>()
+        var candidateFormatFailure = false
+
+        while let underlying = current, visited.insert(ObjectIdentifier(underlying)).inserted {
+            if underlying.domain == "NSPOSIXErrorDomain" {
+                return .infrastructure("\(operation): \(error.localizedDescription)")
+            }
+            if underlying.domain == "NSSQLiteErrorDomain" {
+                let primaryCode = Int32(underlying.code & 0xff)
+                if infrastructureCodes.contains(primaryCode) {
+                    return .infrastructure("\(operation): \(error.localizedDescription)")
+                }
+                if candidateFormatCodes.contains(primaryCode) {
+                    candidateFormatFailure = true
+                }
+            }
+            if underlying.domain == NSCocoaErrorDomain {
+                switch underlying.code {
+                case NSPersistentStoreInvalidTypeError,
+                     NSPersistentStoreTypeMismatchError,
+                     NSPersistentStoreIncompatibleVersionHashError,
+                     NSMigrationError:
+                    candidateFormatFailure = true
+                case NSPersistentStoreIncompatibleSchemaError:
+                    candidateFormatFailure = true
+                default:
+                    break
+                }
+            }
+            current = underlying.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+
+        if candidateFormatFailure {
+            return .candidateRejected("\(operation): \(error.localizedDescription)")
+        }
+        return .infrastructure("\(operation): \(error.localizedDescription)")
     }
 
     private static func stableKey(
