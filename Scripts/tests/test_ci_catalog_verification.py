@@ -20,6 +20,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             os.environ,
             {
                 "PIKADEX_RELEASE_BUILD_ROOT": str(self.root),
+                "PIKADEX_CACHE_FORCED": "false",
                 "GITHUB_RUN_ID": "issue-48-test-run",
                 "GITHUB_RUN_ATTEMPT": "3",
             },
