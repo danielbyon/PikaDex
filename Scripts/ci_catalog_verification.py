@@ -394,7 +394,15 @@ class CICatalogVerificationRunner(release.VerificationRunner):
         disk_gates = current_manifest.get("gates", {})
         if not isinstance(disk_gates, dict):
             raise release.VerificationError("Retained manifest has invalid gate records")
-        self.first_failure = state.get("firstFailure") or current_manifest.get("firstFailure")
+        state_failure = state.get("firstFailure")
+        manifest_failure = current_manifest.get("firstFailure")
+        for failure_record in (state_failure, manifest_failure):
+            if failure_record is not None and (
+                not isinstance(failure_record, dict)
+                or not isinstance(failure_record.get("gate"), str)
+            ):
+                raise release.VerificationError("Catalog verification stage state has an invalid first failure")
+        self.first_failure = state_failure if state_failure is not None else manifest_failure
         for name in self.gate_names:
             disk_record = disk_gates.get(name)
             state_record = self.gates.get(name)
@@ -652,6 +660,11 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                     pass
         self.suite_records = self.manifest.get("suites", {})
         self.first_failure = self.manifest.get("firstFailure")
+        if self.first_failure is not None and (
+            not isinstance(self.first_failure, dict)
+            or not isinstance(self.first_failure.get("gate"), str)
+        ):
+            raise release.VerificationError("Staged manifest has an invalid first failure record")
         package_lock = self.provenance.get("packageLock", {})
         if not isinstance(package_lock, dict):
             raise release.VerificationError("Staged provenance has invalid package-lock evidence")
@@ -1510,7 +1523,10 @@ class CICatalogVerificationRunner(release.VerificationRunner):
         self.manifest["workflowStepOutcomes"] = {
             name: outcome for name, outcome in workflow_outcomes.items()
         }
-        if self.first_failure is None and previous_failures:
+        if previous_failures and (
+            self.first_failure is None
+            or self.first_failure.get("gate") == "runner_initialization"
+        ):
             self.first_failure = {
                 "gate": previous_failures[0].removeprefix("PIKADEX_").removesuffix("_STEP_OUTCOME").lower(),
                 "exitCode": 1,

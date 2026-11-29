@@ -372,6 +372,58 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         failure = json.loads((self.runner.evidence / "finalization-failure.json").read_text())
         self.assertIn("could not recover evidence", failure["reason"].lower())
 
+    def test_finalizer_records_earliest_workflow_failure_without_stage_evidence(self):
+        outcomes = {
+            "PIKADEX_VERIFICATION_ROOT_STEP_OUTCOME": "success",
+            "PIKADEX_XCODE_STEP_OUTCOME": "failure",
+            "PIKADEX_PYTHON_TEST_STEP_OUTCOME": "skipped",
+            "PIKADEX_PREPARE_STEP_OUTCOME": "skipped",
+            "PIKADEX_CATALOG_STEP_OUTCOME": "skipped",
+            "PIKADEX_APP_STEP_OUTCOME": "skipped",
+        }
+
+        with (
+            patch.dict(os.environ, outcomes),
+            patch.object(self.runner, "_source_database_integrity", new=lambda _log: None),
+            patch.object(self.runner, "_evidence_completeness", new=lambda _log: None),
+        ):
+            result = self.runner._finalize()
+
+        manifest = json.loads((self.runner.evidence / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["firstFailure"]["gate"], "xcode")
+        self.assertEqual(manifest["firstFailure"]["failureKind"], "pre_verification_failure")
+        self.assertEqual(result, 1)
+        self.assertEqual(manifest["gates"]["catalog_fingerprint"]["status"], "not_run")
+        self.assertEqual(manifest["gates"]["catalog_verify"]["status"], "not_run")
+
+    def test_load_stage_state_rejects_malformed_first_failure_record(self):
+        self._initialize_with_stage_state()
+        state = json.loads(self.runner.stage_state_path.read_text(encoding="utf-8"))
+        state["firstFailure"] = "invalid failure record"
+        self.runner.stage_state_path.write_text(json.dumps(state), encoding="utf-8")
+
+        with self.assertRaisesRegex(release_verification.VerificationError, "invalid first failure"):
+            ci_verification.CICatalogVerificationRunner()._load_stage_state()
+
+    def test_load_stage_state_rejects_falsey_malformed_first_failure_record(self):
+        self._initialize_with_stage_state()
+        state = json.loads(self.runner.stage_state_path.read_text(encoding="utf-8"))
+        state["firstFailure"] = []
+        self.runner.stage_state_path.write_text(json.dumps(state), encoding="utf-8")
+
+        with self.assertRaisesRegex(release_verification.VerificationError, "invalid first failure"):
+            ci_verification.CICatalogVerificationRunner()._load_stage_state()
+
+    def test_existing_evidence_rejects_malformed_first_failure_record(self):
+        self._initialize_with_stage_state()
+        manifest_path = self.runner.evidence / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["firstFailure"] = "invalid failure record"
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+        with self.assertRaisesRegex(release_verification.VerificationError, "invalid first failure record"):
+            self.runner._restore_from_existing_evidence()
+
     def test_prepare_initializes_evidence_and_runs_preflight_before_fingerprint(self):
         calls = []
 
