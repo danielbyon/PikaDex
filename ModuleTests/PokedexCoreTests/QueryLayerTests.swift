@@ -307,12 +307,16 @@ final class QueryLayerTests: XCTestCase {
     func testOneShotOperationsAreSafeWhenAlreadyOnMainContextQueue() throws {
         let stores = try PersistenceBootstrap.makeInMemoryForTesting()
         let context = stores.userDataContainer.viewContext
-        let caughtPokemon = try caughtPokemon(name: "Bulbasaur", index: 1, game: .national)
+        let userData = stores.userData
+        let caughtPokemonData = try JSONEncoder().encode(
+            caughtPokemon(name: "Bulbasaur", index: 1, game: .national)
+        )
 
         try context.performAndWait {
-            try stores.userData.save(caughtPokemon)
+            let caughtPokemon = try JSONDecoder().decode(CaughtPokemon.self, from: caughtPokemonData)
+            try userData.save(caughtPokemon)
             XCTAssertEqual(
-                try stores.userData.fetch(CaughtPokemon.self, filter: .init(game: .national)).count,
+                try userData.fetch(CaughtPokemon.self, filter: .init(game: .national)).count,
                 1
             )
         }

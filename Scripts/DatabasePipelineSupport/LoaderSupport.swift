@@ -64,18 +64,16 @@ public func sanitizedMoveName(_ moveName: String) -> String {
     }
 }
 
-/// Loader-only file and Core Data helpers shared through the tooling framework.
-public enum Helper {
-    private static var options: DatabaseLoaderOptions?
+/// Provides the database-generation loader with file and Core Data helpers.
+/// Each instance retains the immutable input and output paths from its options.
+public struct Helper: Sendable {
+    private let options: DatabaseLoaderOptions
 
-    public static func configure(_ options: DatabaseLoaderOptions) {
+    public init(options: DatabaseLoaderOptions) {
         self.options = options
     }
 
-    public static func loadContainer(removeExistingContainer: Bool = true) -> NSPersistentContainer {
-        guard let options else {
-            preconditionFailure("DatabaseLoader paths were not configured")
-        }
+    public func loadContainer(removeExistingContainer: Bool = true) -> NSPersistentContainer {
         guard let modelURL = Bundle.pokedexCore.url(forResource: "Pokedex", withExtension: "momd"),
               let model = NSManagedObjectModel(contentsOf: modelURL) else {
             preconditionFailure("Authoritative compiled Pokedex model is unavailable")
@@ -88,7 +86,7 @@ public enum Helper {
                 withIntermediateDirectories: true
             )
             if removeExistingContainer {
-                try removeCandidateStore(at: options.outputDatabase)
+                try Self.removeCandidateStore(at: options.outputDatabase)
             }
         } catch {
             preconditionFailure("Could not prepare isolated candidate store: \(error)")
@@ -119,7 +117,7 @@ public enum Helper {
         }
     }
 
-    public static func loadJSONData(from filename: String) -> Data {
+    public func loadJSONData(from filename: String) -> Data {
         let url = inputURL(for: filename)
         do {
             return try Data(contentsOf: url)
@@ -128,7 +126,7 @@ public enum Helper {
         }
     }
 
-    public static func loadJSON(from filename: String) -> Any {
+    public func loadJSON(from filename: String) -> Any {
         do {
             return try JSONSerialization.jsonObject(with: loadJSONData(from: filename), options: .fragmentsAllowed)
         } catch {
@@ -136,7 +134,7 @@ public enum Helper {
         }
     }
 
-    public static func loadTSV(from filename: String) -> [[String: String]] {
+    public func loadTSV(from filename: String) -> [[String: String]] {
         let url = inputURL(for: filename)
         let contents: String
         do {
@@ -167,7 +165,7 @@ public enum Helper {
         }
     }
 
-    public static func loadExternalLinksTSV(from filename: String) -> [String: [String: String]] {
+    public func loadExternalLinksTSV(from filename: String) -> [String: [String: String]] {
         var result = [String: [String: String]]()
         for row in loadTSV(from: filename) {
             guard let name = row["name"] else {
@@ -184,8 +182,7 @@ public enum Helper {
         URLComponents(string: string.replacingOccurrences(of: "\"", with: ""))?.url
     }
 
-    private static func inputURL(for filename: String) -> URL {
-        guard let options else { preconditionFailure("DatabaseLoader paths were not configured") }
+    private func inputURL(for filename: String) -> URL {
         let relativePath: String
         if filename.hasPrefix("Data/") {
             relativePath = "Crawlers/" + filename

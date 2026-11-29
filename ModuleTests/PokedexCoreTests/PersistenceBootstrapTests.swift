@@ -10,6 +10,45 @@ import XCTest
 
 @testable import PokedexCore
 
+/// Records concurrent cache calls while protecting its mutable results with a lock.
+/// The cache serializes loading internally, and this probe never exposes its stores.
+private final class ConcurrentCacheProbe: @unchecked Sendable {
+
+    private let cache: PersistenceBootstrap.Cache
+    private let lock = NSLock()
+    private var storeIdentifiers: [ObjectIdentifier] = []
+    private var failures = 0
+
+    init(cache: PersistenceBootstrap.Cache) {
+        self.cache = cache
+    }
+
+    func loadAndRecord() {
+        do {
+            let identifier = ObjectIdentifier(try cache.load())
+            lock.lock()
+            storeIdentifiers.append(identifier)
+            lock.unlock()
+        } catch {
+            lock.lock()
+            failures += 1
+            lock.unlock()
+        }
+    }
+
+    var failureCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return failures
+    }
+
+    var distinctStoreCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return Set(storeIdentifiers).count
+    }
+}
+
 final class PersistenceBootstrapTests: XCTestCase {
 
     private struct TestError: Error { }
@@ -317,35 +356,24 @@ final class PersistenceBootstrapTests: XCTestCase {
         let stores = try PersistenceBootstrap.makeInMemoryForTesting()
         let queue = DispatchQueue(label: "PersistenceBootstrapTests", attributes: .concurrent)
         let group = DispatchGroup()
-        let resultLock = NSLock()
-        var identifiers: [ObjectIdentifier] = []
-        var errors: [Error] = []
         var loadCount = 0
         let cache = PersistenceBootstrap.Cache {
             loadCount += 1
             return stores
         }
+        let probe = ConcurrentCacheProbe(cache: cache)
 
         for _ in 0..<20 {
             group.enter()
             queue.async {
                 defer { group.leave() }
-                do {
-                    let value = try cache.load()
-                    resultLock.lock()
-                    identifiers.append(ObjectIdentifier(value))
-                    resultLock.unlock()
-                } catch {
-                    resultLock.lock()
-                    errors.append(error)
-                    resultLock.unlock()
-                }
+                probe.loadAndRecord()
             }
         }
         XCTAssertEqual(group.wait(timeout: .now() + 5), .success)
 
-        XCTAssertTrue(errors.isEmpty)
-        XCTAssertEqual(Set(identifiers).count, 1)
+        XCTAssertEqual(probe.failureCount, 0)
+        XCTAssertEqual(probe.distinctStoreCount, 1)
         XCTAssertEqual(loadCount, 1)
     }
 

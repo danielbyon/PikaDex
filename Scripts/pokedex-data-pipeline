@@ -170,6 +170,10 @@ resolve_package_dependencies() {
 }
 
 prepare_tools() {
+  local generated_database_setting=()
+  if [[ -n "${PIKADEX_GENERATED_DATABASE_PATH:-}" ]]; then
+    generated_database_setting=("PIKADEX_GENERATED_DATABASE_PATH=${PIKADEX_GENERATED_DATABASE_PATH}")
+  fi
   ensure_package_resolution_file
   resolve_package_dependencies
   for scheme in DatabaseLoader DatabaseValidator DatabasePipeline; do
@@ -179,6 +183,7 @@ prepare_tools() {
       -configuration "${CONFIGURATION}" \
       "${XCODE_OFFLINE_FLAGS[@]}" \
       -derivedDataPath "${DERIVED_DATA}" \
+      "${generated_database_setting[@]}" \
       PIKADEX_SKIP_GENERATED_DATABASE_CHECK=YES \
       CODE_SIGNING_ALLOWED=NO
   done
