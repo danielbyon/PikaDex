@@ -1083,6 +1083,27 @@ class MacSuiteIsolationTests(unittest.TestCase):
 
 
 class FailureClassificationTests(unittest.TestCase):
+    def test_initialization_failure_does_not_write_through_an_unowned_evidence_root(self):
+        with tempfile.TemporaryDirectory(prefix="pokedex-release-unowned-root-") as directory:
+            root = Path(directory) / "verification"
+            evidence = root / "evidence"
+            evidence.mkdir(parents=True)
+            retained = evidence / "manifest.json"
+            retained.write_text("preserve existing evidence\n", encoding="utf-8")
+
+            runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
+            runner.root_input = root
+            runner.root = root
+            runner.root_marker = root / ".pokedex-release-verification"
+            runner.evidence = evidence
+            runner.failure_reserve = root / "work" / ".failure-reserve"
+
+            with patch.object(runner, "_initialize", side_effect=verification.VerificationError("init failed")):
+                result = runner.run()
+
+            self.assertEqual(result, 2)
+            self.assertEqual(retained.read_text(encoding="utf-8"), "preserve existing evidence\n")
+
     def test_startup_disk_exhaustion_is_reported_with_disk_exit_status(self):
         runner = Mock()
         runner.run.side_effect = OSError(errno.ENOSPC, "No space left on device")
@@ -1655,6 +1676,45 @@ class ArtifactScopeTests(unittest.TestCase):
             self.assertIn("results/Modules.xcresult", report["missingRequiredEvidence"])
             self.assertIn("results/Modules-tests.json", report["missingRequiredEvidence"])
             self.assertIn("results/Modules-summary.json", report["missingRequiredEvidence"])
+
+    def test_accepted_cache_candidate_requires_fresh_validation_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory)
+            runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
+            runner.evidence = evidence
+            runner.configuration = {"suites": []}
+            runner.gate_names = ["catalog_verify"]
+            runner.gates = {"catalog_verify": {"status": "passed"}}
+            runner.provenance = {
+                "pipelineReports": [
+                    "preflight.json",
+                    "preflight.txt",
+                    "validation.json",
+                    "validation.txt",
+                ],
+                "catalogCache": {"candidateValidation": {"status": "passed"}},
+            }
+            runner.suite_records = {}
+            for name in ("manifest.json", "provenance.json", "toolchain.json"):
+                (evidence / name).write_text("{}\n", encoding="utf-8")
+            log = evidence / "logs/catalog_verify.log"
+            log.parent.mkdir(parents=True)
+            log.write_text("", encoding="utf-8")
+            log.with_suffix(".exit").write_text("0\n", encoding="utf-8")
+            pipeline_reports = evidence / "reports/pipeline"
+            pipeline_reports.mkdir(parents=True)
+            for name in runner.provenance["pipelineReports"]:
+                (pipeline_reports / name).write_text("{}\n", encoding="utf-8")
+
+            with self.assertRaises(verification.GateFailure) as raised:
+                runner._evidence_completeness(evidence / "completeness.log")
+
+            report = json.loads((evidence / "evidence-completeness.json").read_text())
+            self.assertEqual(raised.exception.failure_kind, "incomplete")
+            self.assertIn(
+                "reports/pipeline/cache-candidate-validation.json",
+                report["missingRequiredEvidence"],
+            )
 
 
 class RootSafetyTests(unittest.TestCase):

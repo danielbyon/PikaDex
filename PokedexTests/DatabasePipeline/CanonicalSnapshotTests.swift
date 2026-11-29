@@ -1,5 +1,7 @@
-import DatabasePipelineSupport
+@testable import DatabasePipelineSupport
+import CoreData
 import PokedexCore
+import SQLite3
 import XCTest
 
 final class CanonicalSnapshotTests: XCTestCase {
@@ -52,8 +54,111 @@ final class CanonicalSnapshotTests: XCTestCase {
         try Data("not a SQLite database".utf8).write(to: database)
 
         XCTAssertThrowsError(try CanonicalSnapshotBuilder.build(databaseURL: database)) {
-            XCTAssertTrue(String(describing: $0).contains("SQLite integrity_check"))
+        XCTAssertTrue(
+            String(describing: $0).contains("SQLite integrity_check"),
+            String(describing: $0)
+        )
         }
+    }
+
+    func testCacheCandidateFailureDistinguishesMalformedStoresFromInfrastructureErrors() {
+        let candidateFormatCodes: [Int32] = [SQLITE_ERROR, SQLITE_CORRUPT, SQLITE_SCHEMA, SQLITE_FORMAT, SQLITE_NOTADB]
+        for code in candidateFormatCodes {
+            let error = NSError(domain: "NSSQLiteErrorDomain", code: Int(code))
+            XCTAssertEqual(
+                CanonicalSnapshotBuilder.cacheCandidateFailure(error, operation: "test").exitCode,
+                6,
+                "SQLite result code \(code) should reject only the cached candidate"
+            )
+            XCTAssertEqual(
+                SQLiteDatabase.databaseFailure("test", code: code, cacheCandidate: true).exitCode,
+                6,
+                "SQLite database access code \(code) should reject only the cached candidate"
+            )
+        }
+
+        let infrastructureCodes: [Int32] = [
+            SQLITE_BUSY, SQLITE_LOCKED, SQLITE_NOMEM, SQLITE_IOERR, SQLITE_FULL,
+            SQLITE_CANTOPEN, SQLITE_PROTOCOL, SQLITE_CONSTRAINT, SQLITE_MISUSE, SQLITE_WARNING
+        ]
+        for code in infrastructureCodes {
+            let error = NSError(domain: "NSSQLiteErrorDomain", code: Int(code))
+            XCTAssertEqual(
+                CanonicalSnapshotBuilder.cacheCandidateFailure(error, operation: "test").exitCode,
+                7,
+                "SQLite result code \(code) should remain an infrastructure failure"
+            )
+            XCTAssertEqual(
+                SQLiteDatabase.databaseFailure("test", code: code, cacheCandidate: true).exitCode,
+                7,
+                "SQLite database access code \(code) should remain an infrastructure failure"
+            )
+        }
+
+        let nestedFormatError = NSError(
+            domain: "WrapperErrorDomain",
+            code: 1,
+            userInfo: [NSUnderlyingErrorKey: NSError(domain: "NSSQLiteErrorDomain", code: Int(SQLITE_CORRUPT))]
+        )
+        XCTAssertEqual(
+            CanonicalSnapshotBuilder.cacheCandidateFailure(nestedFormatError, operation: "test").exitCode,
+            6
+        )
+
+        let posixError = NSError(domain: "NSPOSIXErrorDomain", code: 5)
+        XCTAssertEqual(
+            CanonicalSnapshotBuilder.cacheCandidateFailure(posixError, operation: "test").exitCode,
+            7
+        )
+        XCTAssertEqual(
+            CanonicalSnapshotBuilder.cacheCandidateFailure(
+                NSError(domain: NSCocoaErrorDomain, code: NSPersistentStoreOperationError),
+                operation: "test"
+            ).exitCode,
+            7,
+            "Unclassified Core Data store-operation failures should remain infrastructure failures"
+        )
+        XCTAssertEqual(
+            CanonicalSnapshotBuilder.cacheCandidateFailure(NSError(domain: "UnknownDomain", code: 1), operation: "test").exitCode,
+            7
+        )
+    }
+
+    func testCacheCandidateBuilderRejectsValidSQLiteWithoutCatalogSchema() throws {
+        let database = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PikaDex-wrong-schema-candidate-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: database) }
+
+        var handle: OpaquePointer?
+        let openStatus = sqlite3_open(database.path, &handle)
+        XCTAssertEqual(openStatus, SQLITE_OK)
+        guard let handle else {
+            XCTFail("SQLite did not open the candidate fixture")
+            return
+        }
+        let schemaStatus = sqlite3_exec(handle, "CREATE TABLE unrelated (value INTEGER)", nil, nil, nil)
+        let closeStatus = sqlite3_close(handle)
+        XCTAssertEqual(schemaStatus, SQLITE_OK)
+        XCTAssertEqual(closeStatus, SQLITE_OK)
+
+        XCTAssertThrowsError(try CanonicalSnapshotBuilder.buildCacheCandidate(databaseURL: database)) {
+            guard let pipelineError = $0 as? PipelineError else {
+                XCTFail("Expected a classified cache-candidate error, got \($0)")
+                return
+            }
+            XCTAssertEqual(pipelineError.exitCode, 6, String(describing: pipelineError))
+        }
+    }
+
+    func testCacheCandidateBuilderReadsTheBundledCatalogReadOnly() throws {
+        guard let database = Bundle.pokedexCore.url(forResource: "Pokedex", withExtension: "sqlite") else {
+            throw XCTSkip("The cache candidate snapshot requires the generated catalog resource.")
+        }
+
+        let (snapshot, _) = try CanonicalSnapshotBuilder.buildCacheCandidate(databaseURL: database)
+
+        XCTAssertFalse(snapshot.modelFingerprint.isEmpty)
+        XCTAssertFalse(snapshot.entities.isEmpty)
     }
 
     func testValidationIssuesHaveStableOrdering() throws {

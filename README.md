@@ -45,18 +45,43 @@ rtk xcodebuild build \
 
 ## Release verification
 
-CI and local verification use the same command:
+Local release verification remains uncached:
 
 ```sh
 rtk Scripts/pokedex-release-verification
 ```
 
-The runner checks out the crawler revision recorded in
+The local runner checks out the crawler revision recorded in
 `Scripts/DataPipeline/crawler-source.json`, verifies all 69 reviewed inputs,
 and prepares Swift packages from `Scripts/DataPipeline/Package.resolved`.
 Crawler and package provisioning may use the network. Catalog generation and
 validation run through `Scripts/run-with-network-denied` and write a candidate
 under the build root without installing it in the checkout.
+
+CI uses the staged runner in `Scripts/ci_catalog_verification.py`. Its prepare
+stage fingerprints tracked generation sources, the catalog model, pinned
+configuration, and a finite set of toolchain scalars before crawler checkout
+or package provisioning. The scalars include Python, Xcode, and Swift versions;
+macOS and SDK versions and builds; and the architecture. The workflow restores
+only the matching exact key at `build/ci-catalog-cache/payload`.
+
+A cache hit still checks current reviewed inputs and the model, then runs fresh
+offline candidate validation. The validation report and companion evidence
+must agree on candidate digest, size, and semantic digest. Cached manifest and
+crawler revisions must match current fingerprint inputs. The producing source
+commit and workflow identity remain provenance fields; fresh validation is the
+evidence for the candidate itself. `DatabaseLoader` runs on a miss or
+recoverable rejection and is skipped only after an accepted hit. Rejected
+candidate reports are kept in `reports/rejected-cache-candidate`; fresh
+generation reports are kept in `reports/pipeline`.
+
+Before app verification, the runner requires complete passing records for all
+catalog prerequisite gates. Both stages are bound to the same workflow run,
+attempt, workflow definition SHA, and workflow ref. It observes the toolchain
+again and checks the candidate digest, size, device and inode, closed state,
+and absence of SQLite sidecars. `force_database_regeneration` bypasses both
+cache actions. A successful cache-save step does not prove that GitHub
+published the key; see [ADR-0007](docs/adr/0007-ci-catalog-cache.md).
 
 Build phases select that candidate through
 `PIKADEX_GENERATED_DATABASE_PATH`. An explicit path that is missing or invalid
@@ -101,7 +126,7 @@ the added suite; this task does not add those tests.
 
 ## Reproducible database generation
 
-The canonical developer and CI entry point is:
+The canonical developer entry point is:
 
 ```sh
 Scripts/pokedex-data-pipeline generate
@@ -117,8 +142,13 @@ manifest's existing `Crawlers/...` paths to that package while keeping the
 normalized loader inputs unchanged. The generated database and its SQLite
 sidecars are local files ignored by Git.
 
-It prepares the pipeline tools as needed, preflights the reviewed sources,
-generates and validates the database, and safely installs the output.
+CI uses the cache-aware verification stages described above and in
+[ADR-0007](docs/adr/0007-ci-catalog-cache.md). It does not install the generated
+candidate into the checkout.
+
+The local `Scripts/pokedex-data-pipeline generate` command prepares the pipeline
+tools as needed, preflights the reviewed sources, generates and validates the
+database, and safely installs the output.
 
 The database is prepared through a hybrid crawler, manual Apple Numbers, and
 tooling-only macOS workflow. The canonical automated boundary begins at

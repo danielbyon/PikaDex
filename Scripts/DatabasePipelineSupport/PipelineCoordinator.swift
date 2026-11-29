@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import CryptoKit
 import PokedexCore
 
 public enum PipelineCommand: Equatable, Sendable {
@@ -7,6 +8,7 @@ public enum PipelineCommand: Equatable, Sendable {
     case verify
     case normalize
     case validate(database: URL)
+    case validateCached(database: URL)
     case compare(candidate: URL, baseline: URL)
     case acquire(identifier: String, networkEnabled: Bool)
 }
@@ -85,6 +87,9 @@ public struct DatabasePipelineOptions: Equatable, Sendable {
         case "validate":
             guard let database else { throw PipelineError.usage("validate requires --database <path>") }
             command = .validate(database: database)
+    case "validate-cached":
+        guard let database else { throw PipelineError.usage("validate-cached requires --database <path>") }
+        command = .validateCached(database: database)
         case "compare":
             guard let database, let baseline else {
                 throw PipelineError.usage("compare requires --candidate <path> and --baseline <path>")
@@ -94,11 +99,11 @@ public struct DatabasePipelineOptions: Equatable, Sendable {
             guard let crawler else { throw PipelineError.usage("acquire requires --crawler <identifier>") }
             command = .acquire(identifier: crawler, networkEnabled: networkEnabled)
         default:
-            throw PipelineError.usage("Unknown command \(commandName). Expected generate, verify, normalize, validate, compare, or acquire")
+        throw PipelineError.usage("Unknown command \(commandName). Expected generate, verify, normalize, validate, validate-cached, compare, or acquire")
         }
         let validatedCrawlerRoot: URL
         switch command {
-        case .generate, .verify, .normalize, .acquire:
+    case .generate, .verify, .normalize, .validateCached, .acquire:
             validatedCrawlerRoot = try PipelinePath.validateCrawlerRoot(
                 crawlerRoot,
                 repositoryRoot: root,
@@ -136,6 +141,47 @@ public struct AcquisitionReport: Codable, Equatable, Sendable {
 }
 
 public struct PipelineCoordinator {
+    private struct CacheCandidateValidationEvidence: Codable {
+        let schemaVersion: Int
+        let status: String
+        let databaseSha256: String
+        let databaseBytes: Int64
+        let semanticDigest: String
+        let validationReportSha256: String
+        let validationReportBytes: Int64
+    }
+
+    private struct CacheCandidateFileState: Equatable {
+        let device: UInt64
+        let inode: UInt64
+        let owner: UInt32
+        let links: UInt64
+        let mode: UInt32
+        let size: Int64
+        let modifiedSeconds: Int64
+        let modifiedNanoseconds: Int64
+        let changedSeconds: Int64
+        let changedNanoseconds: Int64
+
+        init(_ value: stat) {
+            device = UInt64(value.st_dev)
+            inode = UInt64(value.st_ino)
+            owner = UInt32(value.st_uid)
+            links = UInt64(value.st_nlink)
+            mode = UInt32(value.st_mode)
+            size = Int64(value.st_size)
+            modifiedSeconds = Int64(value.st_mtimespec.tv_sec)
+            modifiedNanoseconds = Int64(value.st_mtimespec.tv_nsec)
+            changedSeconds = Int64(value.st_ctimespec.tv_sec)
+            changedNanoseconds = Int64(value.st_ctimespec.tv_nsec)
+        }
+    }
+
+    private struct CacheCandidateFileIdentity {
+        let sha256: String
+        let bytes: Int64
+    }
+
     private let processRunner: any PipelineProcessRunning
     private let toolDirectory: URL?
 
@@ -183,6 +229,8 @@ public struct PipelineCoordinator {
             guard report.passed else {
                 throw PipelineError.validation("Candidate database failed validation with \(report.issues.count) issue(s)")
             }
+        case let .validateCached(database):
+            try validateCachedCandidate(database, options: options, manifest: manifest)
         case let .compare(candidate, baseline):
             try compare(candidate: candidate, baseline: baseline, options: options)
         case let .acquire(identifier, networkEnabled):
@@ -193,6 +241,180 @@ public struct PipelineCoordinator {
                 options: options
             )
         }
+    }
+
+    private func validateCachedCandidate(
+        _ database: URL,
+        options: DatabasePipelineOptions,
+        manifest: PipelineManifest
+    ) throws {
+        let reports = options.outputRoot.appendingPathComponent("reports", isDirectory: true)
+        try replaceDerivedDirectory(reports, repositoryRoot: options.repositoryRoot)
+        let findings = try preflight(
+            manifest: manifest,
+            repositoryRoot: options.repositoryRoot,
+            crawlersRoot: options.crawlersRoot
+        )
+        let preflightReport = ReviewedInputPreflightReport(findings: findings)
+        try PipelineIO.writeJSON(preflightReport, to: reports.appendingPathComponent("preflight.json"))
+        try PipelineIO.writePreflightSummary(preflightReport, to: reports.appendingPathComponent("preflight.txt"))
+        guard preflightReport.passed else {
+            throw PipelineError.inputDrift("Reviewed loader-input preflight failed; see preflight reports")
+        }
+
+        try requireNoCacheSidecars(for: database)
+        let initialIdentity = try cacheCandidateFileIdentity(database)
+        try SQLiteFileAccess.requireClosed(at: database, cacheCandidate: true)
+
+        let executableDirectory = toolDirectory ?? Bundle.main.executableURL!.deletingLastPathComponent()
+        let validator = executableDirectory.appendingPathComponent("DatabaseValidator")
+        guard FileManager.default.isExecutableFile(atPath: validator.path) else {
+            throw PipelineError.infrastructure("Required cached-candidate validator is unavailable")
+        }
+
+        let validationReportURL = reports.appendingPathComponent("validation.json")
+        let validationSummaryURL = reports.appendingPathComponent("validation.txt")
+        let validatorStatus: Int32
+        do {
+            validatorStatus = try processRunner.run(
+                executable: validator,
+                arguments: [
+                    "--database", database.path,
+                    "--report", validationReportURL.path,
+                    "--summary", validationSummaryURL.path,
+                    "--cache-candidate"
+                ],
+                workingDirectory: nil,
+                environment: [:]
+            )
+        } catch {
+            throw PipelineError.infrastructure("Could not run cached-candidate validator: \(error.localizedDescription)")
+        }
+        if validatorStatus == PipelineError.candidateRejected("").exitCode {
+            throw PipelineError.candidateRejected("Cached database failed current validation; see reports/validation.json")
+        }
+        guard validatorStatus == 0 else {
+            throw PipelineError.infrastructure("Cached-candidate validator exited with status \(validatorStatus)")
+        }
+
+        let validationReport: DatabaseValidationReport
+        do {
+            validationReport = try JSONDecoder().decode(
+                DatabaseValidationReport.self,
+                from: Data(contentsOf: validationReportURL)
+            )
+            _ = try Data(contentsOf: validationSummaryURL)
+        } catch {
+            throw PipelineError.infrastructure("Cached-candidate validator did not produce readable reports: \(error.localizedDescription)")
+        }
+        guard validationReport.databaseRole == "candidate" else {
+            throw PipelineError.infrastructure("Cached-candidate validator produced a report for the wrong database role")
+        }
+        guard validationReport.passed else {
+            throw PipelineError.candidateRejected(
+                "Cached database failed current validation with \(validationReport.issues.count) issue(s)"
+            )
+        }
+
+        try requireNoCacheSidecars(for: database)
+        let finalIdentity = try cacheCandidateFileIdentity(database)
+        guard initialIdentity.sha256 == finalIdentity.sha256,
+              initialIdentity.bytes == finalIdentity.bytes else {
+            throw PipelineError.candidateRejected("Cached database changed during read-only validation")
+        }
+        try SQLiteFileAccess.requireClosed(at: database, cacheCandidate: true)
+
+        let reportData = try Data(contentsOf: validationReportURL)
+        let evidence = CacheCandidateValidationEvidence(
+            schemaVersion: 1,
+            status: "passed",
+            databaseSha256: finalIdentity.sha256,
+            databaseBytes: finalIdentity.bytes,
+            semanticDigest: validationReport.semanticDigest,
+            validationReportSha256: SHA256.hash(data: reportData)
+                .map { String(format: "%02x", $0) }.joined(),
+            validationReportBytes: Int64(reportData.count)
+        )
+        try PipelineIO.writeJSON(
+            evidence,
+            to: reports.appendingPathComponent("cache-candidate-validation.json")
+        )
+    }
+
+    private func requireNoCacheSidecars(for database: URL) throws {
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let sidecar = URL(fileURLWithPath: database.path + suffix)
+            var information = stat()
+            let status = sidecar.path.withCString { lstat($0, &information) }
+            if status == 0 {
+                throw PipelineError.candidateRejected(
+                    "Cached database is not standalone; sidecar exists: \(sidecar.lastPathComponent)"
+                )
+            }
+            guard errno == ENOENT else {
+                throw PipelineError.infrastructure(
+                    "Could not inspect cached database sidecar \(sidecar.lastPathComponent): \(String(cString: strerror(errno)))"
+                )
+            }
+        }
+    }
+
+    private func cacheCandidateFileIdentity(_ database: URL) throws -> CacheCandidateFileIdentity {
+        let descriptor = open(database.path, O_RDONLY | O_NOFOLLOW)
+        guard descriptor >= 0 else {
+            if errno == ENOENT || errno == ELOOP {
+                throw PipelineError.candidateRejected("Cached database is missing or is a symbolic link")
+            }
+            throw PipelineError.infrastructure(
+                "Could not safely open cached database: \(String(cString: strerror(errno)))"
+            )
+        }
+        defer { close(descriptor) }
+
+        var openedInformation = stat()
+        guard fstat(descriptor, &openedInformation) == 0 else {
+            throw PipelineError.infrastructure("Could not inspect the opened cached database")
+        }
+        guard (openedInformation.st_mode & S_IFMT) == S_IFREG,
+              openedInformation.st_uid == geteuid(),
+              openedInformation.st_nlink == 1,
+              (openedInformation.st_mode & 0o022) == 0,
+              openedInformation.st_size > 0 else {
+            throw PipelineError.candidateRejected("Cached database is not a private, owned regular file")
+        }
+        let initialState = CacheCandidateFileState(openedInformation)
+
+        var hasher = SHA256()
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
+        do {
+            while let chunk = try file.read(upToCount: 1024 * 1024), !chunk.isEmpty {
+                hasher.update(data: chunk)
+            }
+        } catch {
+            throw PipelineError.infrastructure("Could not read cached database: \(error.localizedDescription)")
+        }
+
+        var finalInformation = stat()
+        guard fstat(descriptor, &finalInformation) == 0 else {
+            throw PipelineError.infrastructure("Could not recheck cached database after validation")
+        }
+        var pathInformation = stat()
+        let pathStatus = database.path.withCString { lstat($0, &pathInformation) }
+        guard pathStatus == 0 else {
+            if errno == ENOENT {
+                throw PipelineError.candidateRejected("Cached database path disappeared during validation")
+            }
+            throw PipelineError.infrastructure("Could not recheck cached database path")
+        }
+        guard CacheCandidateFileState(finalInformation) == initialState,
+              CacheCandidateFileState(pathInformation) == initialState else {
+            throw PipelineError.candidateRejected("Cached database changed during read-only validation")
+        }
+
+        return CacheCandidateFileIdentity(
+            sha256: hasher.finalize().map { String(format: "%02x", $0) }.joined(),
+            bytes: Int64(openedInformation.st_size)
+        )
     }
 
     private func executePipeline(
@@ -450,18 +672,19 @@ public struct PipelineCoordinator {
 
 /// Checks generated SQLite paths without following symlinks and refuses paths that another process has open.
 enum SQLiteFileAccess {
-    static func itemType(at url: URL) throws -> mode_t? {
+    static func itemType(at url: URL, cacheCandidate: Bool = false) throws -> mode_t? {
         var information = stat()
         let status = url.path.withCString { lstat($0, &information) }
         guard status == 0 else {
             if errno == ENOENT { return nil }
-            throw PipelineError.generation("Could not inspect SQLite path \(url.path): \(String(cString: strerror(errno)))")
+            let message = "Could not inspect SQLite path \(url.path): \(String(cString: strerror(errno)))"
+            throw cacheCandidate ? PipelineError.infrastructure(message) : PipelineError.generation(message)
         }
         return information.st_mode & S_IFMT
     }
 
-    static func requireClosed(at url: URL) throws {
-        guard try itemType(at: url) != nil else { return }
+    static func requireClosed(at url: URL, cacheCandidate: Bool = false) throws {
+        guard try itemType(at: url, cacheCandidate: cacheCandidate) != nil else { return }
         let process = Process()
         let standardOutput = Pipe()
         let standardError = Pipe()
@@ -472,17 +695,20 @@ enum SQLiteFileAccess {
         do {
             try process.run()
         } catch {
-            throw PipelineError.generation("Could not check whether SQLite resource is open: \(error.localizedDescription)")
+            let message = "Could not check whether SQLite resource is open: \(error.localizedDescription)"
+            throw cacheCandidate ? PipelineError.infrastructure(message) : PipelineError.generation(message)
         }
         process.waitUntilExit()
         let output = String(data: standardOutput.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         let errorOutput = String(data: standardError.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         if process.terminationStatus == 0 {
             let owners = output.split(whereSeparator: { $0.isNewline }).joined(separator: ", ")
-            throw PipelineError.generation("Refusing to modify an open SQLite resource \(url.path); process id(s): \(owners)")
+            let message = "Refusing to use an open SQLite resource \(url.path); process id(s): \(owners)"
+            throw cacheCandidate ? PipelineError.candidateRejected(message) : PipelineError.generation(message)
         }
         guard process.terminationStatus == 1, errorOutput.isEmpty, output.isEmpty else {
-            throw PipelineError.generation("Could not confirm that SQLite resource is closed: \(url.path)")
+            let message = "Could not confirm that SQLite resource is closed: \(url.path)"
+            throw cacheCandidate ? PipelineError.infrastructure(message) : PipelineError.generation(message)
         }
     }
 }

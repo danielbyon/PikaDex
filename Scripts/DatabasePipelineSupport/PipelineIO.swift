@@ -369,6 +369,11 @@ public struct PipelineProcessRunner: PipelineProcessRunning {
             throw PipelineError.generation("Could not launch \(executable.lastPathComponent): \(error.localizedDescription)")
         }
         process.waitUntilExit()
+        guard process.terminationReason == .exit else {
+            throw PipelineError.infrastructure(
+                "\(executable.lastPathComponent) terminated by signal \(process.terminationStatus)"
+            )
+        }
         return process.terminationStatus
     }
 }

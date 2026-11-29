@@ -11,9 +11,9 @@ recovery decisions remain in effect.
 1. The compiled Core Data model and reviewed, checked-in source inputs define
    the catalog. `DatabaseLoader` generates `Pokedex.sqlite` from the current
    checkout.
-2. `Scripts/pokedex-data-pipeline generate` is the canonical developer and CI
-   entry point. It prepares pinned tools as needed, checks the reviewed inputs,
-   generates a candidate, validates it, and installs it safely.
+2. `Scripts/pokedex-data-pipeline generate` is the canonical developer entry
+   point. CI uses the cache-aware verification flow in ADR-0007; a cache hit
+   still requires current source checks and candidate validation.
 3. Image files remain ordinary Git content. Developer setup and CI do not
    require Git LFS.
 4. No Git history or refs are rewritten under this decision. Existing
@@ -55,8 +55,8 @@ sets DELETE journal mode, and validates the result before installation. It
 keeps an existing database and its sidecars together until replacement is
 verified. On installation failure, the installer restores the previous store
 when possible and retains both directories for recovery. `verify` validates a
-candidate without installing it. The release-verification command invokes
-`generate`, so run it in a disposable checkout when preserving a local database.
+candidate without installing it. The release-verification command uses
+`verify`, so it leaves the checkout's generated database and sidecars alone.
 
 ### Why Git LFS was declined
 

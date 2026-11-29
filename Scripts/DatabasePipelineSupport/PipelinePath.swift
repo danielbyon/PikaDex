@@ -145,6 +145,8 @@ public enum PipelineError: Error, CustomStringConvertible, Equatable {
     case inputDrift(String)
     case generation(String)
     case validation(String)
+    case candidateRejected(String)
+    case infrastructure(String)
     case semanticDrift(String)
     case acquisitionBlocked(String)
 
@@ -157,6 +159,8 @@ public enum PipelineError: Error, CustomStringConvertible, Equatable {
              let .inputDrift(message),
              let .generation(message),
              let .validation(message),
+             let .candidateRejected(message),
+             let .infrastructure(message),
              let .semanticDrift(message),
              let .acquisitionBlocked(message):
             return message
@@ -173,6 +177,10 @@ public enum PipelineError: Error, CustomStringConvertible, Equatable {
             return 4
         case .semanticDrift:
             return 5
+        case .candidateRejected:
+            return 6
+        case .infrastructure:
+            return 7
         }
     }
 }

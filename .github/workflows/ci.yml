@@ -6,6 +6,12 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      force_database_regeneration:
+        description: Regenerate the catalog without restoring or saving the cache
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -16,13 +22,69 @@ jobs:
     timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      PIKADEX_CACHE_FORCED: ${{ github.event_name == 'workflow_dispatch' && inputs.force_database_regeneration }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
 
+      - name: Establish release verifier ownership marker
+        id: verifier_root
+        env:
+          PIKADEX_RELEASE_BUILD_ROOT: ${{ runner.temp }}/PikaDex-A2
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected_root="${RUNNER_TEMP%/}/PikaDex-A2"
+          root="$PIKADEX_RELEASE_BUILD_ROOT"
+          marker="$root/.pokedex-release-verification"
+          marker_text='PikaDex A2 verification runner owns this directory.'
+          if [ "$root" != "$expected_root" ] || [[ "$root" != /* ]]; then
+            printf '::error::Unexpected release verification root\n'
+            exit 1
+          fi
+          current=""
+          IFS='/' read -r -a components <<< "${root#/}"
+          for component in "${components[@]}"; do
+            current="${current}/${component}"
+            if [ -L "$current" ]; then
+              printf '::error::Release verification root contains a symbolic-link component: %s\n' "$current"
+              exit 1
+            fi
+          done
+          if [ ! -e "$root" ]; then
+            mkdir -m 700 "$root"
+          fi
+          if [ ! -d "$root" ]; then
+            printf '::error::Release verification root is not a directory\n'
+            exit 1
+          fi
+          root_owner="$(/usr/bin/stat -f '%u' "$root")"
+          root_mode="$(/usr/bin/stat -f '%Lp' "$root")"
+          if [ "$root_owner" != "$(/usr/bin/id -u)" ] || (( (8#$root_mode & 18) != 0 )); then
+            printf '::error::Release verification root is not privately owned\n'
+            exit 1
+          fi
+          if [ -L "$marker" ]; then
+            printf '::error::Release verification ownership marker is a symbolic link\n'
+            exit 1
+          fi
+          if [ -e "$marker" ]; then
+            if [ ! -f "$marker" ] || [ "$(cat "$marker")" != "$marker_text" ]; then
+              printf '::error::Release verification ownership marker is invalid\n'
+              exit 1
+            fi
+          else
+            if [ -n "$(/usr/bin/find "$root" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
+              printf '::error::Refusing to claim a nonempty unowned verification root\n'
+              exit 1
+            fi
+            ( set -o noclobber; printf '%s\n' "$marker_text" > "$marker" )
+          fi
+
       - name: Verify Xcode 27.2
+        id: verify_xcode
         shell: bash
         run: |
           test -d "$DEVELOPER_DIR"
@@ -32,20 +94,74 @@ jobs:
           xcrun swift --version
 
       - name: Run release verifier Python tests
+        id: python_tests
         run: |
           python3 -m unittest \
             Scripts.tests.test_release_verification_inventory \
-            Scripts.tests.test_capture_enumeration_xcresult
+            Scripts.tests.test_capture_enumeration_xcresult \
+            Scripts.tests.test_catalog_cache \
+            Scripts.tests.test_ci_catalog_verification
 
-      - name: Run canonical release verification
-        id: verification
+      - name: Prepare catalog cache fingerprint
+        id: cache_fingerprint
+        env:
+          PIKADEX_RELEASE_BUILD_ROOT: ${{ runner.temp }}/PikaDex-A2
+          PIKADEX_SIMULATOR_DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.0
+        run: python3 Scripts/ci_catalog_verification.py prepare
+
+      - name: Restore catalog cache
+        id: catalog_cache_restore
+        if: >-
+          steps.cache_fingerprint.outcome == 'success' &&
+          steps.cache_fingerprint.outputs.cache_usable == 'true' &&
+          env.PIKADEX_CACHE_FORCED != 'true'
+        uses: actions/cache/restore@v6
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: "5"
+        with:
+          path: build/ci-catalog-cache/payload
+          key: ${{ steps.cache_fingerprint.outputs.key }}
+
+      - name: Verify or generate catalog
+        id: catalog_stage
+        if: always() && steps.cache_fingerprint.outcome == 'success'
+        env:
+          PIKADEX_RELEASE_BUILD_ROOT: ${{ runner.temp }}/PikaDex-A2
+          PIKADEX_SIMULATOR_DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.0
+          PIKADEX_CACHE_RESTORE_OUTCOME: ${{ steps.catalog_cache_restore.outcome }}
+          PIKADEX_CACHE_RESTORE_HIT: ${{ steps.catalog_cache_restore.outputs.cache-hit }}
+          PIKADEX_CACHE_PRIMARY_KEY: ${{ steps.catalog_cache_restore.outputs.cache-primary-key }}
+          PIKADEX_CACHE_MATCHED_KEY: ${{ steps.catalog_cache_restore.outputs.cache-matched-key }}
+        run: python3 Scripts/ci_catalog_verification.py catalog
+
+      - name: Save verified catalog cache
+        id: catalog_cache_save
+        if: >-
+          always() &&
+          steps.cache_fingerprint.outcome == 'success' &&
+          steps.cache_fingerprint.outputs.cache_usable == 'true' &&
+          steps.catalog_stage.outcome == 'success' &&
+          steps.catalog_stage.outputs.cache_save_eligible == 'true' &&
+          env.PIKADEX_CACHE_FORCED != 'true'
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        timeout-minutes: 10
+        with:
+          path: build/ci-catalog-cache/payload
+          key: ${{ steps.cache_fingerprint.outputs.key }}
+
+      - name: Build app and run canonical suites
+        id: app_stage
+        if: always()
         env:
           PIKADEX_RELEASE_BUILD_ROOT: ${{ runner.temp }}/PikaDex-A2
           PIKADEX_SIMULATOR_DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.0
         shell: bash
         run: |
           set +e
-          Scripts/pokedex-release-verification &
+          python3 Scripts/ci_catalog_verification.py app &
           verifier_pid=$!
           python3 Scripts/capture_enumeration_xcresult.py "$PIKADEX_RELEASE_BUILD_ROOT" \
             --watch-verifier-pid "$verifier_pid" \
@@ -98,6 +214,8 @@ jobs:
               printf 'workflow_run_id=%s\n' "${GITHUB_RUN_ID:-unknown}"
               printf 'workflow_run_attempt=%s\n' "${GITHUB_RUN_ATTEMPT:-unknown}"
               printf 'workflow_sha=%s\n' "${GITHUB_SHA:-unknown}"
+              printf 'workflow_file_sha=%s\n' "${GITHUB_WORKFLOW_SHA:-unknown}"
+              printf 'workflow_ref=%s\n' "${GITHUB_WORKFLOW_REF:-unknown}"
               printf 'checkout_commit=%s\n' "$(git rev-parse HEAD 2>/dev/null || printf unavailable)"
               printf 'checkout_tree=%s\n' "$(git rev-parse 'HEAD^{tree}' 2>/dev/null || printf unavailable)"
               printf 'log_window_minutes=%s\n' "$DIAGNOSTIC_WINDOW_MINUTES"
@@ -219,6 +337,25 @@ jobs:
             printf 'crash_report_directory=missing\n' >> "$status_file"
           fi
           printf 'crash_reports_copied=%s total_bytes=%s\n' "$copied_reports" "$copied_bytes" >> "$status_file"
+
+      - name: Finalize verification evidence
+        id: finalize_verification
+        if: always()
+        env:
+          PIKADEX_RELEASE_BUILD_ROOT: ${{ runner.temp }}/PikaDex-A2
+          PIKADEX_CACHE_RESTORE_OUTCOME: ${{ steps.catalog_cache_restore.outcome }}
+          PIKADEX_CACHE_RESTORE_HIT: ${{ steps.catalog_cache_restore.outputs.cache-hit }}
+          PIKADEX_CACHE_PRIMARY_KEY: ${{ steps.catalog_cache_restore.outputs.cache-primary-key }}
+          PIKADEX_CACHE_MATCHED_KEY: ${{ steps.catalog_cache_restore.outputs.cache-matched-key }}
+          PIKADEX_CACHE_SAVE_OUTCOME: ${{ steps.catalog_cache_save.outcome }}
+          PIKADEX_CACHE_SAVE_ATTEMPTED: ${{ steps.catalog_cache_save.outcome != 'skipped' }}
+          PIKADEX_VERIFICATION_ROOT_STEP_OUTCOME: ${{ steps.verifier_root.outcome }}
+          PIKADEX_XCODE_STEP_OUTCOME: ${{ steps.verify_xcode.outcome }}
+          PIKADEX_PYTHON_TEST_STEP_OUTCOME: ${{ steps.python_tests.outcome }}
+          PIKADEX_PREPARE_STEP_OUTCOME: ${{ steps.cache_fingerprint.outcome }}
+          PIKADEX_CATALOG_STEP_OUTCOME: ${{ steps.catalog_stage.outcome }}
+          PIKADEX_APP_STEP_OUTCOME: ${{ steps.app_stage.outcome }}
+        run: python3 Scripts/ci_catalog_verification.py finalize
 
       - name: Upload verification evidence
         if: always()

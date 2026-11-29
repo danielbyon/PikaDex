@@ -29,7 +29,7 @@ record whether manual reconciliation approved them. Their crawler-to-input
 provenance remains an open blocker. The tools cannot regenerate these files or
 update their hashes automatically.
 
-## 2. Canonical developer and CI command
+## 2. Developer generation and CI catalog cache
 
 ### First-time checkout
 
@@ -46,17 +46,31 @@ elsewhere. The manifest retains its reviewed `Crawlers/Data/...` names; the
 pipeline reads those files from `PikaDexCrawlers/Data/...` and normalizes them
 under the same logical paths for `DatabaseLoader`.
 
-If the source checkout or its `Data/` directory is missing, the command stops
-with setup instructions before generating a database. CI checks out the pinned
-public revision with a blobless partial clone and a `Data/` sparse checkout.
-Updating the source revision requires review of the external repository
-change. Changed loader inputs also require checksum review and a matching
-manifest update.
+If the source checkout or its `Data/` directory is missing, the developer
+command stops with setup instructions before generating a database. Updating
+the source revision requires review of the external repository change. Changed
+loader inputs also require checksum review and a matching manifest update.
+
+CI computes its cache fingerprint before provisioning the crawler checkout or
+Swift packages. The catalog stage then checks out the pinned crawler revision
+and prepares pinned tools. An exact-key cache candidate still receives current
+reviewed-input preflight, model checks, and fresh offline validation; only
+`DatabaseLoader` is skipped on an accepted hit. A miss or recoverably rejected
+candidate follows the source-verification path. The
+`force_database_regeneration` workflow input skips both cache actions and uses
+that path directly. Cache action success is recorded separately from evidence
+that GitHub published the key.
+
+Reports from a rejected cache candidate are retained under
+`reports/rejected-cache-candidate`. Fresh generation writes its own reports
+under `reports/pipeline`, so a rejected report cannot satisfy a generation
+gate. The capture manifest records which reports were copied and which were
+missing or unsafe.
 
 ### Generate
 
-`generate` is the canonical developer and CI entry point. It builds or refreshes
-the tooling products, verifies reviewed inputs, creates normalized copies,
+`generate` is the canonical developer entry point. It builds or refreshes the
+tooling products, verifies reviewed inputs, creates normalized copies,
 generates and validates a SQLite candidate, and safely installs it at
 `Modules/PokedexCore/Resources/Database/Pokedex.sqlite`:
 
@@ -98,13 +112,17 @@ Scripts/pokedex-data-pipeline compare \
 
 Xcode checks that the generated resource exists, then copies `Pokedex.sqlite`
 into `PokedexCore`. Ordinary builds do not generate or download the database.
-CI checks out source as regular Git content and runs `generate` before building
-the app.
+CI's catalog stage provides the verified candidate to the app stage without
+installing it in the checkout.
 
 Exit codes are `0` for success, `2` for usage, prerequisite, manifest, path,
 checksum, reviewed-input preflight, or acquisition-policy failures, `3` for
 generation or installation failures, `4` for validation failures, and `5`
-for semantic drift when an explicit baseline is supplied.
+for semantic drift when an explicit baseline is supplied. Exit code `6` marks
+a rejected cached database candidate. Exit code `7` marks an infrastructure
+failure while checking a cache candidate or running a pipeline process. A
+signal-terminated process is reported as infrastructure failure; it cannot be
+mistaken for the candidate-rejection status.
 
 ## 3. Automated phases
 
@@ -312,3 +330,64 @@ The `Modules` tests open the catalog through the `PokedexCore` bundle. Pipeline
 tests use temporary SQLite fixtures and fake process runners; they do not
 invoke live crawlers or require Numbers. See `NEW_GAME.md` for the released-game
 workflow.
+
+## 10. CI catalog cache
+
+The workflow key is `pikadex-catalog-v1-<sha256>`. Fingerprinting runs before
+crawler checkout, workspace-lock creation, and package resolution. It hashes
+the tracked Swift files in `DatabaseLoader/`, `DatabaseValidator/`,
+`Scripts/DatabasePipeline/`, `Scripts/DatabasePipelineSupport/`, and
+`Modules/PokedexCore/`, excluding tests and DocC documentation. It also hashes
+the complete `Pokedex.xcdatamodeld` bundle, including `.xccurrentversion`, the
+project configuration, the database tool schemes, generation and verification
+scripts, pipeline manifest, crawler pin, and canonical package lock. The
+manifest's reviewed-source and model identities and the pinned crawler revision
+are recorded in the fingerprint.
+
+The scalar inputs are the Python, Xcode, and Swift versions; macOS version and
+build; macOS SDK version and build; architecture; and
+`PIKADEX_PIPELINE_CONFIGURATION` (default `Debug`). CI observes these values
+before provisioning and again when validating the catalog-to-app handoff. It
+retains the first observation in `toolchain.json` and the second in
+`toolchain-stage-two.json`. The fingerprint does not read complete resolved
+Xcode build-setting maps.
+
+The fixed preparation values are the `DatabaseLoader` package-resolution scheme,
+the `DatabaseLoader`, `DatabaseValidator`, and `DatabasePipeline` build schemes,
+the `generic/platform=macOS` destination, package flags
+`-onlyUsePackageVersionsFromResolvedFile` and `-skipPackageUpdates`, offline
+flags `-disableAutomaticPackageResolution`,
+`-onlyUsePackageVersionsFromResolvedFile`, and `-skipPackageUpdates`, and
+command overrides `PIKADEX_SKIP_GENERATED_DATABASE_CHECK=YES` and
+`CODE_SIGNING_ALLOWED=NO`. The only environment overrides are `ARCHS`,
+`SDKROOT`, `SWIFT_VERSION`, `ONLY_ACTIVE_ARCH`,
+`MACOSX_DEPLOYMENT_TARGET`, and `IPHONEOS_DEPLOYMENT_TARGET`. The fingerprint
+does not use the checkout commit, simulator identity, or complete resolved
+build-setting output. It excludes unrelated artwork, app-only resources, the
+UserData model, tests, and documentation.
+
+GitHub Actions restores only the exact key; there are no fallback restore keys.
+The stable payload path is `build/ci-catalog-cache/payload`. A restored database
+is copied into the run's candidate directory only after current preflight,
+model, integrity, and offline validation pass. The validation report and
+companion evidence must agree on candidate digest, byte count, semantic digest,
+and validation-report digest and size. Cached manifest and crawler revisions
+must match the current fingerprint inputs. The original source commit and
+producing workflow run and attempt remain provenance fields; they do not need
+to match the current checkout or run. Metadata records provenance and does not
+prove semantic validity.
+
+Before app verification, every catalog prerequisite gate must have a complete
+passing record. Stage two observes the toolchain again and checks the
+candidate's digest, byte count, regular-file device and inode, closed state,
+and absence of SQLite sidecars. Both stages record and verify the workflow
+definition SHA and ref as part of the run identity. Malformed or rejected
+cached data falls back to source verification when reviewed inputs and cache
+infrastructure are healthy. Input drift or infrastructure failures stop the
+run and retain their evidence.
+The payload contains a standalone SQLite database and its source commit,
+pipeline manifest digest, crawler revision, semantic digest, and producing
+workflow run and attempt. Sidecars are rejected. Cache metadata is capped at
+64 KiB before JSON parsing. The cache save step runs before app builds and
+simulator suites. A successful save step alone does not establish that GitHub
+published the entry.
