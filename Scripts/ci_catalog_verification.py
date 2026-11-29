@@ -6,6 +6,7 @@ import json
 import errno
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import sys
@@ -19,8 +20,25 @@ else:
 
 
 STAGE_STATE_SCHEMA_VERSION = 1
-STAGE_HANDOFF_SCHEMA_VERSION = 1
-TASK_NAME = "PikaDex Issue #48 CI catalog cache verification"
+STAGE_HANDOFF_SCHEMA_VERSION = 2
+VERIFICATION_PURPOSE = "CI catalog verification"
+CATALOG_PREREQUISITE_GATES = (
+    "preflight",
+    "toolchain_capture",
+    "catalog_fingerprint",
+    "crawler_provision",
+    "package_provision",
+    "network_isolation_probe",
+    "catalog_verify",
+    "candidate_database_binding",
+)
+CACHED_CANDIDATE_REPORT_NAMES = (
+    "preflight.json",
+    "preflight.txt",
+    "validation.json",
+    "validation.txt",
+    "cache-candidate-validation.json",
+)
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -39,7 +57,7 @@ def _truthy(value: str | None) -> bool:
 class CICatalogVerificationRunner(release.VerificationRunner):
     """Carry one task-bound CI run through fingerprint, catalog, and app stages."""
 
-    task_name = TASK_NAME
+    task_name = VERIFICATION_PURPOSE
 
     def __init__(self) -> None:
         super().__init__()
@@ -61,11 +79,40 @@ class CICatalogVerificationRunner(release.VerificationRunner):
     def cache_payload(self) -> Path:
         return release.REPOSITORY_ROOT / catalog_cache.CACHE_PAYLOAD_RELATIVE_PATH
 
+    @property
+    def cache_candidate_output(self) -> Path:
+        return self.work / "CacheCandidateValidation"
+
     def _workflow_identity(self) -> dict:
         return {
             "runId": os.environ.get("GITHUB_RUN_ID") or None,
             "runAttempt": os.environ.get("GITHUB_RUN_ATTEMPT") or None,
+            "workflowRef": os.environ.get("GITHUB_WORKFLOW_REF") or None,
+            "workflowSha": os.environ.get("GITHUB_WORKFLOW_SHA") or None,
         }
+
+    @staticmethod
+    def _workflow_identity_is_complete(identity: object) -> bool:
+        """Require a run, attempt, workflow ref, and full workflow-file SHA."""
+        if not isinstance(identity, dict):
+            return False
+        run_id = identity.get("runId")
+        run_attempt = identity.get("runAttempt")
+        workflow_ref = identity.get("workflowRef")
+        workflow_sha = identity.get("workflowSha")
+        return (
+            isinstance(run_id, str)
+            and run_id.isdecimal()
+            and int(run_id) > 0
+            and isinstance(run_attempt, str)
+            and run_attempt.isdecimal()
+            and int(run_attempt) > 0
+            and isinstance(workflow_ref, str)
+            and bool(workflow_ref.strip())
+            and isinstance(workflow_sha, str)
+            and len(workflow_sha) == 40
+            and all(character in "0123456789abcdef" for character in workflow_sha)
+        )
 
     def _repository_state(self) -> dict:
         root = release.REPOSITORY_ROOT
@@ -109,19 +156,118 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             "untrackedSha256": _canonical_sha256(untracked),
         }
 
-    def _toolchain_fingerprint_fields(self) -> dict[str, str]:
+    def _toolchain_fingerprint_fields(self, values: dict | None = None) -> dict[str, str]:
         try:
-            values = json.loads((self.evidence / "toolchain.json").read_text(encoding="utf-8"))
+            if values is None:
+                values = json.loads((self.evidence / "toolchain.json").read_text(encoding="utf-8"))
             fields = {
                 "xcode": values["xcode"],
                 "swift": values["swift"],
+                "pythonVersion": values["pythonVersion"],
                 "macOSVersion": values["macOS"],
+                "macOSBuild": values["macOSBuild"],
                 "macOSSDK": values["macOSSDK"],
+                "macOSSDKBuild": values["macOSSDKBuild"],
                 "architecture": values["architecture"],
             }
         except (OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError) as error:
             raise release.VerificationError(f"Could not construct catalog fingerprint toolchain identity: {error}") from error
         return fields
+
+    def _observe_stage_two_toolchain(self, log: Path) -> dict[str, str]:
+        values = self._observe_toolchain(log)
+        path = self.evidence / "toolchain-stage-two.json"
+        release.atomic_json(path, values)
+        self.manifest["stageTwoToolchain"] = path.name
+        self.provenance["stageTwoToolchainPath"] = path.name
+        release.atomic_json(self.evidence / "provenance.json", self.provenance)
+        self._write_manifest()
+        return values
+
+    def _require_candidate_closed(self) -> None:
+        try:
+            result = subprocess.run(
+                ["/usr/sbin/lsof", "-t", str(self.candidate)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except OSError as error:
+            raise release.GateFailure(
+                f"Could not confirm that the candidate database is closed: {error}",
+                2,
+                "infrastructure_unavailable",
+            ) from error
+        if result.returncode == 0 and result.stdout.strip():
+            owners = ", ".join(line.strip() for line in result.stdout.splitlines() if line.strip())
+            raise release.GateFailure(
+                f"Candidate database is still open by process id(s): {owners}",
+                2,
+                "candidate_binding",
+            )
+        if result.returncode != 1 or result.stdout or result.stderr:
+            raise release.GateFailure(
+                "Could not confirm that the candidate database is closed",
+                2,
+                "infrastructure_unavailable",
+            )
+
+    def _require_validated_candidate_hash(self) -> str:
+        digest = super()._require_validated_candidate_hash()
+        record = self.provenance.get("candidateDatabase", {})
+        expected_bytes = record.get("bytes")
+        if type(expected_bytes) is not int or expected_bytes <= 0:
+            raise release.GateFailure("Validated candidate database size is missing or invalid", 2, "incomplete")
+        try:
+            before = catalog_cache.inspect_candidate_file(self.candidate, digest, expected_bytes)
+        except catalog_cache.CacheCandidateRejected as error:
+            raise release.GateFailure(str(error), 2, "candidate_binding") from error
+        except catalog_cache.CacheCandidateInfrastructureError as error:
+            raise release.GateFailure(str(error), 2, "infrastructure_unavailable") from error
+        self._require_candidate_closed()
+        try:
+            after = catalog_cache.inspect_candidate_file(self.candidate, digest, expected_bytes)
+        except catalog_cache.CacheCandidateRejected as error:
+            raise release.GateFailure(str(error), 2, "candidate_binding") from error
+        except catalog_cache.CacheCandidateInfrastructureError as error:
+            raise release.GateFailure(str(error), 2, "infrastructure_unavailable") from error
+        if before["fileIdentity"] != after["fileIdentity"]:
+            raise release.GateFailure("Candidate database file identity changed during verification", 2, "candidate_binding")
+        record["fileIdentity"] = after["fileIdentity"]
+        return digest
+
+    def _catalog_prerequisite_gate_snapshot(self) -> dict[str, dict]:
+        snapshot = {}
+        for name in CATALOG_PREREQUISITE_GATES:
+            record = self.gates.get(name)
+            if (
+                not isinstance(record, dict)
+                or record.get("status") != "passed"
+                or not isinstance(record.get("startedAt"), str)
+                or not record["startedAt"]
+                or not isinstance(record.get("finishedAt"), str)
+                or not record["finishedAt"]
+                or "exitCode" not in record
+                or "failureKind" not in record
+            ):
+                raise release.GateFailure(
+                    f"Catalog prerequisite gate record is missing or incomplete: {name}",
+                    2,
+                    "incomplete",
+                )
+            if (
+                type(record["exitCode"]) is not int
+                or record["exitCode"] != 0
+                or record.get("failureKind") not in (None, "")
+                or record.get("failure") not in (None, "")
+            ):
+                raise release.GateFailure(
+                    f"Catalog prerequisite gate record is inconsistent: {name}",
+                    2,
+                    "candidate_binding",
+                )
+            snapshot[name] = dict(record)
+        return snapshot
 
     def _capture_catalog_fingerprint(self, log: Path) -> None:
         fingerprint = catalog_cache.build_catalog_fingerprint(
@@ -174,7 +320,7 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             return
         state = {
             "schemaVersion": STAGE_STATE_SCHEMA_VERSION,
-            "task": TASK_NAME,
+            "task": VERIFICATION_PURPOSE,
             "runnerRoot": str(self.root),
             "workflow": self._workflow_identity(),
             "gateNames": self.gate_names,
@@ -230,7 +376,7 @@ class CICatalogVerificationRunner(release.VerificationRunner):
         if (
             not isinstance(state, dict)
             or state.get("schemaVersion") != STAGE_STATE_SCHEMA_VERSION
-            or state.get("task") != TASK_NAME
+            or state.get("task") != VERIFICATION_PURPOSE
             or state.get("runnerRoot") != str(self.root)
             or state.get("workflow") != self._workflow_identity()
             or state.get("gateNames") != self.gate_names
@@ -390,7 +536,7 @@ class CICatalogVerificationRunner(release.VerificationRunner):
         self.initial_workspace_lock = None
         self.manifest = {
             "schemaVersion": 1,
-            "task": TASK_NAME,
+            "task": VERIFICATION_PURPOSE,
             "startedAt": release.utc_now(),
             "repository": "danielbyon/PikaDex",
             "repositoryRoot": str(release.REPOSITORY_ROOT),
@@ -455,10 +601,11 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                 observed[key] = value
         workflow = self._workflow_identity()
         return (
-            bool(workflow.get("runId"))
-            and bool(workflow.get("runAttempt"))
+            self._workflow_identity_is_complete(workflow)
             and observed.get("workflow_run_id") == workflow["runId"]
             and observed.get("workflow_run_attempt") == workflow["runAttempt"]
+            and observed.get("workflow_file_sha") == workflow["workflowSha"]
+            and observed.get("workflow_ref") == workflow["workflowRef"]
         )
 
     def _restore_from_existing_evidence(self) -> None:
@@ -563,7 +710,7 @@ class CICatalogVerificationRunner(release.VerificationRunner):
     def _prepare(self) -> int:
         try:
             self._initialize()
-            self.manifest["task"] = TASK_NAME
+            self.manifest["task"] = VERIFICATION_PURPOSE
             self.manifest["cacheVerification"] = {"stage": "prepare", "schemaVersion": STAGE_STATE_SCHEMA_VERSION}
             self.manifest["workflowIdentity"] = self._workflow_identity()
             self._write_manifest()
@@ -689,6 +836,149 @@ class CICatalogVerificationRunner(release.VerificationRunner):
         release.atomic_json(self.evidence / "provenance.json", self.provenance)
         self._write_cache_decision()
 
+    def _retain_rejected_candidate_reports(self, reason: str) -> str:
+        evidence_reports = self.evidence / "reports"
+        if evidence_reports.is_symlink() or (evidence_reports.exists() and not evidence_reports.is_dir()):
+            raise release.VerificationError("Pipeline report evidence path is unsafe")
+        evidence_reports.mkdir(parents=True, exist_ok=True)
+        destination_root = evidence_reports / "rejected-cache-candidate"
+        if destination_root.is_symlink() or (destination_root.exists() and not destination_root.is_dir()):
+            raise release.VerificationError("Rejected-candidate evidence path is unsafe")
+        destination_root.mkdir(exist_ok=True)
+
+        source_root = self.cache_candidate_output / "reports"
+        source_root_status = "ready"
+        source_root_error = None
+        try:
+            output_information = self.cache_candidate_output.lstat()
+        except FileNotFoundError:
+            source_root_status = "missing"
+        except OSError as error:
+            source_root_status = "unreadable"
+            source_root_error = str(error)
+        else:
+            if (
+                not stat.S_ISDIR(output_information.st_mode)
+                or output_information.st_uid != os.getuid()
+            ):
+                source_root_status = "unsafe"
+
+        if source_root_status == "ready":
+            try:
+                reports_information = source_root.lstat()
+            except FileNotFoundError:
+                source_root_status = "missing"
+            except OSError as error:
+                source_root_status = "unreadable"
+                source_root_error = str(error)
+            else:
+                if (
+                    not stat.S_ISDIR(reports_information.st_mode)
+                    or reports_information.st_uid != os.getuid()
+                ):
+                    source_root_status = "unsafe"
+
+        report_records = {}
+        for name in CACHED_CANDIDATE_REPORT_NAMES:
+            source = source_root / name
+            destination = destination_root / name
+            if source_root_status != "ready":
+                report_records[name] = {"status": source_root_status}
+                if source_root_error is not None:
+                    report_records[name]["reason"] = source_root_error
+                continue
+            try:
+                information = source.lstat()
+            except FileNotFoundError:
+                report_records[name] = {"status": "missing"}
+                continue
+            except OSError as error:
+                report_records[name] = {"status": "unreadable", "reason": str(error)}
+                continue
+            if not stat.S_ISREG(information.st_mode) or information.st_uid != os.getuid():
+                report_records[name] = {"status": "unsafe"}
+                continue
+            try:
+                digest = release.sha256_file(source)
+                if destination.exists() or destination.is_symlink():
+                    if (
+                        destination.is_symlink()
+                        or not destination.is_file()
+                        or release.sha256_file(destination) != digest
+                        or destination.stat().st_size != information.st_size
+                    ):
+                        report_records[name] = {"status": "conflict"}
+                        continue
+                else:
+                    shutil.copy2(source, destination)
+                report_records[name] = {
+                    "status": "captured",
+                    "sha256": digest,
+                    "bytes": information.st_size,
+                }
+            except OSError as error:
+                report_records[name] = {"status": "copy_failed", "reason": str(error)}
+
+        capture = {
+            "purpose": "reports retained from a rejected cache candidate",
+            "reason": reason,
+            "status": "complete" if all(item["status"] == "captured" for item in report_records.values()) else "partial",
+            "reports": report_records,
+        }
+        capture_path = destination_root / "capture.json"
+        if capture_path.exists() or capture_path.is_symlink():
+            if capture_path.is_symlink() or not capture_path.is_file():
+                raise release.VerificationError("Refusing to overwrite conflicting rejected-candidate capture evidence")
+            try:
+                previous_capture = json.loads(capture_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, json.JSONDecodeError) as error:
+                raise release.VerificationError("Refusing to overwrite unreadable rejected-candidate capture evidence") from error
+            if previous_capture != capture:
+                raise release.VerificationError("Refusing to overwrite conflicting rejected-candidate capture evidence")
+        else:
+            release.atomic_json(capture_path, capture)
+
+        relative_capture = capture_path.relative_to(self.evidence).as_posix()
+        candidate_validation = self.cache_decision.setdefault("candidateValidation", {})
+        candidate_validation["reportCapture"] = relative_capture
+        self.manifest["rejectedCacheCandidateEvidence"] = relative_capture
+        self.provenance["rejectedCacheCandidateEvidence"] = {
+            "path": relative_capture,
+            "status": capture["status"],
+        }
+        release.atomic_json(self.evidence / "provenance.json", self.provenance)
+        self._write_manifest()
+        return relative_capture
+
+    def _collect_cache_candidate_reports(self) -> list[str]:
+        source_root = self.cache_candidate_output / "reports"
+        destination_root = self.evidence / "reports" / "pipeline"
+        if destination_root.is_symlink() or (destination_root.exists() and not destination_root.is_dir()):
+            raise release.GateFailure("Current pipeline report destination is unsafe", 2, "incomplete")
+        destination_root.mkdir(parents=True, exist_ok=True)
+        collected = []
+        for name in CACHED_CANDIDATE_REPORT_NAMES:
+            source = source_root / name
+            destination = destination_root / name
+            if source.is_symlink() or not source.is_file():
+                continue
+            digest = release.sha256_file(source)
+            if destination.exists() or destination.is_symlink():
+                if (
+                    destination.is_symlink()
+                    or not destination.is_file()
+                    or release.sha256_file(destination) != digest
+                ):
+                    raise release.GateFailure(
+                        f"Current pipeline report conflicts with retained evidence: {name}",
+                        2,
+                        "incomplete",
+                    )
+            else:
+                shutil.copy2(source, destination)
+            collected.append(destination.relative_to(self.evidence).as_posix())
+        return collected
+
     def _validate_exact_cache_candidate(self, log: Path) -> None:
         try:
             candidate = catalog_cache.inspect_cache_payload(
@@ -700,8 +990,10 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                 "status": "rejected_payload",
                 "reason": str(error),
             }
+            self._retain_rejected_candidate_reports(str(error))
             return
         except catalog_cache.CacheCandidateInfrastructureError as error:
+            self._retain_rejected_candidate_reports(str(error))
             raise release.GateFailure(
                 f"Could not inspect exact cache candidate: {error}",
                 2,
@@ -715,6 +1007,12 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                 "PIKADEX_CRAWLERS_ROOT": str(self.crawler_root),
             }
         )
+        if self.cache_candidate_output.is_symlink() or (
+            self.cache_candidate_output.exists() and not self.cache_candidate_output.is_dir()
+        ):
+            self._retain_rejected_candidate_reports("Cached-candidate output directory is unsafe")
+            raise release.GateFailure("Cached-candidate output directory is unsafe", 2, "incomplete")
+        self.cache_candidate_output.mkdir(parents=True, exist_ok=True)
         code = self._run_process(
             [
                 str(release.PIPELINE_RUNNER),
@@ -722,7 +1020,7 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                 "--database",
                 str(candidate["candidate"]),
                 "--output-dir",
-                str(self.pipeline_output),
+                str(self.cache_candidate_output),
                 "--repository-root",
                 str(release.REPOSITORY_ROOT),
                 "--crawlers-root",
@@ -738,9 +1036,10 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                 "candidateSha256": candidate["sha256"],
                 "candidateBytes": candidate["bytes"],
             }
+            self._retain_rejected_candidate_reports("Fresh validation rejected the restored candidate")
             return
         if code == 2:
-            preflight_path = self.pipeline_output / "reports" / "preflight.json"
+            preflight_path = self.cache_candidate_output / "reports" / "preflight.json"
             try:
                 preflight = (
                     json.loads(preflight_path.read_text(encoding="utf-8"))
@@ -750,10 +1049,14 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             except (OSError, UnicodeError, json.JSONDecodeError):
                 preflight = None
             if isinstance(preflight, dict) and preflight.get("passed") is False:
+                capture_path = self._retain_rejected_candidate_reports(
+                    "Fresh reviewed-input preflight rejected the restored candidate"
+                )
                 self.cache_decision["candidateValidation"] = {
                     "status": "source_input_drift",
                     "validatorExitCode": code,
-                    "preflightReport": "reports/pipeline/preflight.json",
+                    "preflightReport": capture_path.rsplit("/", 1)[0] + "/preflight.json",
+                    "reportCapture": capture_path,
                 }
                 raise release.GateFailure(
                     "Current reviewed-input preflight rejected the cached candidate",
@@ -761,9 +1064,13 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                     "input_drift",
                 )
         if code:
+            capture_path = self._retain_rejected_candidate_reports(
+                f"Cached-candidate validation stopped with status {code}"
+            )
             self.cache_decision["candidateValidation"] = {
                 "status": "infrastructure_failure",
                 "validatorExitCode": code,
+                "reportCapture": capture_path,
             }
             raise release.GateFailure(
                 f"Cached-candidate validation failed with infrastructure status {code}",
@@ -771,9 +1078,79 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                 "infrastructure_unavailable",
             )
 
-        validation = self.pipeline_output / "reports" / "cache-candidate-validation.json"
-        if not validation.is_file() or validation.is_symlink():
-            raise release.GateFailure("Cached-candidate validation evidence is missing", 2, "incomplete")
+        report_root = self.cache_candidate_output / "reports"
+        validation_path = report_root / "validation.json"
+        validation_evidence_path = report_root / "cache-candidate-validation.json"
+        required_reports = {report_root / name for name in CACHED_CANDIDATE_REPORT_NAMES}
+        missing_reports = sorted(path.name for path in required_reports if path.is_symlink() or not path.is_file())
+        if missing_reports:
+            capture_path = self._retain_rejected_candidate_reports(
+                f"Fresh cached-candidate validation is missing reports: {missing_reports}"
+            )
+            raise release.GateFailure(
+                f"Cached-candidate validation did not produce required current reports: {missing_reports}; captured {capture_path}",
+                2,
+                "incomplete",
+            )
+        try:
+            validation_report = json.loads(validation_path.read_text(encoding="utf-8"))
+            validation_evidence = json.loads(validation_evidence_path.read_text(encoding="utf-8"))
+            validation_bytes = validation_path.read_bytes()
+        except (OSError, UnicodeError, json.JSONDecodeError) as error:
+            self._retain_rejected_candidate_reports(f"Fresh cached-candidate reports are unreadable: {error}")
+            raise release.GateFailure(
+                f"Cached-candidate validation reports are unreadable: {error}",
+                2,
+                "incomplete",
+            ) from error
+
+        expected_evidence_keys = {
+            "schemaVersion",
+            "status",
+            "databaseSha256",
+            "databaseBytes",
+            "semanticDigest",
+            "validationReportSha256",
+            "validationReportBytes",
+        }
+        evidence_matches_candidate = (
+            isinstance(validation_report, dict)
+            and isinstance(validation_evidence, dict)
+            and set(validation_evidence) == expected_evidence_keys
+            and validation_evidence.get("schemaVersion") == 1
+            and validation_evidence.get("status") == "passed"
+            and validation_evidence.get("databaseSha256") == candidate["sha256"]
+            and validation_evidence.get("databaseBytes") == candidate["bytes"]
+            and validation_evidence.get("semanticDigest") == validation_report.get("semanticDigest")
+            and validation_evidence.get("validationReportSha256") == _sha256_bytes(validation_bytes)
+            and validation_evidence.get("validationReportBytes") == len(validation_bytes)
+        )
+        try:
+            generation = catalog_cache.reconcile_generation_provenance(
+                candidate["generation"],
+                self.cache_fingerprint,
+                validation_report,
+            )
+        except catalog_cache.CacheCandidateRejected as error:
+            self.cache_decision["candidateValidation"] = {
+                "status": "rejected_cache_provenance",
+                "reason": str(error),
+                "candidateSha256": candidate["sha256"],
+                "candidateBytes": candidate["bytes"],
+            }
+            self._retain_rejected_candidate_reports(str(error))
+            return
+        if not evidence_matches_candidate:
+            reason = "Fresh cached-candidate validation evidence does not match its report or database"
+            self.cache_decision["candidateValidation"] = {
+                "status": "rejected_validation_evidence",
+                "reason": reason,
+                "candidateSha256": candidate["sha256"],
+                "candidateBytes": candidate["bytes"],
+            }
+            self._retain_rejected_candidate_reports(reason)
+            return
+
         candidate_path = self.pipeline_output / "candidate" / "Pokedex.sqlite"
         try:
             imported = catalog_cache.copy_cached_candidate(
@@ -789,24 +1166,23 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                 "status": "rejected_during_import",
                 "reason": str(error),
             }
+            self._retain_rejected_candidate_reports(str(error))
             return
         except (catalog_cache.CacheCandidateInfrastructureError, OSError) as error:
+            self._retain_rejected_candidate_reports(str(error))
             raise release.GateFailure(
                 f"Could not safely import validated cache candidate: {error}",
                 2,
                 "infrastructure_unavailable",
             ) from error
 
-        reports = self._collect_pipeline_reports()
-        required_reports = {
-            "preflight.json",
-            "preflight.txt",
-            "validation.json",
-            "validation.txt",
-            "cache-candidate-validation.json",
-        }
+        reports = self._collect_cache_candidate_reports()
+        required_reports = set(CACHED_CANDIDATE_REPORT_NAMES)
         observed_reports = {Path(report).name for report in reports}
         if required_reports - observed_reports:
+            self._retain_rejected_candidate_reports(
+                f"Current cached-candidate reports could not be retained: {sorted(required_reports - observed_reports)}"
+            )
             raise release.GateFailure(
                 f"Cached-candidate validation did not produce required current reports: {sorted(required_reports - observed_reports)}",
                 2,
@@ -820,14 +1196,14 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             "generationMode": "exact cache restore; current validation passed",
             "cacheKey": self.cache_fingerprint["key"],
             "validationReport": "reports/pipeline/cache-candidate-validation.json",
-            "cachedGeneration": candidate["generation"],
+            "cachedGeneration": generation,
         }
         self.cache_decision["candidateValidation"] = {
             "status": "passed",
             "candidateSha256": imported["sha256"],
             "candidateBytes": imported["bytes"],
             "currentValidationReport": "reports/pipeline/cache-candidate-validation.json",
-            "cachedGeneration": candidate["generation"],
+            "cachedGeneration": generation,
         }
         self.cache_decision["generation"] = {"status": "not_run_exact_cache_hit"}
         self.cache_decision["savePreparation"] = {"status": "not_needed_exact_cache_hit"}
@@ -847,10 +1223,22 @@ class CICatalogVerificationRunner(release.VerificationRunner):
     def _write_stage_handoff(self, log: Path) -> None:
         if self.cache_fingerprint is None:
             raise release.GateFailure("Cannot create stage handoff without a catalog fingerprint", 2, "incomplete")
+        workflow_identity = self._workflow_identity()
+        if not self._workflow_identity_is_complete(workflow_identity):
+            raise release.GateFailure(
+                "Cannot create stage handoff without a complete workflow definition identity",
+                2,
+                "incomplete",
+            )
+        prerequisite_gates = self._catalog_prerequisite_gate_snapshot()
         candidate_record = self.provenance.get("candidateDatabase", {})
-        candidate_path = self.candidate
-        if not candidate_path.is_file() or candidate_path.is_symlink():
-            raise release.GateFailure("Cannot create stage handoff without a verified candidate", 2, "incomplete")
+        candidate_hash = self._require_validated_candidate_hash()
+        if (
+            candidate_record.get("sha256") != candidate_hash
+            or candidate_record.get("bytes") is None
+            or not isinstance(candidate_record.get("fileIdentity"), dict)
+        ):
+            raise release.GateFailure("Cannot create stage handoff without a verified candidate identity", 2, "incomplete")
         workspace_lock = release.PROJECT_PATH / "project.xcworkspace" / "xcshareddata" / "swiftpm" / "Package.resolved"
         lock_after = self._lock_snapshot(workspace_lock)
         canonical_lock_sha = release.sha256_file(release.PACKAGE_LOCK)
@@ -869,9 +1257,10 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             raise release.GateFailure("Checkout database changed during catalog preparation", 2, "source_database_modified")
         handoff = {
             "schemaVersion": STAGE_HANDOFF_SCHEMA_VERSION,
-            "task": TASK_NAME,
-            "workflow": self._workflow_identity(),
+            "task": VERIFICATION_PURPOSE,
+            "workflow": workflow_identity,
             "repository": self._repository_state(),
+            "catalogPrerequisiteGates": prerequisite_gates,
             "catalogFingerprint": {
                 "key": self.cache_fingerprint["key"],
                 "sha256": self.cache_fingerprint["sha256"],
@@ -879,6 +1268,7 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             "candidateDatabase": {
                 "sha256": candidate_record.get("sha256"),
                 "bytes": candidate_record.get("bytes"),
+                "fileIdentity": candidate_record.get("fileIdentity"),
             },
             "sourceDatabaseBefore": self.source_database_snapshot,
             "sourceDatabaseAtHandoff": source_at_handoff,
@@ -907,12 +1297,24 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             handoff = json.loads(handoff_path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, json.JSONDecodeError) as error:
             raise release.GateFailure(f"Catalog stage handoff is unreadable: {error}", 2, "incomplete") from error
+        if not isinstance(handoff, dict):
+            raise release.GateFailure("Catalog stage handoff has an invalid shape", 2, "incomplete")
+        workflow_identity = self._workflow_identity()
+        if not self._workflow_identity_is_complete(workflow_identity):
+            raise release.GateFailure(
+                "Workflow definition identity is incomplete at app-stage handoff",
+                2,
+                "incomplete",
+            )
         if (
             handoff.get("schemaVersion") != STAGE_HANDOFF_SCHEMA_VERSION
-            or handoff.get("task") != TASK_NAME
-            or handoff.get("workflow") != self._workflow_identity()
+            or handoff.get("task") != VERIFICATION_PURPOSE
+            or handoff.get("workflow") != workflow_identity
         ):
             raise release.GateFailure("Catalog stage handoff belongs to another task, run, or attempt", 2, "candidate_binding")
+        prerequisite_gates = self._catalog_prerequisite_gate_snapshot()
+        if handoff.get("catalogPrerequisiteGates") != prerequisite_gates:
+            raise release.GateFailure("Catalog prerequisite gate evidence changed after handoff", 2, "candidate_binding")
         if self._repository_state() != handoff.get("repository"):
             raise release.GateFailure("Repository source state changed between catalog and app stages", 2, "candidate_binding")
         if self.cache_fingerprint is None or handoff.get("catalogFingerprint") != {
@@ -920,11 +1322,19 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             "sha256": self.cache_fingerprint["sha256"],
         }:
             raise release.GateFailure("Catalog fingerprint changed between verification stages", 2, "candidate_binding")
-        current_fingerprint = catalog_cache.build_catalog_fingerprint(
-            release.REPOSITORY_ROOT,
-            self._toolchain_fingerprint_fields(),
-            environment=os.environ,
-        )
+        observed_toolchain = self._observe_stage_two_toolchain(log)
+        try:
+            current_fingerprint = catalog_cache.build_catalog_fingerprint(
+                release.REPOSITORY_ROOT,
+                self._toolchain_fingerprint_fields(observed_toolchain),
+                environment=os.environ,
+            )
+        except catalog_cache.FingerprintInputError as error:
+            raise release.GateFailure(
+                f"Could not verify current catalog fingerprint inputs: {error}",
+                2,
+                "infrastructure_unavailable",
+            ) from error
         if current_fingerprint["key"] != self.cache_fingerprint["key"]:
             raise release.GateFailure("Catalog input fingerprint changed before app verification", 2, "candidate_binding")
         if self._snapshot_source_database() != handoff.get("sourceDatabaseBefore"):
@@ -967,10 +1377,20 @@ class CICatalogVerificationRunner(release.VerificationRunner):
         if _canonical_sha256(self.suite_records) != handoff.get("suiteRecordsSha256"):
             raise release.GateFailure("Required suite configuration changed between verification stages", 2, "suite_configuration")
         expected_candidate = handoff.get("candidateDatabase", {})
+        expected_file_identity = expected_candidate.get("fileIdentity") if isinstance(expected_candidate, dict) else None
+        if (
+            not isinstance(expected_file_identity, dict)
+            or set(expected_file_identity) != {"device", "inode"}
+            or type(expected_file_identity.get("device")) is not int
+            or type(expected_file_identity.get("inode")) is not int
+        ):
+            raise release.GateFailure("Candidate file identity is missing or malformed in the stage handoff", 2, "incomplete")
         actual_hash = self._require_validated_candidate_hash()
+        current_candidate = self.provenance.get("candidateDatabase", {})
         if (
             actual_hash != expected_candidate.get("sha256")
-            or self.candidate.stat().st_size != expected_candidate.get("bytes")
+            or current_candidate.get("bytes") != expected_candidate.get("bytes")
+            or current_candidate.get("fileIdentity") != expected_file_identity
         ):
             raise release.GateFailure("Candidate database no longer matches the stage handoff", 2, "candidate_binding")
         self.stage_handoff = handoff

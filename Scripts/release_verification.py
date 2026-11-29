@@ -1477,16 +1477,22 @@ class VerificationRunner:
         }
         atomic_json(self.evidence / "provenance.json", self.provenance)
 
-    def _capture_toolchain(self, log: Path) -> None:
+    def _observe_toolchain(self, log: Path) -> dict[str, str]:
+        values = {
+            "pythonVersion": ".".join(str(part) for part in sys.version_info[:3]),
+        }
         commands = {
             "xcode": ["/usr/bin/xcodebuild", "-version"],
             "swift": ["/usr/bin/swift", "--version"],
             "iOSSimulatorSDK": ["/usr/bin/xcrun", "--sdk", "iphonesimulator", "--show-sdk-version"],
             "macOSSDK": ["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-version"],
+            "macOSSDKBuild": ["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-build-version"],
             "macOS": ["/usr/bin/sw_vers", "-productVersion"],
+            "macOSBuild": ["/usr/bin/sw_vers", "-buildVersion"],
             "architecture": ["/usr/bin/uname", "-m"],
         }
-        values = {}
+        with log.open("a", encoding="utf-8") as output:
+            output.write(f"Python interpreter version: {values['pythonVersion']}\n")
         for name, command in commands.items():
             result = subprocess.run(command, capture_output=True, text=True, check=False)
             with log.open("a", encoding="utf-8") as output:
@@ -1496,6 +1502,10 @@ class VerificationRunner:
             if result.returncode:
                 raise GateFailure(f"Could not record {name} toolchain version", result.returncode)
             values[name] = result.stdout.strip()
+        return values
+
+    def _capture_toolchain(self, log: Path) -> None:
+        values = self._observe_toolchain(log)
         values["simulator"] = self.simulator_info
         atomic_json(self.evidence / "toolchain.json", values)
         self.provenance["toolchainPath"] = "toolchain.json"

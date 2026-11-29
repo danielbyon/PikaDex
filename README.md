@@ -60,14 +60,28 @@ under the build root without installing it in the checkout.
 
 CI uses the staged runner in `Scripts/ci_catalog_verification.py`. Its prepare
 stage fingerprints tracked generation sources, the catalog model, pinned
-configuration, and the effective toolchain before crawler or package
-provisioning. The workflow restores only the matching exact key at
-`build/ci-catalog-cache/payload`. A cache hit still checks current reviewed
-inputs and the model and runs fresh offline candidate validation; it skips
-`DatabaseLoader` only. A miss or rejected candidate follows the ordinary
-offline generation path. `force_database_regeneration` bypasses both cache
-actions. A successful cache-save step does not prove that GitHub published the
-key; see [ADR-0007](docs/adr/0007-ci-catalog-cache.md).
+configuration, and a finite set of toolchain scalars before crawler checkout
+or package provisioning. The scalars include Python, Xcode, and Swift versions;
+macOS and SDK versions and builds; and the architecture. The workflow restores
+only the matching exact key at `build/ci-catalog-cache/payload`.
+
+A cache hit still checks current reviewed inputs and the model, then runs fresh
+offline candidate validation. The validation report and companion evidence
+must agree on candidate digest, size, and semantic digest. Cached manifest and
+crawler revisions must match current fingerprint inputs. The producing source
+commit and workflow identity remain provenance fields; fresh validation is the
+evidence for the candidate itself. `DatabaseLoader` runs on a miss or
+recoverable rejection and is skipped only after an accepted hit. Rejected
+candidate reports are kept in `reports/rejected-cache-candidate`; fresh
+generation reports are kept in `reports/pipeline`.
+
+Before app verification, the runner requires complete passing records for all
+catalog prerequisite gates. Both stages are bound to the same workflow run,
+attempt, workflow definition SHA, and workflow ref. It observes the toolchain
+again and checks the candidate digest, size, device and inode, closed state,
+and absence of SQLite sidecars. `force_database_regeneration` bypasses both
+cache actions. A successful cache-save step does not prove that GitHub
+published the key; see [ADR-0007](docs/adr/0007-ci-catalog-cache.md).
 
 Build phases select that candidate through
 `PIKADEX_GENERATED_DATABASE_PATH`. An explicit path that is missing or invalid

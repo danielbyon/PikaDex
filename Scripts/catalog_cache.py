@@ -58,7 +58,16 @@ SOURCE_ROOTS = (
     "Modules/PokedexCore/",
 )
 MODEL_ROOT = "Modules/PokedexCore/Persistence/Pokedex.xcdatamodeld/"
-TOOLCHAIN_FIELDS = ("xcode", "swift", "macOSVersion", "macOSSDK", "architecture")
+TOOLCHAIN_FIELDS = (
+    "xcode",
+    "swift",
+    "pythonVersion",
+    "macOSVersion",
+    "macOSBuild",
+    "macOSSDK",
+    "macOSSDKBuild",
+    "architecture",
+)
 BUILD_ENVIRONMENT_ALLOWLIST = (
     "ARCHS",
     "SDKROOT",
@@ -440,6 +449,42 @@ def _same_file_state(before: os.stat_result, after: os.stat_result) -> bool:
     )
 
 
+def inspect_candidate_file(
+    path: Path,
+    expected_sha256: str,
+    expected_bytes: int,
+    *,
+    owner_uid: int | None = None,
+) -> dict:
+    """Check a validated candidate's bytes, file identity, and SQLite sidecars."""
+    path = Path(path)
+    owner_uid = os.getuid() if owner_uid is None else owner_uid
+    before = _lstat_regular_file(path, owner_uid)
+    for suffix in ("-wal", "-shm", "-journal"):
+        sidecar = Path(str(path) + suffix)
+        try:
+            sidecar.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            raise CacheCandidateInfrastructureError(
+                f"Could not inspect candidate sidecar {sidecar.name}: {error}"
+            ) from error
+        raise CacheCandidateRejected(f"Candidate database has a SQLite sidecar: {sidecar.name}")
+
+    observed_sha256, observed_bytes = _hash_no_follow(path, owner_uid)
+    after = _lstat_regular_file(path, owner_uid)
+    if not _same_file_state(before, after):
+        raise CacheCandidateRejected("Candidate database changed while it was inspected")
+    if observed_sha256 != expected_sha256 or observed_bytes != expected_bytes:
+        raise CacheCandidateRejected("Candidate database digest or size differs from validated evidence")
+    return {
+        "sha256": observed_sha256,
+        "bytes": observed_bytes,
+        "fileIdentity": {"device": before.st_dev, "inode": before.st_ino},
+    }
+
+
 def _open_parent_at_root(
     path: Path,
     repository_root: Path,
@@ -701,6 +746,55 @@ def _validate_generation_provenance(generation: object) -> dict[str, str]:
         value = generation[field]
         if not isinstance(value, str) or re.fullmatch(pattern, value) is None:
             raise CacheCandidateRejected(f"Cache generation provenance has an invalid {field}")
+    return generation
+
+
+def reconcile_generation_provenance(
+    generation: object,
+    fingerprint: Mapping[str, object],
+    validation_report: object,
+) -> dict[str, str]:
+    """Compare cached generation claims with current inputs and fresh validation."""
+    generation = _validate_generation_provenance(generation)
+    identity = fingerprint.get("identity")
+    if not isinstance(identity, dict):
+        raise CacheCandidateRejected("Current catalog fingerprint has no input inventory")
+
+    dependencies = identity.get("dependencies")
+    if not isinstance(dependencies, list):
+        raise CacheCandidateRejected("Current catalog fingerprint has no dependency inventory")
+    manifest_digests = [
+        item.get("sha256")
+        for item in dependencies
+        if isinstance(item, dict) and item.get("path") == "Scripts/DataPipeline/pipeline-manifest.json"
+    ]
+    current_manifest_digest = identity.get("pipelineManifestSha256")
+    if (
+        len(manifest_digests) != 1
+        or not isinstance(current_manifest_digest, str)
+        or manifest_digests[0] != current_manifest_digest
+        or generation["pipelineManifestSha256"] != current_manifest_digest
+    ):
+        raise CacheCandidateRejected("Cached generation manifest digest does not match the current fingerprint")
+
+    crawler = identity.get("crawler")
+    current_crawler_revision = crawler.get("revision") if isinstance(crawler, dict) else None
+    if generation["crawlerRevision"] != current_crawler_revision:
+        raise CacheCandidateRejected("Cached generation crawler revision does not match the current fingerprint")
+
+    if (
+        not isinstance(validation_report, dict)
+        or validation_report.get("databaseRole") != "candidate"
+        or validation_report.get("passed") is not True
+    ):
+        raise CacheCandidateRejected("Fresh candidate validation evidence is incomplete or unsuccessful")
+    semantic_digest = validation_report.get("semanticDigest")
+    if (
+        not isinstance(semantic_digest, str)
+        or re.fullmatch(r"[0-9a-f]{64}", semantic_digest) is None
+        or generation["semanticDigest"] != semantic_digest
+    ):
+        raise CacheCandidateRejected("Cached generation semantic digest does not match fresh validation")
     return generation
 
 

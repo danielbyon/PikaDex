@@ -1,6 +1,6 @@
 # CI cache for the generated catalog
 
-Status: Accepted, 2026-11-28.
+Status: Accepted, 2026-11-26.
 
 This decision adds an exact-key CI cache for the source-generated SQLite
 catalog. It does not change the catalog's source of truth or the final shipping
@@ -16,11 +16,13 @@ verification contract.
    relevant schemes, the pipeline manifest, crawler pin, canonical package
    lock, complete Pokedex model bundle, manifest-derived input identities, and
    effective generation scalars.
-3. The scalar inventory is finite. It includes Xcode and Swift versions,
-   macOS version and SDK, architecture, pipeline configuration, the explicit
-   tool-preparation and offline command settings, and the allowlisted
-   `ARCHS`, `SDKROOT`, `SWIFT_VERSION`, `ONLY_ACTIVE_ARCH`,
-   `MACOSX_DEPLOYMENT_TARGET`, and `IPHONEOS_DEPLOYMENT_TARGET` values. The
+3. The scalar inventory is finite. It includes Xcode, Swift, and Python
+   versions; macOS version and build; macOS SDK version and build; architecture;
+   pipeline configuration; the explicit tool-preparation and offline command
+   settings; and the allowlisted `ARCHS`, `SDKROOT`, `SWIFT_VERSION`,
+   `ONLY_ACTIVE_ARCH`, `MACOSX_DEPLOYMENT_TARGET`, and
+   `IPHONEOS_DEPLOYMENT_TARGET` values. CI records these values before
+   provisioning and observes them again at the app-stage handoff. The
    fingerprint does not hash complete resolved Xcode build-setting maps, the
    checkout commit, simulator identity, unrelated artwork, app-only resources,
    tests, or documentation.
@@ -29,8 +31,11 @@ verification contract.
    `build/ci-catalog-cache/payload`; the payload contains a standalone SQLite
    candidate and minimal generation metadata, without SQLite sidecars.
 5. A restored candidate is accepted only after current reviewed-input
-   preflight, model checks, integrity checks, and fresh offline validation.
-   Acceptance never reuses old validation reports. `DatabaseLoader` runs on a
+   preflight, model and integrity checks, and fresh offline validation. The
+   validation report and its companion evidence must agree on the candidate
+   digest, byte count, semantic digest, and report digest and size. Rejected
+   candidate reports are kept under their own evidence directory; fresh
+   generation produces its reports separately. `DatabaseLoader` runs on a
    cache miss or a recoverable candidate rejection, but not on an accepted hit.
    Source drift and required infrastructure failures stop verification instead
    of being treated as cache rejection.
@@ -40,11 +45,14 @@ verification contract.
    cache-save step is not proof that GitHub published the key; publication
    evidence is classified separately.
 7. CI runs fingerprint, catalog, and app verification as stages bound to the
-   same workflow run and attempt. The candidate, source database, package locks,
-   simulator destination, suite inventory, and stage handoff are checked before
-   app tests. Cache saving occurs after catalog verification and before app
-   build or simulator execution. Failure finalization runs even when an earlier
-   stage or the app job step fails.
+   same workflow run, attempt, and workflow definition SHA and ref. Before app
+   verification, every catalog prerequisite gate must have a complete passing
+   record. The runner rechecks candidate digest, size, regular-file identity,
+   closed state, and SQLite sidecars, along with the source database, package
+   locks, simulator destination, suite inventory, and stage handoff. Cache
+   saving occurs after catalog verification and before app build or simulator
+   execution. Failure finalization runs even when an earlier stage or the app
+   job step fails.
 8. The local `Scripts/pokedex-release-verification` command remains uncached.
    The `force_database_regeneration` workflow input, default `false`, skips both
    cache actions and performs fresh catalog verification.
@@ -86,8 +94,8 @@ different key.
    input checks, candidate validation, and the canonical app suites still run.
 2. Cache restore, candidate acceptance, save eligibility, and publication
    evidence are separate outcomes. Workflow reports must retain the exact key,
-   candidate digest and size, run and attempt, tested source and workflow
-   revisions, and available cache-action logs.
+   candidate digest and size, run and attempt, tested source revision, workflow
+   definition SHA and ref, and available cache-action logs.
 3. The cache does not change production application behavior, catalog schema,
    reviewed source data, crawler acquisition policy, local verifier behavior,
    or the canonical test suites.

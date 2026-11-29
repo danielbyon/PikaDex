@@ -21,8 +21,12 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             {
                 "PIKADEX_RELEASE_BUILD_ROOT": str(self.root),
                 "PIKADEX_CACHE_FORCED": "false",
-                "GITHUB_RUN_ID": "issue-48-test-run",
+                "GITHUB_RUN_ID": "123456789",
                 "GITHUB_RUN_ATTEMPT": "3",
+                "GITHUB_WORKFLOW_REF": (
+                    "danielbyon/PikaDex/.github/workflows/ci.yml@refs/heads/ci-catalog-cache-tests"
+                ),
+                "GITHUB_WORKFLOW_SHA": "a" * 40,
             },
             clear=False,
         )
@@ -33,11 +37,152 @@ class CICatalogVerificationStageTests(unittest.TestCase):
 
     def _initialize_with_stage_state(self):
         self.runner._initialize()
-        self.runner.manifest["task"] = ci_verification.TASK_NAME
+        self.runner.manifest["task"] = ci_verification.VERIFICATION_PURPOSE
         self.runner.manifest["workflowIdentity"] = self.runner._workflow_identity()
         self.runner.manifest["cacheVerification"] = {"stage": "prepare", "schemaVersion": 1}
         self.runner._write_manifest()
         self.runner._save_stage_state()
+
+    def test_workflow_identity_records_workflow_definition_revision(self):
+        identity = self.runner._workflow_identity()
+
+        self.assertEqual(identity.get("workflowRef"), os.environ["GITHUB_WORKFLOW_REF"])
+        self.assertEqual(identity.get("workflowSha"), os.environ["GITHUB_WORKFLOW_SHA"])
+
+    def test_ci_workflow_keeps_legacy_event_sha_diagnostic(self):
+        workflow_path = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
+        workflow = workflow_path.read_text(encoding="utf-8")
+
+        self.assertIn("printf 'workflow_sha=%s\\n' \"${GITHUB_SHA:-unknown}\"", workflow)
+        self.assertIn("printf 'workflow_file_sha=%s\\n' \"${GITHUB_WORKFLOW_SHA:-unknown}\"", workflow)
+        self.assertIn("printf 'workflow_ref=%s\\n' \"${GITHUB_WORKFLOW_REF:-unknown}\"", workflow)
+
+    def _mark_catalog_prerequisites_passed(self):
+        for name in ci_verification.CATALOG_PREREQUISITE_GATES:
+            self.runner.gates[name] = {
+                "status": "passed",
+                "startedAt": "2026-11-28T12:00:00+00:00",
+                "finishedAt": "2026-11-28T12:00:01+00:00",
+                "exitCode": 0,
+                "failureKind": None,
+            }
+
+    def _toolchain_values(self):
+        return {
+            "xcode": "Xcode 27.2",
+            "swift": "Swift 6.2",
+            "pythonVersion": "3.14.0",
+            "macOS": "27.0",
+            "macOSBuild": "26A123",
+            "macOSSDK": "27.0",
+            "macOSSDKBuild": "26A123",
+            "architecture": "arm64",
+        }
+
+    def _cache_fingerprint_for_generation(self, key, digest, generation):
+        manifest_digest = generation["pipelineManifestSha256"]
+        return {
+            "key": key,
+            "sha256": digest,
+            "identity": {
+                "pipelineManifestSha256": manifest_digest,
+                "dependencies": [
+                    {
+                        "path": "Scripts/DataPipeline/pipeline-manifest.json",
+                        "sha256": manifest_digest,
+                    }
+                ],
+                "crawler": {"revision": generation["crawlerRevision"]},
+            },
+        }
+
+    def _write_cache_candidate_reports(self, database_sha256, database_bytes, semantic_digest):
+        report_root = self.runner.cache_candidate_output / "reports"
+        report_root.mkdir(parents=True, exist_ok=True)
+        (report_root / "preflight.json").write_text('{"passed":true}\n', encoding="utf-8")
+        (report_root / "preflight.txt").write_text("preflight passed\n", encoding="utf-8")
+        validation_path = report_root / "validation.json"
+        validation_path.write_text(
+            json.dumps(
+                {
+                    "databaseRole": "candidate",
+                    "passed": True,
+                    "semanticDigest": semantic_digest,
+                },
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        (report_root / "validation.txt").write_text("validation passed\n", encoding="utf-8")
+        (report_root / "cache-candidate-validation.json").write_text(
+            json.dumps(
+                {
+                    "schemaVersion": 1,
+                    "status": "passed",
+                    "databaseSha256": database_sha256,
+                    "databaseBytes": database_bytes,
+                    "semanticDigest": semantic_digest,
+                    "validationReportSha256": release_verification.sha256_file(validation_path),
+                    "validationReportBytes": validation_path.stat().st_size,
+                },
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+    def _write_matching_handoff_marker(self):
+        handoff = {
+            "schemaVersion": ci_verification.STAGE_HANDOFF_SCHEMA_VERSION,
+            "task": ci_verification.VERIFICATION_PURPOSE,
+            "workflow": self.runner._workflow_identity(),
+        }
+        (self.runner.evidence / "stage-handoff.json").write_text(
+            json.dumps(handoff), encoding="utf-8"
+        )
+
+    def _write_valid_stage_handoff(self):
+        self._mark_catalog_prerequisites_passed()
+        self.runner._save_stage_state()
+        key = "pikadex-catalog-v1-" + "6" * 64
+        self.runner.cache_fingerprint = {"key": key, "sha256": "6" * 64}
+        self.runner.candidate.parent.mkdir(parents=True, exist_ok=True)
+        self.runner.candidate.write_bytes(b"verified candidate")
+        digest = release_verification.sha256_file(self.runner.candidate)
+        self.runner.provenance["candidateDatabase"] = {
+            "sha256": digest,
+            "bytes": self.runner.candidate.stat().st_size,
+        }
+        first_stage_toolchain = self._toolchain_values()
+        first_stage_toolchain["simulator"] = {"udid": "simulator-id"}
+        self.runner.evidence.joinpath("toolchain.json").write_text(
+            json.dumps(first_stage_toolchain), encoding="utf-8"
+        )
+        self.runner.initial_lock_sha = release_verification.sha256_file(
+            release_verification.PACKAGE_LOCK
+        )
+        lock_snapshot = {
+            "state": "file",
+            "sha256": self.runner.initial_lock_sha,
+            "bytes": release_verification.PACKAGE_LOCK.stat().st_size,
+        }
+        self.runner.initial_workspace_lock = lock_snapshot
+        source_snapshot = {"Pokedex.sqlite": {"present": False}}
+        self.runner.source_database_snapshot = source_snapshot
+        self.runner.simulator_info = {"udid": "simulator-id"}
+        self.runner.simulator_destination = "platform=iOS Simulator,name=iPhone 17,OS=27.0"
+        log = self.runner.evidence / "logs" / "stage_handoff_write.log"
+        with (
+            patch.object(self.runner, "_snapshot_source_database", return_value=source_snapshot),
+            patch.object(self.runner, "_repository_state", return_value={"head": "8" * 40}),
+            patch.object(self.runner, "_lock_snapshot", return_value=lock_snapshot),
+            patch.object(self.runner, "_require_candidate_closed", return_value=None),
+        ):
+            self.runner._write_stage_handoff(log)
+        handoff = json.loads((self.runner.evidence / "stage-handoff.json").read_text())
+        self.runner._save_stage_state()
+        return log, key, digest, source_snapshot, lock_snapshot, handoff
 
     def test_load_recovers_running_gate_from_newer_manifest_as_interrupted(self):
         self._initialize_with_stage_state()
@@ -73,6 +218,20 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.runner.stage_state_path.symlink_to(outside)
         with self.assertRaisesRegex(release_verification.VerificationError, "symbolic-link"):
             ci_verification.CICatalogVerificationRunner()._load_stage_state()
+
+    def test_load_stage_state_rejects_changed_workflow_definition_identity(self):
+        self._initialize_with_stage_state()
+
+        for name, value in (
+            ("GITHUB_WORKFLOW_SHA", "b" * 40),
+            ("GITHUB_WORKFLOW_REF", "danielbyon/PikaDex/.github/workflows/ci.yml@refs/heads/other"),
+        ):
+            with self.subTest(name=name), patch.dict(os.environ, {name: value}):
+                with self.assertRaisesRegex(
+                    release_verification.VerificationError,
+                    "does not match this run",
+                ):
+                    ci_verification.CICatalogVerificationRunner()._load_stage_state()
 
     def test_recovery_failure_preserves_existing_evidence_and_work(self):
         self.runner.root.mkdir(parents=True)
@@ -154,7 +313,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
                 with patch.dict(os.environ, {"PIKADEX_RELEASE_BUILD_ROOT": str(root)}):
                     runner = ci_verification.CICatalogVerificationRunner()
                     runner._initialize()
-                    runner.manifest["task"] = ci_verification.TASK_NAME
+                    runner.manifest["task"] = ci_verification.VERIFICATION_PURPOSE
                     runner.manifest["workflowIdentity"] = runner._workflow_identity()
                     runner.manifest["cacheVerification"] = {
                         "stage": "prepare",
@@ -281,15 +440,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self._initialize_with_stage_state()
         toolchain = self.runner.evidence / "toolchain.json"
         toolchain.write_text(
-            json.dumps(
-                {
-                    "xcode": "Xcode 27.2",
-                    "swift": "Swift 6.2",
-                    "macOS": "27.0",
-                    "macOSSDK": "27.0",
-                    "architecture": "arm64",
-                }
-            ),
+            json.dumps(self._toolchain_values()),
             encoding="utf-8",
         )
         key = "pikadex-catalog-v1-" + "c" * 64
@@ -319,15 +470,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
     def test_forced_fingerprint_skips_local_cache_staging(self):
         self._initialize_with_stage_state()
         (self.runner.evidence / "toolchain.json").write_text(
-            json.dumps(
-                {
-                    "xcode": "Xcode 27.2",
-                    "swift": "Swift 6.2",
-                    "macOS": "27.0",
-                    "macOSSDK": "27.0",
-                    "architecture": "arm64",
-                }
-            ),
+            json.dumps(self._toolchain_values()),
             encoding="utf-8",
         )
         output = self.root / "github-output.txt"
@@ -351,15 +494,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
     def test_cache_staging_failure_keeps_fingerprint_available_for_uncached_generation(self):
         self._initialize_with_stage_state()
         (self.runner.evidence / "toolchain.json").write_text(
-            json.dumps(
-                {
-                    "xcode": "Xcode 27.2",
-                    "swift": "Swift 6.2",
-                    "macOS": "27.0",
-                    "macOSSDK": "27.0",
-                    "architecture": "arm64",
-                }
-            ),
+            json.dumps(self._toolchain_values()),
             encoding="utf-8",
         )
         output = self.root / "github-output.txt"
@@ -462,20 +597,22 @@ class CICatalogVerificationStageTests(unittest.TestCase):
     def test_cached_candidate_validation_accepts_only_freshly_validated_bytes(self):
         self._initialize_with_stage_state()
         key = "pikadex-catalog-v1-" + "a" * 64
-        digest = "1" * 64
-        self.runner.cache_fingerprint = {"key": key, "sha256": "a" * 64}
         cached = self.root / "cached.sqlite"
         cached.write_bytes(b"cached database")
-        reports = self.runner.pipeline_output / "reports"
-        reports.mkdir(parents=True)
-        (reports / "cache-candidate-validation.json").write_text("{}\n", encoding="utf-8")
-        required_reports = [
-            "reports/preflight.json",
-            "reports/preflight.txt",
-            "reports/validation.json",
-            "reports/validation.txt",
-            "reports/cache-candidate-validation.json",
-        ]
+        digest = release_verification.sha256_file(cached)
+        semantic_digest = "4" * 64
+        generation = {
+            "sourceCommit": "1" * 40,
+            "pipelineManifestSha256": "2" * 64,
+            "crawlerRevision": "3" * 40,
+            "semanticDigest": semantic_digest,
+            "workflowRunId": "123456789",
+            "workflowRunAttempt": "1",
+        }
+        self.runner.cache_fingerprint = self._cache_fingerprint_for_generation(
+            key, "a" * 64, generation
+        )
+        self._write_cache_candidate_reports(digest, cached.stat().st_size, semantic_digest)
         log = self.runner.evidence / "logs" / "catalog_verify.log"
         self.runner.provenance = {}
         self.runner.cache_decision = {"candidateValidation": {"status": "not_run"}}
@@ -487,24 +624,16 @@ class CICatalogVerificationStageTests(unittest.TestCase):
                 return_value={
                     "candidate": cached,
                     "sha256": digest,
-                    "bytes": len(b"cached database"),
-                    "generation": {
-                        "sourceCommit": "1" * 40,
-                        "pipelineManifestSha256": "2" * 64,
-                        "crawlerRevision": "3" * 40,
-                        "semanticDigest": "4" * 64,
-                        "workflowRunId": "123456789",
-                        "workflowRunAttempt": "1",
-                    },
+                    "bytes": cached.stat().st_size,
+                    "generation": generation,
                 },
             ),
             patch.object(self.runner, "_run_process", return_value=0) as validate,
             patch.object(
                 ci_verification.catalog_cache,
                 "copy_cached_candidate",
-                return_value={"sha256": digest, "bytes": len(b"cached database")},
+                return_value={"sha256": digest, "bytes": cached.stat().st_size},
             ),
-            patch.object(self.runner, "_collect_pipeline_reports", return_value=required_reports),
         ):
             self.runner._validate_exact_cache_candidate(log)
 
@@ -515,25 +644,96 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             self.runner.provenance["candidateDatabase"]["generationMode"],
             "exact cache restore; current validation passed",
         )
+        self.assertEqual(
+            json.loads(
+                (self.runner.evidence / "reports" / "pipeline" / "validation.json").read_text()
+            )["semanticDigest"],
+            semantic_digest,
+        )
+
+    def test_non_object_fresh_validation_report_rejects_cache_candidate_safely(self):
+        self._initialize_with_stage_state()
+        key = "pikadex-catalog-v1-" + "d" * 64
+        cached = self.root / "cached.sqlite"
+        cached.write_bytes(b"cached database")
+        digest = release_verification.sha256_file(cached)
+        semantic_digest = "4" * 64
+        generation = {
+            "sourceCommit": "1" * 40,
+            "pipelineManifestSha256": "2" * 64,
+            "crawlerRevision": "3" * 40,
+            "semanticDigest": semantic_digest,
+            "workflowRunId": "123456789",
+            "workflowRunAttempt": "1",
+        }
+        self.runner.cache_fingerprint = self._cache_fingerprint_for_generation(
+            key, "d" * 64, generation
+        )
+        self._write_cache_candidate_reports(digest, cached.stat().st_size, semantic_digest)
+        (self.runner.cache_candidate_output / "reports" / "validation.json").write_text(
+            "[]\n", encoding="utf-8"
+        )
+        candidate = {
+            "candidate": cached,
+            "sha256": digest,
+            "bytes": cached.stat().st_size,
+            "generation": generation,
+        }
+        self.runner.provenance = {}
+        self.runner.cache_decision = {"candidateValidation": {"status": "not_run"}}
+
+        with (
+            patch.object(ci_verification.catalog_cache, "inspect_cache_payload", return_value=candidate),
+            patch.object(self.runner, "_run_process", return_value=0),
+            patch.object(ci_verification.catalog_cache, "copy_cached_candidate") as import_candidate,
+        ):
+            self.runner._validate_exact_cache_candidate(
+                self.runner.evidence / "logs" / "catalog_verify.log"
+            )
+
+        import_candidate.assert_not_called()
+        self.assertEqual(
+            self.runner.cache_decision["candidateValidation"]["status"],
+            "rejected_cache_provenance",
+        )
+        capture = json.loads(
+            (self.runner.evidence / "reports" / "rejected-cache-candidate" / "capture.json").read_text()
+        )
+        self.assertEqual(capture["reports"]["validation.json"]["status"], "captured")
 
     def test_cached_candidate_validation_separates_rejection_from_infrastructure(self):
-        self._initialize_with_stage_state()
         key = "pikadex-catalog-v1-" + "2" * 64
-        self.runner.cache_fingerprint = {"key": key, "sha256": "2" * 64}
-        log = self.runner.evidence / "logs" / "catalog_verify.log"
 
+        def fresh_runner(name):
+            self.root = Path(self.temporary_directory.name) / name / "verification"
+            with patch.dict(os.environ, {"PIKADEX_RELEASE_BUILD_ROOT": str(self.root)}):
+                self.runner = ci_verification.CICatalogVerificationRunner()
+                self._initialize_with_stage_state()
+            self.runner.cache_fingerprint = {"key": key, "sha256": "2" * 64}
+            return self.runner
+
+        runner = fresh_runner("payload-rejection")
+        log = runner.evidence / "logs" / "catalog_verify.log"
         with patch.object(
             ci_verification.catalog_cache,
             "inspect_cache_payload",
             side_effect=ci_verification.catalog_cache.CacheCandidateRejected("wrong payload"),
         ):
-            self.runner._validate_exact_cache_candidate(log)
-        self.assertEqual(self.runner.cache_decision["candidateValidation"]["status"], "rejected_payload")
+            runner._validate_exact_cache_candidate(log)
+        self.assertEqual(runner.cache_decision["candidateValidation"]["status"], "rejected_payload")
+        payload_capture = json.loads(
+            (runner.evidence / "reports" / "rejected-cache-candidate" / "capture.json").read_text()
+        )
+        self.assertEqual(payload_capture["reports"]["validation.json"]["status"], "missing")
 
+        runner = fresh_runner("validation-rejection")
+        log = runner.evidence / "logs" / "catalog_verify.log"
+        cached = runner.root / "cached.sqlite"
+        cached.write_bytes(b"cached database")
         candidate = {
-            "candidate": self.root / "cached.sqlite",
+            "candidate": cached,
             "sha256": "3" * 64,
-            "bytes": 10,
+            "bytes": cached.stat().st_size,
             "generation": {
                 "sourceCommit": "1" * 40,
                 "pipelineManifestSha256": "2" * 64,
@@ -545,36 +745,212 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         }
         with (
             patch.object(ci_verification.catalog_cache, "inspect_cache_payload", return_value=candidate),
-            patch.object(self.runner, "_run_process", return_value=6),
+            patch.object(runner, "_run_process", return_value=6),
         ):
-            self.runner._validate_exact_cache_candidate(log)
-        self.assertEqual(
-            self.runner.cache_decision["candidateValidation"]["status"],
-            "rejected_current_validation",
+            runner._validate_exact_cache_candidate(log)
+        self.assertEqual(runner.cache_decision["candidateValidation"]["status"], "rejected_current_validation")
+        validation_capture = json.loads(
+            (runner.evidence / "reports" / "rejected-cache-candidate" / "capture.json").read_text()
         )
+        self.assertEqual(validation_capture["reports"]["validation.json"]["status"], "missing")
 
+        runner = fresh_runner("validation-infrastructure-failure")
+        log = runner.evidence / "logs" / "catalog_verify.log"
+        cached = runner.root / "cached.sqlite"
+        cached.write_bytes(b"cached database")
+        candidate["candidate"] = cached
+        candidate["bytes"] = cached.stat().st_size
         with (
             patch.object(ci_verification.catalog_cache, "inspect_cache_payload", return_value=candidate),
-            patch.object(self.runner, "_run_process", return_value=7),
+            patch.object(runner, "_run_process", return_value=7),
         ):
             with self.assertRaises(release_verification.GateFailure) as failure:
-                self.runner._validate_exact_cache_candidate(log)
+                runner._validate_exact_cache_candidate(log)
         self.assertEqual(failure.exception.failure_kind, "infrastructure_unavailable")
+        infrastructure_capture = json.loads(
+            (runner.evidence / "reports" / "rejected-cache-candidate" / "capture.json").read_text()
+        )
+        self.assertEqual(infrastructure_capture["reports"]["validation.json"]["status"], "missing")
 
-        def write_failed_preflight(*_args):
-            preflight_path = self.runner.pipeline_output / "reports" / "preflight.json"
+        runner = fresh_runner("preflight-rejection")
+        log = runner.evidence / "logs" / "catalog_verify.log"
+        cached = runner.root / "cached.sqlite"
+        cached.write_bytes(b"cached database")
+        candidate["candidate"] = cached
+        candidate["bytes"] = cached.stat().st_size
+
+        def write_failed_preflight(arguments, _log, _environment):
+            preflight_path = Path(arguments[arguments.index("--output-dir") + 1]) / "reports" / "preflight.json"
             preflight_path.parent.mkdir(parents=True, exist_ok=True)
             preflight_path.write_text(json.dumps({"passed": False}), encoding="utf-8")
             return 2
 
         with (
             patch.object(ci_verification.catalog_cache, "inspect_cache_payload", return_value=candidate),
+            patch.object(runner, "_run_process", side_effect=write_failed_preflight),
+        ):
+            with self.assertRaises(release_verification.GateFailure) as failure:
+                runner._validate_exact_cache_candidate(log)
+        self.assertEqual(failure.exception.failure_kind, "input_drift")
+        self.assertEqual(runner.cache_decision["candidateValidation"]["status"], "source_input_drift")
+        preflight_capture = json.loads(
+            (runner.evidence / "reports" / "rejected-cache-candidate" / "capture.json").read_text()
+        )
+        self.assertEqual(preflight_capture["reports"]["preflight.json"]["status"], "captured")
+        self.assertEqual(preflight_capture["reports"]["validation.json"]["status"], "missing")
+
+    def test_rejected_candidate_reports_are_retained_separately_from_fresh_generation(self):
+        self._initialize_with_stage_state()
+        key = "pikadex-catalog-v1-" + "c" * 64
+        generation = {
+            "sourceCommit": "1" * 40,
+            "pipelineManifestSha256": "2" * 64,
+            "crawlerRevision": "3" * 40,
+            "semanticDigest": "4" * 64,
+            "workflowRunId": "123456789",
+            "workflowRunAttempt": "1",
+        }
+        cached = self.root / "cached.sqlite"
+        cached.write_bytes(b"cached database")
+        self.runner.cache_fingerprint = {"key": key, "sha256": "c" * 64}
+        self.runner.provenance = {}
+        log = self.runner.evidence / "logs" / "catalog_verify.log"
+
+        def observe_restore(_log):
+            self.runner.cache_restore = {
+                "accepted": True,
+                "cacheHit": "true",
+                "matchedKey": key,
+                "expectedKey": key,
+                "forced": False,
+            }
+            self.runner.cache_decision = {"candidateValidation": {"status": "not_run"}}
+
+        def write_rejected_reports(arguments, _log, _environment):
+            report_root = Path(arguments[arguments.index("--output-dir") + 1]) / "reports"
+            report_root.mkdir(parents=True, exist_ok=True)
+            (report_root / "preflight.json").write_text(
+                json.dumps({"passed": True, "origin": "cache-candidate"}), encoding="utf-8"
+            )
+            (report_root / "preflight.txt").write_text("cache preflight\n", encoding="utf-8")
+            (report_root / "validation.json").write_text(
+                json.dumps({"passed": False, "origin": "cache-candidate"}), encoding="utf-8"
+            )
+            (report_root / "validation.txt").write_text("cache validation rejected\n", encoding="utf-8")
+            (report_root / "cache-candidate-validation.json").write_text("{}\n", encoding="utf-8")
+            return 6
+
+        def generate_from_sources(runner, _log):
+            report_root = runner.pipeline_output / "reports"
+            report_root.mkdir(parents=True, exist_ok=True)
+            (report_root / "preflight.json").write_text(
+                json.dumps({"passed": True, "origin": "fresh-generation"}), encoding="utf-8"
+            )
+            (report_root / "validation.json").write_text(
+                json.dumps({"passed": True, "origin": "fresh-generation"}), encoding="utf-8"
+            )
+            runner.provenance["candidateDatabase"] = {"sha256": "f" * 64, "bytes": 17}
+
+        with (
+            patch.object(self.runner, "_capture_cache_restore", side_effect=observe_restore),
+            patch.object(
+                ci_verification.catalog_cache,
+                "inspect_cache_payload",
+                return_value={
+                    "candidate": cached,
+                    "sha256": "a" * 64,
+                    "bytes": len(b"cached database"),
+                    "generation": generation,
+                },
+            ),
+            patch.object(self.runner, "_run_process", side_effect=write_rejected_reports),
+            patch.object(
+                release_verification.VerificationRunner,
+                "_catalog_verify",
+                new=generate_from_sources,
+            ),
+        ):
+            self.runner._catalog_verify(log)
+
+        rejected_root = self.runner.evidence / "reports" / "rejected-cache-candidate"
+        capture = json.loads((rejected_root / "capture.json").read_text(encoding="utf-8"))
+        self.assertEqual(capture["reports"]["validation.json"]["status"], "captured")
+        self.assertEqual(
+            json.loads((rejected_root / "validation.json").read_text(encoding="utf-8"))["origin"],
+            "cache-candidate",
+        )
+        self.assertEqual(
+            json.loads((self.runner.pipeline_output / "reports" / "preflight.json").read_text())["origin"],
+            "fresh-generation",
+        )
+        self.assertNotEqual(
+            self.runner.cache_candidate_output,
+            self.runner.pipeline_output,
+        )
+
+    def test_cache_preflight_failure_retains_available_report_and_records_missing_reports(self):
+        self._initialize_with_stage_state()
+        key = "pikadex-catalog-v1-" + "b" * 64
+        self.runner.cache_fingerprint = {"key": key, "sha256": "b" * 64}
+        cached = self.root / "cached.sqlite"
+        cached.write_bytes(b"cached database")
+
+        def write_failed_preflight(arguments, _log, _environment):
+            report_root = Path(arguments[arguments.index("--output-dir") + 1]) / "reports"
+            report_root.mkdir(parents=True, exist_ok=True)
+            (report_root / "preflight.json").write_text(
+                json.dumps({"passed": False}), encoding="utf-8"
+            )
+            return 2
+
+        with (
+            patch.object(
+                ci_verification.catalog_cache,
+                "inspect_cache_payload",
+                return_value={
+                    "candidate": cached,
+                    "sha256": "a" * 64,
+                    "bytes": len(b"cached database"),
+                    "generation": {
+                        "sourceCommit": "1" * 40,
+                        "pipelineManifestSha256": "2" * 64,
+                        "crawlerRevision": "3" * 40,
+                        "semanticDigest": "4" * 64,
+                        "workflowRunId": "123456789",
+                        "workflowRunAttempt": "1",
+                    },
+                },
+            ),
             patch.object(self.runner, "_run_process", side_effect=write_failed_preflight),
         ):
             with self.assertRaises(release_verification.GateFailure) as failure:
-                self.runner._validate_exact_cache_candidate(log)
+                self.runner._validate_exact_cache_candidate(
+                    self.runner.evidence / "logs" / "catalog_verify.log"
+                )
+
         self.assertEqual(failure.exception.failure_kind, "input_drift")
-        self.assertEqual(self.runner.cache_decision["candidateValidation"]["status"], "source_input_drift")
+        rejected_root = self.runner.evidence / "reports" / "rejected-cache-candidate"
+        capture = json.loads((rejected_root / "capture.json").read_text(encoding="utf-8"))
+        self.assertEqual(capture["reports"]["preflight.json"]["status"], "captured")
+        self.assertEqual(capture["reports"]["validation.json"]["status"], "missing")
+
+    def test_rejected_report_capture_does_not_follow_symlinked_cache_output_root(self):
+        self._initialize_with_stage_state()
+        external_reports = self.root / "outside-cache-output" / "reports"
+        external_reports.mkdir(parents=True)
+        (external_reports / "preflight.json").write_text("outside evidence\n", encoding="utf-8")
+        self.runner.cache_candidate_output.symlink_to(
+            external_reports.parent, target_is_directory=True
+        )
+
+        self.runner._retain_rejected_candidate_reports("Cached-candidate output was unsafe")
+
+        rejected_root = self.runner.evidence / "reports" / "rejected-cache-candidate"
+        capture = json.loads((rejected_root / "capture.json").read_text(encoding="utf-8"))
+        self.assertTrue(
+            all(record["status"] == "unsafe" for record in capture["reports"].values())
+        )
+        self.assertFalse((rejected_root / "preflight.json").exists())
 
     def test_warm_hit_provenance_retains_the_cached_generation_identity(self):
         self._initialize_with_stage_state()
@@ -587,24 +963,15 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             "workflowRunId": "123456789",
             "workflowRunAttempt": "1",
         }
-        self.runner.cache_fingerprint = {"key": key, "sha256": "8" * 64}
+        self.runner.cache_fingerprint = self._cache_fingerprint_for_generation(key, "8" * 64, generation)
         candidate = {
             "candidate": self.root / "cached.sqlite",
             "sha256": "a" * 64,
             "bytes": 31,
             "generation": generation,
         }
-        report = self.runner.pipeline_output / "reports" / "cache-candidate-validation.json"
-        report.parent.mkdir(parents=True)
-        report.write_text("{}", encoding="utf-8")
+        self._write_cache_candidate_reports(candidate["sha256"], candidate["bytes"], "4" * 64)
         log = self.runner.evidence / "logs" / "catalog_verify.log"
-        required_reports = [
-            "reports/pipeline/preflight.json",
-            "reports/pipeline/preflight.txt",
-            "reports/pipeline/validation.json",
-            "reports/pipeline/validation.txt",
-            "reports/pipeline/cache-candidate-validation.json",
-        ]
         with (
             patch.object(ci_verification.catalog_cache, "inspect_cache_payload", return_value=candidate),
             patch.object(self.runner, "_run_process", return_value=0),
@@ -613,7 +980,6 @@ class CICatalogVerificationStageTests(unittest.TestCase):
                 "copy_cached_candidate",
                 return_value={"sha256": "a" * 64, "bytes": 31},
             ),
-            patch.object(self.runner, "_collect_pipeline_reports", return_value=required_reports),
         ):
             self.runner._validate_exact_cache_candidate(log)
 
@@ -680,15 +1046,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
 
         toolchain = self.runner.evidence / "toolchain.json"
         toolchain.write_text(
-            json.dumps(
-                {
-                    "xcode": "Xcode 27.2",
-                    "swift": "Swift 6.2",
-                    "macOS": "27.0",
-                    "macOSSDK": "27.0",
-                    "architecture": "arm64",
-                }
-            ),
+            json.dumps(self._toolchain_values()),
             encoding="utf-8",
         )
         self.assertEqual(
@@ -696,8 +1054,11 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             {
                 "xcode": "Xcode 27.2",
                 "swift": "Swift 6.2",
+                "pythonVersion": "3.14.0",
                 "macOSVersion": "27.0",
+                "macOSBuild": "26A123",
                 "macOSSDK": "27.0",
+                "macOSSDKBuild": "26A123",
                 "architecture": "arm64",
             },
         )
@@ -709,7 +1070,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         state = json.loads(self.runner.stage_state_path.read_text())
         self.assertEqual(manifest["initializationState"], "failed")
         self.assertEqual(manifest["firstFailure"]["message"], "Xcode tools were unavailable")
-        self.assertEqual(state["task"], ci_verification.TASK_NAME)
+        self.assertEqual(state["task"], ci_verification.VERIFICATION_PURPOSE)
         self.assertTrue((self.runner.root_marker).is_file())
 
     def test_initialization_failure_preserves_current_workflow_diagnostics(self):
@@ -722,13 +1083,16 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         diagnostics.mkdir(parents=True)
         status = diagnostics / "collection-status.txt"
         status.write_text(
-            "workflow_run_id=issue-48-test-run\nworkflow_run_attempt=3\n",
+            "workflow_run_id=123456789\n"
+            "workflow_run_attempt=3\n"
+            f"workflow_file_sha={os.environ['GITHUB_WORKFLOW_SHA']}\n"
+            f"workflow_ref={os.environ['GITHUB_WORKFLOW_REF']}\n",
             encoding="utf-8",
         )
 
         self.runner._initialize_failure_evidence("Xcode tools were unavailable")
 
-        self.assertEqual(status.read_text(encoding="utf-8").splitlines()[0], "workflow_run_id=issue-48-test-run")
+        self.assertEqual(status.read_text(encoding="utf-8").splitlines()[0], "workflow_run_id=123456789")
         manifest = json.loads((self.runner.evidence / "manifest.json").read_text())
         self.assertEqual(manifest["initializationState"], "failed")
         self.assertEqual(manifest["firstFailure"]["message"], "Xcode tools were unavailable")
@@ -742,13 +1106,19 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         diagnostics = self.runner.evidence / "hosted-simulator-diagnostics"
         diagnostics.mkdir(parents=True)
         status = diagnostics / "collection-status.txt"
-        status.write_text("workflow_run_id=stale-run\nworkflow_run_attempt=3\n", encoding="utf-8")
+        stale_status = (
+            "workflow_run_id=stale-run\n"
+            "workflow_run_attempt=3\n"
+            f"workflow_file_sha={os.environ['GITHUB_WORKFLOW_SHA']}\n"
+            f"workflow_ref={os.environ['GITHUB_WORKFLOW_REF']}\n"
+        )
+        status.write_text(stale_status, encoding="utf-8")
 
         with self.assertRaisesRegex(release_verification.VerificationError, "Existing evidence was preserved"):
             self.runner._initialize_failure_evidence("Xcode tools were unavailable")
 
         self.assertFalse((self.runner.evidence / "manifest.json").exists())
-        self.assertEqual(status.read_text(encoding="utf-8"), "workflow_run_id=stale-run\nworkflow_run_attempt=3\n")
+        self.assertEqual(status.read_text(encoding="utf-8"), stale_status)
 
     def test_evidence_recovery_records_a_labeled_baseline_when_initialization_was_incomplete(self):
         self._initialize_with_stage_state()
@@ -927,33 +1297,53 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             self.assertEqual(self.runner.gates[f"enumerate_{suite['name']}"]["status"], "passed")
             self.assertEqual(self.runner.gates[f"execute_{suite['name']}"]["status"], "passed")
 
+    def test_app_stage_rejects_missing_catalog_prerequisite_gate_without_running_build(self):
+        self._initialize_with_stage_state()
+        self._mark_catalog_prerequisites_passed()
+        self.runner.gates.pop("catalog_verify")
+        self._write_matching_handoff_marker()
+        self.runner._save_stage_state()
+
+        with patch.object(self.runner, "_app_build") as app_build:
+            result = self.runner._app()
+
+        app_build.assert_not_called()
+        self.assertEqual(result, 2)
+        self.assertEqual(self.runner.first_failure["gate"], "stage_handoff_validation")
+        self.assertEqual(self.runner.first_failure["failureKind"], "incomplete")
+        self.assertEqual(self.runner.gates["stage_handoff_validation"]["status"], "failed")
+        self.assertEqual(self.runner.gates["pokedex_build"]["status"], "not_run")
+
+    def test_app_stage_rejects_inconsistent_catalog_prerequisite_gate_without_running_build(self):
+        self._initialize_with_stage_state()
+        self._mark_catalog_prerequisites_passed()
+        self.runner.gates["catalog_verify"]["exitCode"] = 3
+        self._write_matching_handoff_marker()
+        self.runner._save_stage_state()
+
+        with patch.object(self.runner, "_app_build") as app_build:
+            result = self.runner._app()
+
+        app_build.assert_not_called()
+        self.assertEqual(result, 2)
+        self.assertEqual(self.runner.first_failure["gate"], "stage_handoff_validation")
+        self.assertEqual(self.runner.first_failure["failureKind"], "candidate_binding")
+        self.assertEqual(self.runner.gates["stage_handoff_validation"]["status"], "failed")
+        self.assertEqual(self.runner.gates["pokedex_build"]["status"], "not_run")
+
     def test_stage_handoff_round_trip_binds_source_locks_fingerprint_and_candidate(self):
         self._initialize_with_stage_state()
-        key = "pikadex-catalog-v1-" + "6" * 64
-        digest = "7" * 64
-        self.runner.cache_fingerprint = {"key": key, "sha256": "6" * 64}
-        self.runner.candidate.parent.mkdir(parents=True)
-        self.runner.candidate.write_bytes(b"verified candidate")
-        self.runner.provenance["candidateDatabase"] = {
-            "sha256": digest,
-            "bytes": self.runner.candidate.stat().st_size,
-        }
-        self.runner.initial_lock_sha = release_verification.sha256_file(release_verification.PACKAGE_LOCK)
-        source_snapshot = {"Pokedex.sqlite": {"present": False}}
-        self.runner.source_database_snapshot = source_snapshot
-        self.runner.simulator_info = {"udid": "simulator-id"}
-        self.runner.simulator_destination = "platform=iOS Simulator,name=iPhone 17,OS=27.0"
-        log = self.runner.evidence / "logs" / "stage_handoff_write.log"
-
-        with (
-            patch.object(self.runner, "_snapshot_source_database", return_value=source_snapshot),
-            patch.object(self.runner, "_repository_state", return_value={"head": "8" * 40}),
-        ):
-            self.runner._write_stage_handoff(log)
-
-        handoff = json.loads((self.runner.evidence / "stage-handoff.json").read_text())
+        log, key, digest, source_snapshot, lock_snapshot, handoff = self._write_valid_stage_handoff()
+        original_toolchain = (self.runner.evidence / "toolchain.json").read_bytes()
         self.assertEqual(handoff["candidateDatabase"]["sha256"], digest)
         self.assertEqual(handoff["catalogFingerprint"]["key"], key)
+        self.assertEqual(handoff["workflow"], self.runner._workflow_identity())
+        self.assertEqual(handoff["workflow"]["workflowSha"], os.environ["GITHUB_WORKFLOW_SHA"])
+        self.assertEqual(handoff["workflow"]["workflowRef"], os.environ["GITHUB_WORKFLOW_REF"])
+        self.assertEqual(
+            set(handoff["catalogPrerequisiteGates"]),
+            set(ci_verification.CATALOG_PREREQUISITE_GATES),
+        )
 
         def resolve_simulator(_log):
             self.runner.simulator_info = handoff["simulator"]
@@ -962,21 +1352,157 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         with (
             patch.object(self.runner, "_repository_state", return_value=handoff["repository"]),
             patch.object(ci_verification.catalog_cache, "build_catalog_fingerprint", return_value={"key": key}),
-            patch.object(self.runner, "_toolchain_fingerprint_fields", return_value={}),
+            patch.object(self.runner, "_observe_toolchain", return_value=self._toolchain_values()),
             patch.object(self.runner, "_snapshot_source_database", return_value=source_snapshot),
-            patch.object(self.runner, "_lock_snapshot", return_value=handoff["packageLock"]["workspaceLockAtHandoff"]),
+            patch.object(self.runner, "_lock_snapshot", return_value=lock_snapshot),
             patch.object(self.runner, "_resolve_simulator", side_effect=resolve_simulator),
-            patch.object(self.runner, "_require_validated_candidate_hash", return_value=digest),
+            patch.object(self.runner, "_require_candidate_closed", return_value=None),
         ):
             self.runner._validate_stage_handoff(log)
 
         self.assertEqual(self.runner.stage_handoff["candidateDatabase"]["sha256"], digest)
+        self.assertEqual((self.runner.evidence / "toolchain.json").read_bytes(), original_toolchain)
+        self.assertEqual(
+            json.loads((self.runner.evidence / "toolchain-stage-two.json").read_text()),
+            self._toolchain_values(),
+        )
+
+    def test_stage_two_toolchain_drift_blocks_app_and_preserves_both_observations(self):
+        self._initialize_with_stage_state()
+        _log, _key, _digest, source_snapshot, lock_snapshot, handoff = self._write_valid_stage_handoff()
+        original_path = self.runner.evidence / "toolchain.json"
+        original_toolchain = original_path.read_bytes()
+        changed_toolchain = self._toolchain_values()
+        changed_toolchain["macOSBuild"] = "26A999"
+
+        with (
+            patch.object(self.runner, "_repository_state", return_value=handoff["repository"]),
+            patch.object(ci_verification.catalog_cache, "build_catalog_fingerprint", return_value={"key": "changed-key"}),
+            patch.object(self.runner, "_observe_toolchain", return_value=changed_toolchain),
+            patch.object(self.runner, "_snapshot_source_database", return_value=source_snapshot),
+            patch.object(self.runner, "_lock_snapshot", return_value=lock_snapshot),
+            patch.object(self.runner, "_require_candidate_closed", return_value=None),
+            patch.object(self.runner, "_app_build") as app_build,
+        ):
+            result = self.runner._app()
+
+        app_build.assert_not_called()
+        self.assertEqual(result, 2)
+        self.assertEqual(self.runner.first_failure["gate"], "stage_handoff_validation")
+        self.assertEqual(self.runner.first_failure["failureKind"], "candidate_binding")
+        self.assertEqual(self.runner.gates["pokedex_build"]["status"], "not_run")
+        self.assertEqual(original_path.read_bytes(), original_toolchain)
+        self.assertEqual(
+            json.loads((self.runner.evidence / "toolchain-stage-two.json").read_text()),
+            changed_toolchain,
+        )
+
+    def test_stage_handoff_requires_workflow_definition_identity(self):
+        self._initialize_with_stage_state()
+        log, _key, _digest, _source_snapshot, _lock_snapshot, _handoff = self._write_valid_stage_handoff()
+
+        with patch.dict(os.environ, {"GITHUB_WORKFLOW_SHA": ""}):
+            with self.assertRaises(release_verification.GateFailure) as failure:
+                self.runner._write_stage_handoff(log)
+
+        self.assertEqual(failure.exception.failure_kind, "incomplete")
+
+    def test_app_stage_rejects_changed_workflow_definition_before_build(self):
+        self._initialize_with_stage_state()
+        _log, _key, _digest, _source, _lock, handoff = self._write_valid_stage_handoff()
+        handoff["workflow"]["workflowSha"] = "b" * 40
+        (self.runner.evidence / "stage-handoff.json").write_text(
+            json.dumps(handoff),
+            encoding="utf-8",
+        )
+
+        with patch.object(self.runner, "_app_build") as app_build:
+            result = self.runner._app()
+
+        app_build.assert_not_called()
+        self.assertEqual(result, 2)
+        self.assertEqual(self.runner.first_failure["gate"], "stage_handoff_validation")
+        self.assertEqual(self.runner.first_failure["failureKind"], "candidate_binding")
+        self.assertEqual(self.runner.gates["pokedex_build"]["status"], "not_run")
+
+    def test_app_stage_rejects_candidate_sidecar_without_changing_database_digest(self):
+        self._initialize_with_stage_state()
+        _log, _key, digest, source_snapshot, lock_snapshot, handoff = self._write_valid_stage_handoff()
+        sidecar = Path(f"{self.runner.candidate}-wal")
+        sidecar.write_bytes(b"sidecar")
+        self.assertEqual(release_verification.sha256_file(self.runner.candidate), digest)
+
+        with (
+            patch.object(self.runner, "_repository_state", return_value=handoff["repository"]),
+            patch.object(ci_verification.catalog_cache, "build_catalog_fingerprint", return_value={"key": self.runner.cache_fingerprint["key"]}),
+            patch.object(self.runner, "_observe_toolchain", return_value=self._toolchain_values()),
+            patch.object(self.runner, "_snapshot_source_database", return_value=source_snapshot),
+            patch.object(self.runner, "_lock_snapshot", return_value=lock_snapshot),
+            patch.object(self.runner, "_resolve_simulator", return_value=None),
+            patch.object(self.runner, "_app_build") as app_build,
+        ):
+            result = self.runner._app()
+
+        app_build.assert_not_called()
+        self.assertEqual(result, 2)
+        self.assertEqual(self.runner.first_failure["gate"], "stage_handoff_validation")
+        self.assertEqual(self.runner.first_failure["failureKind"], "candidate_binding")
+        self.assertEqual(release_verification.sha256_file(self.runner.candidate), digest)
+        self.assertTrue(sidecar.is_file())
+
+    def test_app_stage_rejects_same_bytes_at_a_different_candidate_file_identity(self):
+        self._initialize_with_stage_state()
+        _log, _key, digest, source_snapshot, lock_snapshot, handoff = self._write_valid_stage_handoff()
+        original_identity = handoff["candidateDatabase"]["fileIdentity"]
+        replacement = Path(f"{self.runner.candidate}.replacement")
+        replacement.write_bytes(self.runner.candidate.read_bytes())
+        self.assertEqual(release_verification.sha256_file(replacement), digest)
+        self.assertNotEqual(replacement.stat().st_ino, original_identity["inode"])
+        replacement.replace(self.runner.candidate)
+
+        with (
+            patch.object(self.runner, "_repository_state", return_value=handoff["repository"]),
+            patch.object(
+                ci_verification.catalog_cache,
+                "build_catalog_fingerprint",
+                return_value={"key": self.runner.cache_fingerprint["key"]},
+            ),
+            patch.object(self.runner, "_observe_toolchain", return_value=self._toolchain_values()),
+            patch.object(self.runner, "_snapshot_source_database", return_value=source_snapshot),
+            patch.object(self.runner, "_lock_snapshot", return_value=lock_snapshot),
+            patch.object(self.runner, "_resolve_simulator", return_value=None),
+            patch.object(self.runner, "_require_candidate_closed", return_value=None),
+            patch.object(self.runner, "_app_build") as app_build,
+        ):
+            result = self.runner._app()
+
+        app_build.assert_not_called()
+        self.assertEqual(result, 2)
+        self.assertEqual(self.runner.first_failure["gate"], "stage_handoff_validation")
+        self.assertEqual(self.runner.first_failure["failureKind"], "candidate_binding")
+        self.assertEqual(release_verification.sha256_file(self.runner.candidate), digest)
+
+    def test_candidate_open_by_process_blocks_binding(self):
+        with patch.object(ci_verification.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = "12345\n"
+            run.return_value.stderr = ""
+            with self.assertRaises(release_verification.GateFailure) as failure:
+                self.runner._require_candidate_closed()
+
+        self.assertEqual(failure.exception.failure_kind, "candidate_binding")
+        run.assert_called_once_with(
+            ["/usr/sbin/lsof", "-t", str(self.runner.candidate)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
     def test_stage_handoff_rejects_a_different_run_before_candidate_use(self):
         self._initialize_with_stage_state()
         handoff = {
             "schemaVersion": ci_verification.STAGE_HANDOFF_SCHEMA_VERSION,
-            "task": ci_verification.TASK_NAME,
+            "task": ci_verification.VERIFICATION_PURPOSE,
             "workflow": {"runId": "another-run", "runAttempt": "1"},
         }
         (self.runner.evidence / "stage-handoff.json").write_text(json.dumps(handoff), encoding="utf-8")

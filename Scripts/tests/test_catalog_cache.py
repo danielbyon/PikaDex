@@ -12,8 +12,11 @@ from Scripts import catalog_cache
 TOOLCHAIN = {
     "xcode": "Xcode 27.2\nBuild version 27B52",
     "swift": "Apple Swift version 6.2",
+    "pythonVersion": "3.14.0",
     "macOSVersion": "27.0",
+    "macOSBuild": "27A123",
     "macOSSDK": "27.0",
+    "macOSSDKBuild": "24D81",
     "architecture": "arm64",
 }
 
@@ -185,6 +188,20 @@ class CatalogFingerprintTests(unittest.TestCase):
             self.fixture.fingerprint({"ARCHS": "x86_64"})["key"],
         )
 
+    def test_python_and_macos_build_versions_invalidate_the_key(self):
+        original = self.fixture.fingerprint()["key"]
+        for name in ("pythonVersion", "macOSBuild", "macOSSDKBuild"):
+            with self.subTest(name=name):
+                changed = dict(TOOLCHAIN)
+                changed[name] += ".changed"
+                fingerprint = catalog_cache.build_catalog_fingerprint(
+                    self.root,
+                    changed,
+                    environment={},
+                    tracked_files=self.fixture.tracked,
+                )
+                self.assertNotEqual(original, fingerprint["key"], name)
+
     def test_unrelated_artwork_application_sources_tests_and_docs_do_not_invalidate(self):
         original = self.fixture.fingerprint()["key"]
         for relative in (
@@ -252,6 +269,21 @@ class CachePayloadTests(unittest.TestCase):
         self.assertEqual(result["sha256"], catalog_cache.sha256_file(result["candidate"]))
         self.assertEqual(result["bytes"], len(b"standalone candidate bytes"))
         self.assertEqual(result["generation"], GENERATION)
+
+    def test_candidate_sidecar_rejects_same_main_database_digest(self):
+        expected_hash = catalog_cache.sha256_file(self.candidate)
+        expected_bytes = self.candidate.stat().st_size
+        Path(str(self.candidate) + "-wal").write_bytes(b"uncheckpointed data")
+
+        with self.assertRaisesRegex(catalog_cache.CacheCandidateRejected, "sidecar"):
+            catalog_cache.inspect_candidate_file(
+                self.candidate,
+                expected_hash,
+                expected_bytes,
+            )
+
+        self.assertEqual(catalog_cache.sha256_file(self.candidate), expected_hash)
+
 
     def test_payload_rejects_missing_or_malformed_generation_provenance(self):
         metadata_path = self.payload / "metadata.json"
@@ -420,6 +452,61 @@ class CachePayloadTests(unittest.TestCase):
             )
 
         self.assertEqual(destination.read_bytes(), b"preserve existing file")
+
+
+class CacheGenerationProvenanceTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary_directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary_directory.name)
+        self.fixture = FingerprintFixture(self.root)
+        self.fingerprint = self.fixture.fingerprint()
+        self.generation = {
+            **GENERATION,
+            "pipelineManifestSha256": self.fingerprint["identity"]["pipelineManifestSha256"],
+            "crawlerRevision": self.fingerprint["identity"]["crawler"]["revision"],
+        }
+        self.validation_report = {
+            "databaseRole": "candidate",
+            "passed": True,
+            "semanticDigest": self.generation["semanticDigest"],
+        }
+
+    def tearDown(self):
+        self.temporary_directory.cleanup()
+
+    def test_reconciles_current_inputs_without_requiring_original_run_identity(self):
+        result = catalog_cache.reconcile_generation_provenance(
+            self.generation,
+            self.fingerprint,
+            self.validation_report,
+        )
+
+        self.assertEqual(result, self.generation)
+        self.assertNotEqual(result["sourceCommit"], self.fingerprint["identity"].get("sourceCommit"))
+        self.assertNotEqual(result["workflowRunId"], "current-run")
+
+    def test_rejects_manifest_crawler_or_semantic_digest_mismatch(self):
+        for field, value in (
+            ("pipelineManifestSha256", "f" * 64),
+            ("crawlerRevision", "e" * 40),
+            ("semanticDigest", "d" * 64),
+        ):
+            with self.subTest(field=field):
+                generation = dict(self.generation)
+                generation[field] = value
+                with self.assertRaises(catalog_cache.CacheCandidateRejected):
+                    catalog_cache.reconcile_generation_provenance(
+                        generation,
+                        self.fingerprint,
+                        self.validation_report,
+                    )
+
+        with self.assertRaises(catalog_cache.CacheCandidateRejected):
+            catalog_cache.reconcile_generation_provenance(
+                self.generation,
+                self.fingerprint,
+                {**self.validation_report, "passed": False},
+            )
 
 
 class CacheStagingTests(unittest.TestCase):

@@ -61,6 +61,12 @@ candidate follows the source-verification path. The
 that path directly. Cache action success is recorded separately from evidence
 that GitHub published the key.
 
+Reports from a rejected cache candidate are retained under
+`reports/rejected-cache-candidate`. Fresh generation writes its own reports
+under `reports/pipeline`, so a rejected report cannot satisfy a generation
+gate. The capture manifest records which reports were copied and which were
+missing or unsafe.
+
 ### Generate
 
 `generate` is the canonical developer entry point. It builds or refreshes the
@@ -338,9 +344,15 @@ scripts, pipeline manifest, crawler pin, and canonical package lock. The
 manifest's reviewed-source and model identities and the pinned crawler revision
 are recorded in the fingerprint.
 
-The scalar inputs are the Xcode and Swift versions, macOS version and SDK,
-architecture, and `PIKADEX_PIPELINE_CONFIGURATION` (default `Debug`). The
-fixed preparation values are the `DatabaseLoader` package-resolution scheme,
+The scalar inputs are the Python, Xcode, and Swift versions; macOS version and
+build; macOS SDK version and build; architecture; and
+`PIKADEX_PIPELINE_CONFIGURATION` (default `Debug`). CI observes these values
+before provisioning and again when validating the catalog-to-app handoff. It
+retains the first observation in `toolchain.json` and the second in
+`toolchain-stage-two.json`. The fingerprint does not read complete resolved
+Xcode build-setting maps.
+
+The fixed preparation values are the `DatabaseLoader` package-resolution scheme,
 the `DatabaseLoader`, `DatabaseValidator`, and `DatabasePipeline` build schemes,
 the `generic/platform=macOS` destination, package flags
 `-onlyUsePackageVersionsFromResolvedFile` and `-skipPackageUpdates`, offline
@@ -357,12 +369,25 @@ UserData model, tests, and documentation.
 GitHub Actions restores only the exact key; there are no fallback restore keys.
 The stable payload path is `build/ci-catalog-cache/payload`. A restored database
 is copied into the run's candidate directory only after current preflight,
-model, and offline validation pass. Malformed or rejected cached data falls
-back to source verification when the reviewed inputs and cache infrastructure
-are healthy. Input drift or infrastructure failures stop the run and retain
-their evidence. The payload contains a standalone SQLite database and its
-source commit, pipeline manifest digest, crawler revision, semantic digest,
-and producing workflow run and attempt. Sidecars are rejected. Cache metadata
-is capped at 64 KiB before JSON parsing. The cache save step runs before app
-builds and simulator suites. A successful save step alone does not establish
-that GitHub published the entry.
+model, integrity, and offline validation pass. The validation report and
+companion evidence must agree on candidate digest, byte count, semantic digest,
+and validation-report digest and size. Cached manifest and crawler revisions
+must match the current fingerprint inputs. The original source commit and
+producing workflow run and attempt remain provenance fields; they do not need
+to match the current checkout or run. Metadata records provenance and does not
+prove semantic validity.
+
+Before app verification, every catalog prerequisite gate must have a complete
+passing record. Stage two observes the toolchain again and checks the
+candidate's digest, byte count, regular-file device and inode, closed state,
+and absence of SQLite sidecars. Both stages record and verify the workflow
+definition SHA and ref as part of the run identity. Malformed or rejected
+cached data falls back to source verification when reviewed inputs and cache
+infrastructure are healthy. Input drift or infrastructure failures stop the
+run and retain their evidence.
+The payload contains a standalone SQLite database and its source commit,
+pipeline manifest digest, crawler revision, semantic digest, and producing
+workflow run and attempt. Sidecars are rejected. Cache metadata is capped at
+64 KiB before JSON parsing. The cache save step runs before app builds and
+simulator suites. A successful save step alone does not establish that GitHub
+published the entry.

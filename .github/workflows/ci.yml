@@ -214,6 +214,8 @@ jobs:
               printf 'workflow_run_id=%s\n' "${GITHUB_RUN_ID:-unknown}"
               printf 'workflow_run_attempt=%s\n' "${GITHUB_RUN_ATTEMPT:-unknown}"
               printf 'workflow_sha=%s\n' "${GITHUB_SHA:-unknown}"
+              printf 'workflow_file_sha=%s\n' "${GITHUB_WORKFLOW_SHA:-unknown}"
+              printf 'workflow_ref=%s\n' "${GITHUB_WORKFLOW_REF:-unknown}"
               printf 'checkout_commit=%s\n' "$(git rev-parse HEAD 2>/dev/null || printf unavailable)"
               printf 'checkout_tree=%s\n' "$(git rev-parse 'HEAD^{tree}' 2>/dev/null || printf unavailable)"
               printf 'log_window_minutes=%s\n' "$DIAGNOSTIC_WINDOW_MINUTES"
