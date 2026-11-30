@@ -53,8 +53,15 @@ final class BattleAssistantViewModel: ObservableObject {
         }
     }
 
-    init() {
+    convenience init() {
+        self.init(userDefaults: .appGroup)
+    }
 
+    init(userDefaults: UserDefaults) {
+        _level = AppStorage(wrappedValue: 100.0, "battleassistant.level", store: userDefaults)
+        _storedPokemonName = AppStorage("battleassistant.pokemon", store: userDefaults)
+        _storedPokemonFormIndex = AppStorage(wrappedValue: 0, "battleassistant.pokemonFormIndex", store: userDefaults)
+        _storedGame = AppStorage("battleassistant.game", store: userDefaults)
     }
 
     func onAppear(game: Game) {

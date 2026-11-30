@@ -12,7 +12,6 @@ public struct TeamList: View {
 
     let game: Game
 
-    @Environment(\.horizontalSizeClass) var horizontalSizeClass
     @State private var isShowingDeleteTeam = false
     @State private var isShowingPokepasteExport = false
     @State private var isShowingSelectGame = false
@@ -27,7 +26,9 @@ public struct TeamList: View {
         )
     }
 
-    private var numberOfColumns: Int { horizontalSizeClass == .regular ? 2 : 1 }
+    private var teamGridColumns: [GridItem] {
+        [GridItem(.adaptive(minimum: 320, maximum: 480))]
+    }
 
     public var body: some View {
         content()
@@ -86,7 +87,7 @@ public struct TeamList: View {
     private func content() -> some View {
         ScrollView {
             LazyVGrid(
-                columns: Array(repeating: .init(), count: numberOfColumns),
+                columns: teamGridColumns,
                 alignment: .leading,
                 spacing: 24.0
             ) {

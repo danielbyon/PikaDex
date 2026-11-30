@@ -14,7 +14,6 @@ struct PokemonContentView: View {
     @AppStorage(.shouldUseMetersForHeight, store: .appGroup) private var shouldUseMetersForHeight = false
     @AppStorage(.pokemonDetailOrdering, store: .appGroup) private var storedOrdering: Data?
     @Binding var currentFormIndex: Int
-    @Environment(\.horizontalSizeClass) var horizontalSizeClass
     @Dependency(\.userDataDataStore) var dataStore
     @ObservedObject var viewModel: PokemonContentViewModel
 
@@ -76,42 +75,27 @@ struct PokemonContentView: View {
             }
         }
 
-#if targetEnvironment(macCatalyst)
         Section {
-            HStack(spacing: 16.0) {
-                image
-                    .scaledToFit()
-                    .frame(width: 300, height: 300)
-                metadata
-                Spacer()
-            }
-        }
-        .padding(.vertical, verticalPadding)
-#else
-        if horizontalSizeClass == .compact {
-            Section {
-                HStack {
-                    Spacer()
-                    image
-                        .frame(idealWidth: 300, idealHeight: 300)
-                    Spacer()
-                }
-                metadata
-            }
-            .padding(.vertical, verticalPadding)
-        } else {
-            Section {
+            ViewThatFits(in: .horizontal) {
                 HStack(spacing: 16.0) {
                     image
                         .scaledToFit()
                         .frame(width: 300, height: 300)
                     metadata
-                    Spacer()
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 0)
+                }
+
+                VStack(alignment: .leading, spacing: 16.0) {
+                    image
+                        .scaledToFit()
+                        .frame(idealWidth: 300, idealHeight: 300)
+                        .frame(maxWidth: .infinity)
+                    metadata
                 }
             }
-            .padding(.vertical, verticalPadding)
         }
-#endif
+        .padding(.vertical, verticalPadding)
     }
 
     @ViewBuilder

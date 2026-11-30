@@ -14,12 +14,13 @@ public struct TeamView: View {
     // MARK: Properties
 
     @Dependency(\.pokedexDataStore) var dataStore
-    @Environment(\.horizontalSizeClass) var horizontalSizeClass
     @ObservedObject var viewModel: TeamViewModel
     @State private var currentDeletingMember: TeamMember?
     @State private var isShowingDeleteMember = false
 
-    private var numberOfColumns: Int { horizontalSizeClass == .regular ? 2 : 1 }
+    private var memberGridColumns: [GridItem] {
+        [GridItem(.adaptive(minimum: 320, maximum: 520))]
+    }
     
     public var body: some View {
         content(team: viewModel.team)
@@ -37,7 +38,7 @@ public struct TeamView: View {
     private func content(team: Team) -> some View {
         ScrollView {
             LazyVGrid(
-                columns: Array(repeating: .init(), count: numberOfColumns),
+                columns: memberGridColumns,
                 alignment: .leading,
                 spacing: 24.0
             ) {

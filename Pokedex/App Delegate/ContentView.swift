@@ -9,14 +9,26 @@
 import Dependencies
 import SwiftUI
 
+enum ContentViewSheet: Hashable {
+    case selectGame
+    case settings
+    case store
+}
+
 struct ContentView: View {
 
+    /// Leaves room for the grid's horizontal padding in a 320-point compact viewport.
+    static let accessibilityHomeGridMinimumWidth: CGFloat = 288
+
     @Environment(\.appDependencyContext) private var appDependencyContext
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Dependency(\.appSettings) var settings
     @SceneStorage("navigationPath") private var navigationData: Data?
     @State private var columnVisibility: NavigationSplitViewVisibility = .doubleColumn
     @StateObject private var navigationStore = NavigationStore()
     @StateObject private var sheetState = SheetState<ContentViewSheet>()
+    let continuity: ContentViewContinuityProbe?
 
     private var spacing: CGFloat { 16.0 }
     private var largeButtonHeight: CGFloat { 150.0 }
@@ -37,18 +49,21 @@ struct ContentView: View {
         guard !titleComponents.isEmpty else { return "Machines" }
         return titleComponents.joined(separator: " / ")
     }
-    private var numberOfColumns: Int { 2 }
+    private var homeGridColumns: [GridItem] {
+        [GridItem(.adaptive(
+            minimum: dynamicTypeSize.isAccessibilitySize ? Self.accessibilityHomeGridMinimumWidth : 148,
+            maximum: dynamicTypeSize.isAccessibilitySize ? 450 : 280
+        ), spacing: spacing)]
+    }
 
-    private enum ContentViewSheet {
-        case selectGame
-        case settings
-        case store
+    init(continuity: ContentViewContinuityProbe? = nil) {
+        self.continuity = continuity
     }
 
     var body: some View {
         NavigationStack(path: $navigationStore.path) {
             ScrollView {
-                LazyVGrid(columns: Array(repeating: .init(spacing: spacing), count: numberOfColumns), spacing: spacing) {
+                LazyVGrid(columns: homeGridColumns, spacing: spacing) {
                     Section {
                         contentButtons()
                     } header: {
@@ -79,6 +94,72 @@ struct ContentView: View {
             .onOpenURL(perform: handleURL)
         }
         .navigationStore(navigationStore)
+        .background {
+            GeometryReader { geometry in
+                Color.clear
+                    .onAppear {
+                        reportGeometry(geometry.size)
+                    }
+                    .onChange(of: geometry.size) { _, size in
+                        reportGeometry(size)
+                    }
+                    .onChange(of: horizontalSizeClass) { _, _ in
+                        reportGeometry(geometry.size)
+                    }
+            }
+        }
+        .onAppear {
+            reportRootState()
+            continuity?.onRootActionsReady?(
+                ContentViewRootActions(
+                    navigationOwner: navigationStore,
+                    sheetOwner: sheetState,
+                    setNavigationPath: { routes in
+                        navigationStore.path = NavigationPath(routes)
+                    },
+                    presentSheet: { sheet in
+                        sheetState.state = sheet
+                    },
+                    dismissSheet: {
+                        sheetState.state = nil
+                    }
+                )
+            )
+        }
+        .onChange(of: navigationStore.path.count) { _, _ in
+            reportRootState()
+        }
+        .onChange(of: sheetState.state) { _, _ in
+            reportRootState()
+        }
+        .onChange(of: horizontalSizeClass) { _, _ in
+            reportRootState()
+        }
+    }
+
+    private func reportRootState() {
+        continuity?.onRootSnapshot?(
+            ContentViewRootSnapshot(
+                generation: continuity?.transitionGeneration() ?? 0,
+                horizontalSizeClass: horizontalSizeClass,
+                navigationStoreID: ObjectIdentifier(navigationStore),
+                navigationPathCount: navigationStore.path.count,
+                sheetStateID: ObjectIdentifier(sheetState),
+                presentedSheet: sheetState.state,
+                isSheetPresented: sheetState.isShowing,
+                selectedGame: settings.currentGame
+            )
+        )
+    }
+
+    private func reportGeometry(_ size: CGSize) {
+        continuity?.onGeometry?(
+            ContentViewGeometrySnapshot(
+                generation: continuity?.transitionGeneration() ?? 0,
+                size: size,
+                horizontalSizeClass: horizontalSizeClass
+            )
+        )
     }
 
     @ViewBuilder
@@ -122,7 +203,7 @@ struct ContentView: View {
             case .team(_, _, let team):
                 TeamView(viewModel: team)
             case .teamMember(_, _, _, let teamMember):
-                TeamMemberView(viewModel: teamMember)
+                TeamMemberView(viewModel: teamMember, continuity: continuity)
             case .type(let type, let game):
                 TypeView(type: type, game: game)
             }
@@ -131,9 +212,13 @@ struct ContentView: View {
             case .abilities:
                 AbilityList(game: settings.currentGame)
             case .battleAssistant:
-                BattleAssistant(game: settings.currentGame)
+                BattleAssistant(
+                    game: settings.currentGame,
+                    userDefaults: continuity?.battleAssistantUserDefaults ?? .appGroup,
+                    continuity: continuity
+                )
             case .dualType:
-                DualTypeChecker(game: settings.currentGame)
+                DualTypeChecker(game: settings.currentGame, continuity: continuity)
             case .moves:
                 MoveList(game: settings.currentGame)
             case .items:
@@ -145,7 +230,11 @@ struct ContentView: View {
             case .natures:
                 NatureList()
             case .pokemon:
-                PokemonList(game: settings.currentGame)
+                PokemonList(
+                    game: settings.currentGame,
+                    userDefaults: continuity?.pokemonListUserDefaults ?? .standard,
+                    continuity: continuity
+                )
             case .teams:
                 TeamList(game: settings.currentGame, dependencyContext: dependencyContext)
             case .types:
@@ -251,23 +340,30 @@ struct ContentView: View {
         return appDependencyContext
     }
 
-    @ViewBuilder
     private func sheetDestination() -> some View {
-        switch sheetState.state {
-        case .selectGame:
-            NavigationStack {
-                dependencyContext.withValues { GameSelector() }
+        Group {
+            switch sheetState.state {
+            case .selectGame:
+                NavigationStack {
+                    dependencyContext.withValues { GameSelector() }
+                }
+            case .settings:
+                NavigationStack {
+                    dependencyContext.withValues { Settings() }
+                }
+            case .store:
+                NavigationStack {
+                    Store(dependencyContext: dependencyContext)
+                }
+            case .none:
+                EmptyView()
             }
-        case .settings:
-            NavigationStack {
-                dependencyContext.withValues { Settings() }
-            }
-        case .store:
-            NavigationStack {
-                Store(dependencyContext: dependencyContext)
-            }
-        case .none:
-            EmptyView()
+        }
+        .onAppear {
+            continuity?.onRootSheetVisibility?(true)
+        }
+        .onDisappear {
+            continuity?.onRootSheetVisibility?(false)
         }
     }
 
@@ -292,6 +388,89 @@ struct ContentView: View {
         }
     }
 
+}
+
+/// Reports root state while leaving its navigation and presentation models owned by SwiftUI.
+struct ContentViewContinuityProbe {
+    let transitionGeneration: () -> Int
+    let onGeometry: ((ContentViewGeometrySnapshot) -> Void)?
+    let onRootSnapshot: ((ContentViewRootSnapshot) -> Void)?
+    let onRootActionsReady: ((ContentViewRootActions) -> Void)?
+    let onRootSheetVisibility: ((Bool) -> Void)?
+    let onPokemonListSnapshot: ((PokemonListContinuitySnapshot) -> Void)?
+    let onPokemonListActionsReady: ((PokemonListContinuityActions) -> Void)?
+    let onBattleAssistantSnapshot: ((BattleAssistantContinuitySnapshot) -> Void)?
+    let onBattleAssistantActionsReady: ((BattleAssistantContinuityActions) -> Void)?
+    let onDualTypeSnapshot: ((DualTypeContinuitySnapshot) -> Void)?
+    let onDualTypeActionsReady: ((DualTypeContinuityActions) -> Void)?
+    let onTeamMemberSnapshot: ((TeamMemberContinuitySnapshot) -> Void)?
+    let onTeamMemberActionsReady: ((TeamMemberContinuityActions) -> Void)?
+    let onTeamMemberEditorVisibility: ((Bool) -> Void)?
+    let pokemonListUserDefaults: UserDefaults?
+    let battleAssistantUserDefaults: UserDefaults?
+
+    init(
+        transitionGeneration: @escaping () -> Int = { 0 },
+        onGeometry: ((ContentViewGeometrySnapshot) -> Void)? = nil,
+        onRootSnapshot: ((ContentViewRootSnapshot) -> Void)? = nil,
+        onRootActionsReady: ((ContentViewRootActions) -> Void)? = nil,
+        onRootSheetVisibility: ((Bool) -> Void)? = nil,
+        onPokemonListSnapshot: ((PokemonListContinuitySnapshot) -> Void)? = nil,
+        onPokemonListActionsReady: ((PokemonListContinuityActions) -> Void)? = nil,
+        onBattleAssistantSnapshot: ((BattleAssistantContinuitySnapshot) -> Void)? = nil,
+        onBattleAssistantActionsReady: ((BattleAssistantContinuityActions) -> Void)? = nil,
+        onDualTypeSnapshot: ((DualTypeContinuitySnapshot) -> Void)? = nil,
+        onDualTypeActionsReady: ((DualTypeContinuityActions) -> Void)? = nil,
+        onTeamMemberSnapshot: ((TeamMemberContinuitySnapshot) -> Void)? = nil,
+        onTeamMemberActionsReady: ((TeamMemberContinuityActions) -> Void)? = nil,
+        onTeamMemberEditorVisibility: ((Bool) -> Void)? = nil,
+        pokemonListUserDefaults: UserDefaults? = nil,
+        battleAssistantUserDefaults: UserDefaults? = nil
+    ) {
+        self.transitionGeneration = transitionGeneration
+        self.onGeometry = onGeometry
+        self.onRootSnapshot = onRootSnapshot
+        self.onRootActionsReady = onRootActionsReady
+        self.onRootSheetVisibility = onRootSheetVisibility
+        self.onPokemonListSnapshot = onPokemonListSnapshot
+        self.onPokemonListActionsReady = onPokemonListActionsReady
+        self.onBattleAssistantSnapshot = onBattleAssistantSnapshot
+        self.onBattleAssistantActionsReady = onBattleAssistantActionsReady
+        self.onDualTypeSnapshot = onDualTypeSnapshot
+        self.onDualTypeActionsReady = onDualTypeActionsReady
+        self.onTeamMemberSnapshot = onTeamMemberSnapshot
+        self.onTeamMemberActionsReady = onTeamMemberActionsReady
+        self.onTeamMemberEditorVisibility = onTeamMemberEditorVisibility
+        self.pokemonListUserDefaults = pokemonListUserDefaults
+        self.battleAssistantUserDefaults = battleAssistantUserDefaults
+    }
+}
+
+/// A value-only report of the root view's current presentation and owner identities.
+struct ContentViewRootSnapshot {
+    let generation: Int
+    let horizontalSizeClass: UserInterfaceSizeClass?
+    let navigationStoreID: ObjectIdentifier
+    let navigationPathCount: Int
+    let sheetStateID: ObjectIdentifier
+    let presentedSheet: ContentViewSheet?
+    let isSheetPresented: Bool
+    let selectedGame: Game
+}
+
+struct ContentViewGeometrySnapshot {
+    let generation: Int
+    let size: CGSize
+    let horizontalSizeClass: UserInterfaceSizeClass?
+}
+
+/// Provides short-lived operations on the root view's current state.
+struct ContentViewRootActions {
+    let navigationOwner: AnyObject
+    let sheetOwner: AnyObject
+    let setNavigationPath: ([Route]) -> Void
+    let presentSheet: (ContentViewSheet) -> Void
+    let dismissSheet: () -> Void
 }
 
 #if DEBUG

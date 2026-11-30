@@ -11,14 +11,17 @@ import SwiftUI
 
 public struct NatureList: View {
 
-    @Environment(\.horizontalSizeClass) var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var natures: [NatureCellViewModel] { Nature.all.map { .init(nature: $0) } }
-    private var numberOfColumns: Int { horizontalSizeClass == .compact ? 2 : 4 }
+    private var minimumColumnWidth: CGFloat { dynamicTypeSize.isAccessibilitySize ? 220 : 160 }
 
     public var body: some View {
         ScrollView {
-            LazyVGrid(columns: Array(repeating: .init(spacing: 16.0), count: numberOfColumns), spacing: 16.0) {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: minimumColumnWidth, maximum: 240), spacing: 16.0)],
+                spacing: 16.0
+            ) {
                 ForEach(natures) { nature in
                     NatureCell(viewModel: nature)
                 }
