@@ -49,6 +49,21 @@ private final class ConcurrentCacheProbe: @unchecked Sendable {
     }
 }
 
+/// Runs result assertions only after the dispatch group reports successful completion.
+private func runAssertionsAfterSuccessfulWait(
+    _ waitResult: DispatchTimeoutResult,
+    onTimeout: () -> Void,
+    assertions: () -> Void
+) -> Bool {
+    guard waitResult == .success else {
+        onTimeout()
+        return false
+    }
+
+    assertions()
+    return true
+}
+
 final class PersistenceBootstrapTests: XCTestCase {
 
     private struct TestError: Error { }
@@ -370,11 +385,33 @@ final class PersistenceBootstrapTests: XCTestCase {
                 probe.loadAndRecord()
             }
         }
-        XCTAssertEqual(group.wait(timeout: .now() + 5), .success)
+        guard runAssertionsAfterSuccessfulWait(
+            group.wait(timeout: .now() + 5),
+            onTimeout: { XCTFail("Concurrent cache callers did not finish within five seconds") },
+            assertions: {
+                XCTAssertEqual(probe.failureCount, 0)
+                XCTAssertEqual(probe.distinctStoreCount, 1)
+                XCTAssertEqual(loadCount, 1)
+            }
+        ) else {
+            return
+        }
+    }
 
-        XCTAssertEqual(probe.failureCount, 0)
-        XCTAssertEqual(probe.distinctStoreCount, 1)
-        XCTAssertEqual(loadCount, 1)
+    func testConcurrentCacheTimeoutSkipsWorkerResultAssertions() {
+        var failureRecorded = false
+        var workerResultsRead = false
+
+        let completed = runAssertionsAfterSuccessfulWait(
+            .timedOut,
+            onTimeout: { failureRecorded = true }
+        ) {
+            workerResultsRead = true
+        }
+
+        XCTAssertFalse(completed)
+        XCTAssertTrue(failureRecorded)
+        XCTAssertFalse(workerResultsRead)
     }
 
     func testCachePreservesFailureWithoutImplicitRetry() {

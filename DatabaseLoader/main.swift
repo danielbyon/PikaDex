@@ -1070,7 +1070,7 @@ func processLocationDict(locationName: String, regionName: String, locationDict:
                             locationPokemon.game = game
                             locationPokemon.location = location
 
-                loaderState.locationCaptureMethods.insert(locationPokemon.captureMethod)
+                            loaderState.locationCaptureMethods.insert(locationPokemon.captureMethod)
                         }
                     }
                 }
@@ -1172,7 +1172,7 @@ for (locationName, locationDict) in (loader.loadJSON(from: "Data/PokemonWildDen.
                         locationPokemon.encounterRate = .percent(percent)
                         locationPokemon.captureMethod = .wildDen
 
-        loaderState.locationCaptureMethods.insert(.wildDen)
+                        loaderState.locationCaptureMethods.insert(.wildDen)
                     }
                 }
             }
@@ -1590,7 +1590,7 @@ for dict in loader.loadTSV(from: "Research/Evolutions.tsv") {
         evolution.condition2 = evolutionCondition(for: requirementName2, data: requirementData2, game: game)
 
         let key = familyName
-    if var existingEvolutions = loaderState.allEvolutions[key] {
+        if var existingEvolutions = loaderState.allEvolutions[key] {
             var existingPerGame = existingEvolutions[game] ?? []
 
             if game == .national {
@@ -1605,9 +1605,9 @@ for dict in loader.loadTSV(from: "Research/Evolutions.tsv") {
 
             existingPerGame.append(evolution)
             existingEvolutions[game] = existingPerGame
-        loaderState.allEvolutions[key] = existingEvolutions
+            loaderState.allEvolutions[key] = existingEvolutions
         } else {
-        loaderState.allEvolutions[key] = [game: [evolution]]
+            loaderState.allEvolutions[key] = [game: [evolution]]
         }
     }
 }
@@ -1616,7 +1616,7 @@ loaderState.allPokemon.keys.sorted()
     .flatMap { loaderState.allPokemon[$0]!.sorted(by: { $0.key.databaseIndex < $1.key.databaseIndex }).map(\.value) }
     .flatMap { $0.forms }
     .forEach { form in
-    form.evolutions = loaderState.allEvolutions[form.familyName]?[form.game]
+        form.evolutions = loaderState.allEvolutions[form.familyName]?[form.game]
     }
 
 
