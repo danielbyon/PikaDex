@@ -209,8 +209,36 @@ final class PipelinePathAndNormalizationTests: XCTestCase {
             inputRoot: inputRoot,
             outputDatabase: root.appendingPathComponent("build/output/Pokedex.sqlite")
         )
-        Helper.configure(options)
+        let helper = Helper(options: options)
 
-        XCTAssertEqual(Helper.loadTSV(from: "Research/duplicate.tsv"), [["name": "value", "": "new"]])
+        XCTAssertEqual(helper.loadTSV(from: "Research/duplicate.tsv"), [["name": "value", "": "new"]])
+    }
+
+    func testLoaderInstancesKeepTheirInputRootsIndependent() throws {
+        let firstInputRoot = root.appendingPathComponent("build/first-inputs")
+        let secondInputRoot = root.appendingPathComponent("build/second-inputs")
+        let firstInput = firstInputRoot.appendingPathComponent("Research/shared.tsv")
+        let secondInput = secondInputRoot.appendingPathComponent("Research/shared.tsv")
+
+        try FileManager.default.createDirectory(at: firstInput.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: secondInput.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "name\nfirst\n".write(to: firstInput, atomically: true, encoding: .utf8)
+        try "name\nsecond\n".write(to: secondInput, atomically: true, encoding: .utf8)
+
+        let output = root.appendingPathComponent("build/output/Pokedex.sqlite")
+        let first = Helper(options: try DatabaseLoaderOptions(
+            repositoryRoot: root,
+            inputRoot: firstInputRoot,
+            outputDatabase: output
+        ))
+        let second = Helper(options: try DatabaseLoaderOptions(
+            repositoryRoot: root,
+            inputRoot: secondInputRoot,
+            outputDatabase: output
+        ))
+
+        XCTAssertEqual(first.loadTSV(from: "Research/shared.tsv"), [["name": "first"]])
+        XCTAssertEqual(second.loadTSV(from: "Research/shared.tsv"), [["name": "second"]])
+        XCTAssertEqual(first.loadTSV(from: "Research/shared.tsv"), [["name": "first"]])
     }
 }

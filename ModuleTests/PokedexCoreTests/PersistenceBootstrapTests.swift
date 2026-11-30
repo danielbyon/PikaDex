@@ -10,6 +10,60 @@ import XCTest
 
 @testable import PokedexCore
 
+/// Records concurrent cache calls while protecting its mutable results with a lock.
+/// The cache serializes loading internally, and this probe never exposes its stores.
+private final class ConcurrentCacheProbe: @unchecked Sendable {
+
+    private let cache: PersistenceBootstrap.Cache
+    private let lock = NSLock()
+    private var storeIdentifiers: [ObjectIdentifier] = []
+    private var failures = 0
+
+    init(cache: PersistenceBootstrap.Cache) {
+        self.cache = cache
+    }
+
+    func loadAndRecord() {
+        do {
+            let identifier = ObjectIdentifier(try cache.load())
+            lock.lock()
+            storeIdentifiers.append(identifier)
+            lock.unlock()
+        } catch {
+            lock.lock()
+            failures += 1
+            lock.unlock()
+        }
+    }
+
+    var failureCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return failures
+    }
+
+    var distinctStoreCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return Set(storeIdentifiers).count
+    }
+}
+
+/// Runs result assertions only after the dispatch group reports successful completion.
+private func runAssertionsAfterSuccessfulWait(
+    _ waitResult: DispatchTimeoutResult,
+    onTimeout: () -> Void,
+    assertions: () -> Void
+) -> Bool {
+    guard waitResult == .success else {
+        onTimeout()
+        return false
+    }
+
+    assertions()
+    return true
+}
+
 final class PersistenceBootstrapTests: XCTestCase {
 
     private struct TestError: Error { }
@@ -317,36 +371,47 @@ final class PersistenceBootstrapTests: XCTestCase {
         let stores = try PersistenceBootstrap.makeInMemoryForTesting()
         let queue = DispatchQueue(label: "PersistenceBootstrapTests", attributes: .concurrent)
         let group = DispatchGroup()
-        let resultLock = NSLock()
-        var identifiers: [ObjectIdentifier] = []
-        var errors: [Error] = []
         var loadCount = 0
         let cache = PersistenceBootstrap.Cache {
             loadCount += 1
             return stores
         }
+        let probe = ConcurrentCacheProbe(cache: cache)
 
         for _ in 0..<20 {
             group.enter()
             queue.async {
                 defer { group.leave() }
-                do {
-                    let value = try cache.load()
-                    resultLock.lock()
-                    identifiers.append(ObjectIdentifier(value))
-                    resultLock.unlock()
-                } catch {
-                    resultLock.lock()
-                    errors.append(error)
-                    resultLock.unlock()
-                }
+                probe.loadAndRecord()
             }
         }
-        XCTAssertEqual(group.wait(timeout: .now() + 5), .success)
+        guard runAssertionsAfterSuccessfulWait(
+            group.wait(timeout: .now() + 5),
+            onTimeout: { XCTFail("Concurrent cache callers did not finish within five seconds") },
+            assertions: {
+                XCTAssertEqual(probe.failureCount, 0)
+                XCTAssertEqual(probe.distinctStoreCount, 1)
+                XCTAssertEqual(loadCount, 1)
+            }
+        ) else {
+            return
+        }
+    }
 
-        XCTAssertTrue(errors.isEmpty)
-        XCTAssertEqual(Set(identifiers).count, 1)
-        XCTAssertEqual(loadCount, 1)
+    func testConcurrentCacheTimeoutSkipsWorkerResultAssertions() {
+        var failureRecorded = false
+        var workerResultsRead = false
+
+        let completed = runAssertionsAfterSuccessfulWait(
+            .timedOut,
+            onTimeout: { failureRecorded = true }
+        ) {
+            workerResultsRead = true
+        }
+
+        XCTAssertFalse(completed)
+        XCTAssertTrue(failureRecorded)
+        XCTAssertFalse(workerResultsRead)
     }
 
     func testCachePreservesFailureWithoutImplicitRetry() {

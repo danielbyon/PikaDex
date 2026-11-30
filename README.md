@@ -43,6 +43,8 @@ rtk xcodebuild build \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 ```
 
+Release packaging was verified with an unsigned generic iOS archive.
+
 ## Release verification
 
 Local release verification remains uncached:
@@ -179,11 +181,11 @@ database resources. Exact legacy-test dispositions are documented in
 
 ## Concurrency and dependency ownership
 
-PikaDex uses targeted strict-concurrency checking while remaining on Swift 5.
-It is enabled for `PokedexCore`, `PokedexUI`, `DesignSystem`,
-`PokedexResources`, `PokedexTests`, `PokedexConcurrencyTests`, `Pokedex`,
-`PokedexWidgetExtension`, and `TeamIntentHandler`. Complete strict concurrency,
-default actor isolation, and Swift 6 language mode are not enabled.
+All 19 first-party Xcode targets use Swift 6 language mode in Debug and
+Release. App-facing targets use iOS 26 as their minimum deployment target;
+`PokedexResources` also retains macOS 14 support. The migration does not enable
+default actor isolation; targeted actor annotations and `Sendable` conformances
+express the ownership required by each API.
 
 Main-actor isolation is limited to mutable UI owners:
 

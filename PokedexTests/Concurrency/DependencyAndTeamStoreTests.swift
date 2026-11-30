@@ -477,6 +477,9 @@ final class DependencyAndTeamStoreTests: XCTestCase {
 
 private final class TestStoreClient: StoreClientProtocol {
 
+    @MainActor
+    init() {}
+
     @MainActor private(set) var productRequestCount = 0
     @MainActor var productRequestObserver: (() -> Void)?
 
@@ -574,9 +577,10 @@ private extension DependencyAndTeamStoreTests {
         }
 
         hostingController.loadViewIfNeeded()
-        let presentationDeadline = Date().addingTimeInterval(2)
-        while hostingController.presentedViewController == nil, Date() < presentationDeadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        let clock = ContinuousClock()
+        let presentationDeadline = clock.now.advanced(by: .seconds(2))
+        while hostingController.presentedViewController == nil, clock.now < presentationDeadline {
+            try await Task.sleep(for: .milliseconds(10))
         }
 
         XCTAssertNotNil(hostingController.presentedViewController, "Failed to present \(screen).")
