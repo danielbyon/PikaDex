@@ -13,13 +13,16 @@ public struct TeamView: View {
 
     // MARK: Properties
 
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.navigationStore) private var navigationStore
     @Dependency(\.pokedexDataStore) var dataStore
     @ObservedObject var viewModel: TeamViewModel
+    var continuity: ContentViewContinuityProbe? = nil
     @State private var currentDeletingMember: TeamMember?
     @State private var isShowingDeleteMember = false
 
     private var memberGridColumns: [GridItem] {
-        [GridItem(.adaptive(minimum: 320, maximum: 520))]
+        [GridItem(.adaptive(minimum: 288, maximum: 520))]
     }
     
     public var body: some View {
@@ -29,6 +32,15 @@ public struct TeamView: View {
                 ToolbarItemGroup(placement: .navigationBarLeading) {
                     HomeButton()
                 }
+            }
+            .onAppear {
+                reportContinuity()
+            }
+            .onChange(of: horizontalSizeClass) { _, _ in
+                reportContinuity()
+            }
+            .onChange(of: viewModel.team) { _, _ in
+                reportContinuity()
             }
     }
 
@@ -51,13 +63,32 @@ public struct TeamView: View {
 
                 Section {
                     ForEach(viewModel.members, id: \.teamMember.id) { member in
-                        NavigationLink(value: Route.content(.teamMember(
-                            game: viewModel.game,
-                            teamID: viewModel.team.internalID,
-                            memberID: member.teamMember.internalID,
-                            viewModel: member
-                        ))) {
+                        NavigationLink(value: route(for: member)) {
                             teamMemberCell(member: member)
+                                .background {
+                                    if continuity != nil {
+                                        GeometryReader { geometry in
+                                            Color.clear
+                                                .onAppear {
+                                                    reportCellGeometry(
+                                                        member: member,
+                                                        size: geometry.size,
+                                                        frame: geometry.frame(in: .global)
+                                                    )
+                                                }
+                                                .onChange(of: geometry.size) { _, size in
+                                                    reportCellGeometry(
+                                                        member: member,
+                                                        size: size,
+                                                        frame: geometry.frame(in: .global)
+                                                    )
+                                                }
+                                                .onChange(of: geometry.frame(in: .global)) { _, frame in
+                                                    reportCellGeometry(member: member, size: geometry.size, frame: frame)
+                                                }
+                                            }
+                                        }
+                                }
                         }
                     }
 
@@ -117,6 +148,80 @@ public struct TeamView: View {
         }
     }
 
+    private func route(for member: TeamMemberViewModel) -> Route {
+        .content(.teamMember(
+            game: viewModel.game,
+            teamID: viewModel.team.internalID,
+            memberID: member.teamMember.internalID,
+            viewModel: member
+        ))
+    }
+
+    private func reportContinuity() {
+        continuity?.onTeamViewSnapshot?(
+            TeamViewContinuitySnapshot(
+                generation: continuity?.transitionGeneration() ?? 0,
+                horizontalSizeClass: horizontalSizeClass,
+                viewModelID: ObjectIdentifier(viewModel),
+                game: viewModel.game,
+                teamID: viewModel.team.internalID,
+                memberIDs: viewModel.members.map { $0.teamMember.internalID }
+            )
+        )
+        continuity?.onTeamViewActionsReady?(
+            TeamViewContinuityActions(
+                viewModel: viewModel,
+                openMember: { memberID in
+                    guard let member = viewModel.members.first(where: { $0.teamMember.internalID == memberID }) else { return }
+                    navigationStore.path.append(route(for: member))
+                }
+            )
+        )
+    }
+
+    private func reportCellGeometry(member: TeamMemberViewModel, size: CGSize, frame: CGRect) {
+        continuity?.onTeamViewCellGeometry?(
+            TeamViewCellGeometrySnapshot(
+                generation: continuity?.transitionGeneration() ?? 0,
+                horizontalSizeClass: horizontalSizeClass,
+                viewModelID: ObjectIdentifier(viewModel),
+                game: viewModel.game,
+                teamID: viewModel.team.internalID,
+                memberID: member.teamMember.internalID,
+                size: size,
+                frame: frame
+            )
+        )
+    }
+
+}
+
+/// Describes the mounted team destination and its member routes.
+struct TeamViewContinuitySnapshot {
+    let generation: Int
+    let horizontalSizeClass: UserInterfaceSizeClass?
+    let viewModelID: ObjectIdentifier
+    let game: Game
+    let teamID: UUID
+    let memberIDs: [UUID]
+}
+
+/// Gives a hosted test access to the routes used by visible member links.
+struct TeamViewContinuityActions {
+    let viewModel: TeamViewModel
+    let openMember: (UUID) -> Void
+}
+
+/// Reports the measured bounds of a rendered team-member link.
+struct TeamViewCellGeometrySnapshot {
+    let generation: Int
+    let horizontalSizeClass: UserInterfaceSizeClass?
+    let viewModelID: ObjectIdentifier
+    let game: Game
+    let teamID: UUID
+    let memberID: UUID
+    let size: CGSize
+    let frame: CGRect
 }
 
 #if DEBUG

@@ -95,17 +95,19 @@ struct ContentView: View {
         }
         .navigationStore(navigationStore)
         .background {
-            GeometryReader { geometry in
-                Color.clear
-                    .onAppear {
-                        reportGeometry(geometry.size)
-                    }
-                    .onChange(of: geometry.size) { _, size in
-                        reportGeometry(size)
-                    }
-                    .onChange(of: horizontalSizeClass) { _, _ in
-                        reportGeometry(geometry.size)
-                    }
+            if continuity != nil {
+                GeometryReader { geometry in
+                    Color.clear
+                        .onAppear {
+                            reportGeometry(geometry.size, frame: geometry.frame(in: .global))
+                        }
+                        .onChange(of: geometry.size) { _, size in
+                            reportGeometry(size, frame: geometry.frame(in: .global))
+                        }
+                        .onChange(of: horizontalSizeClass) { _, _ in
+                            reportGeometry(geometry.size, frame: geometry.frame(in: .global))
+                        }
+                }
             }
         }
         .onAppear {
@@ -152,11 +154,12 @@ struct ContentView: View {
         )
     }
 
-    private func reportGeometry(_ size: CGSize) {
+    private func reportGeometry(_ size: CGSize, frame: CGRect) {
         continuity?.onGeometry?(
             ContentViewGeometrySnapshot(
                 generation: continuity?.transitionGeneration() ?? 0,
                 size: size,
+                frame: frame,
                 horizontalSizeClass: horizontalSizeClass
             )
         )
@@ -164,7 +167,8 @@ struct ContentView: View {
 
     @ViewBuilder
     private func destination(for route: Route) -> some View {
-        switch route {
+        Group {
+            switch route {
         case .battleAssistant(let battleAssistant):
             switch battleAssistant {
             case .selectPokemon(let game, let onSelect):
@@ -201,7 +205,7 @@ struct ContentView: View {
             case .pokemonLocations(let pokemonDetailForm):
                 PokemonLocations(pokemonForm: pokemonDetailForm)
             case .team(_, _, let team):
-                TeamView(viewModel: team)
+                TeamView(viewModel: team, continuity: continuity)
             case .teamMember(_, _, _, let teamMember):
                 TeamMemberView(viewModel: teamMember, continuity: continuity)
             case .type(let type, let game):
@@ -236,12 +240,20 @@ struct ContentView: View {
                     continuity: continuity
                 )
             case .teams:
-                TeamList(game: settings.currentGame, dependencyContext: dependencyContext)
+                TeamList(
+                    game: settings.currentGame,
+                    dependencyContext: dependencyContext,
+                    continuity: continuity
+                )
             case .types:
                 TypeList(game: settings.currentGame)
             }
         case .url(let url):
             SafariView(url: url)
+            }
+        }
+        .onAppear {
+            continuity?.onNavigationDestination?(ContentViewRouteIdentity(route))
         }
     }
 
@@ -396,16 +408,27 @@ struct ContentViewContinuityProbe {
     let onGeometry: ((ContentViewGeometrySnapshot) -> Void)?
     let onRootSnapshot: ((ContentViewRootSnapshot) -> Void)?
     let onRootActionsReady: ((ContentViewRootActions) -> Void)?
+    let onNavigationDestination: ((ContentViewRouteIdentity) -> Void)?
     let onRootSheetVisibility: ((Bool) -> Void)?
     let onPokemonListSnapshot: ((PokemonListContinuitySnapshot) -> Void)?
     let onPokemonListActionsReady: ((PokemonListContinuityActions) -> Void)?
+    let onPokemonFilterVisibility: ((Bool) -> Void)?
+    let onPokemonFilterGeometry: ((PokemonFilterGeometrySnapshot) -> Void)?
     let onBattleAssistantSnapshot: ((BattleAssistantContinuitySnapshot) -> Void)?
     let onBattleAssistantActionsReady: ((BattleAssistantContinuityActions) -> Void)?
     let onDualTypeSnapshot: ((DualTypeContinuitySnapshot) -> Void)?
     let onDualTypeActionsReady: ((DualTypeContinuityActions) -> Void)?
+    let onTeamListSnapshot: ((TeamListContinuitySnapshot) -> Void)?
+    let onTeamListActionsReady: ((TeamListContinuityActions) -> Void)?
+    let onTeamListCellGeometry: ((TeamListCellGeometrySnapshot) -> Void)?
+    let onTeamViewSnapshot: ((TeamViewContinuitySnapshot) -> Void)?
+    let onTeamViewActionsReady: ((TeamViewContinuityActions) -> Void)?
+    let onTeamViewCellGeometry: ((TeamViewCellGeometrySnapshot) -> Void)?
     let onTeamMemberSnapshot: ((TeamMemberContinuitySnapshot) -> Void)?
     let onTeamMemberActionsReady: ((TeamMemberContinuityActions) -> Void)?
     let onTeamMemberEditorVisibility: ((Bool) -> Void)?
+    let onTeamMemberEditorSnapshot: ((TeamMemberEditorContinuitySnapshot) -> Void)?
+    let onTeamMemberEditorActionsReady: ((TeamMemberEditorContinuityActions) -> Void)?
     let pokemonListUserDefaults: UserDefaults?
     let battleAssistantUserDefaults: UserDefaults?
 
@@ -414,16 +437,27 @@ struct ContentViewContinuityProbe {
         onGeometry: ((ContentViewGeometrySnapshot) -> Void)? = nil,
         onRootSnapshot: ((ContentViewRootSnapshot) -> Void)? = nil,
         onRootActionsReady: ((ContentViewRootActions) -> Void)? = nil,
+        onNavigationDestination: ((ContentViewRouteIdentity) -> Void)? = nil,
         onRootSheetVisibility: ((Bool) -> Void)? = nil,
         onPokemonListSnapshot: ((PokemonListContinuitySnapshot) -> Void)? = nil,
         onPokemonListActionsReady: ((PokemonListContinuityActions) -> Void)? = nil,
+        onPokemonFilterVisibility: ((Bool) -> Void)? = nil,
+        onPokemonFilterGeometry: ((PokemonFilterGeometrySnapshot) -> Void)? = nil,
         onBattleAssistantSnapshot: ((BattleAssistantContinuitySnapshot) -> Void)? = nil,
         onBattleAssistantActionsReady: ((BattleAssistantContinuityActions) -> Void)? = nil,
         onDualTypeSnapshot: ((DualTypeContinuitySnapshot) -> Void)? = nil,
         onDualTypeActionsReady: ((DualTypeContinuityActions) -> Void)? = nil,
+        onTeamListSnapshot: ((TeamListContinuitySnapshot) -> Void)? = nil,
+        onTeamListActionsReady: ((TeamListContinuityActions) -> Void)? = nil,
+        onTeamListCellGeometry: ((TeamListCellGeometrySnapshot) -> Void)? = nil,
+        onTeamViewSnapshot: ((TeamViewContinuitySnapshot) -> Void)? = nil,
+        onTeamViewActionsReady: ((TeamViewContinuityActions) -> Void)? = nil,
+        onTeamViewCellGeometry: ((TeamViewCellGeometrySnapshot) -> Void)? = nil,
         onTeamMemberSnapshot: ((TeamMemberContinuitySnapshot) -> Void)? = nil,
         onTeamMemberActionsReady: ((TeamMemberContinuityActions) -> Void)? = nil,
         onTeamMemberEditorVisibility: ((Bool) -> Void)? = nil,
+        onTeamMemberEditorSnapshot: ((TeamMemberEditorContinuitySnapshot) -> Void)? = nil,
+        onTeamMemberEditorActionsReady: ((TeamMemberEditorContinuityActions) -> Void)? = nil,
         pokemonListUserDefaults: UserDefaults? = nil,
         battleAssistantUserDefaults: UserDefaults? = nil
     ) {
@@ -431,16 +465,27 @@ struct ContentViewContinuityProbe {
         self.onGeometry = onGeometry
         self.onRootSnapshot = onRootSnapshot
         self.onRootActionsReady = onRootActionsReady
+        self.onNavigationDestination = onNavigationDestination
         self.onRootSheetVisibility = onRootSheetVisibility
         self.onPokemonListSnapshot = onPokemonListSnapshot
         self.onPokemonListActionsReady = onPokemonListActionsReady
+        self.onPokemonFilterVisibility = onPokemonFilterVisibility
+        self.onPokemonFilterGeometry = onPokemonFilterGeometry
         self.onBattleAssistantSnapshot = onBattleAssistantSnapshot
         self.onBattleAssistantActionsReady = onBattleAssistantActionsReady
         self.onDualTypeSnapshot = onDualTypeSnapshot
         self.onDualTypeActionsReady = onDualTypeActionsReady
+        self.onTeamListSnapshot = onTeamListSnapshot
+        self.onTeamListActionsReady = onTeamListActionsReady
+        self.onTeamListCellGeometry = onTeamListCellGeometry
+        self.onTeamViewSnapshot = onTeamViewSnapshot
+        self.onTeamViewActionsReady = onTeamViewActionsReady
+        self.onTeamViewCellGeometry = onTeamViewCellGeometry
         self.onTeamMemberSnapshot = onTeamMemberSnapshot
         self.onTeamMemberActionsReady = onTeamMemberActionsReady
         self.onTeamMemberEditorVisibility = onTeamMemberEditorVisibility
+        self.onTeamMemberEditorSnapshot = onTeamMemberEditorSnapshot
+        self.onTeamMemberEditorActionsReady = onTeamMemberEditorActionsReady
         self.pokemonListUserDefaults = pokemonListUserDefaults
         self.battleAssistantUserDefaults = battleAssistantUserDefaults
     }
@@ -458,9 +503,35 @@ struct ContentViewRootSnapshot {
     let selectedGame: Game
 }
 
+enum ContentViewRouteIdentity: Hashable {
+    case tab(Tab)
+    case team(game: Game, teamID: UUID, viewModelID: ObjectIdentifier)
+    case teamMember(game: Game, teamID: UUID, memberID: UUID, viewModelID: ObjectIdentifier)
+    case other
+
+    init(_ route: Route) {
+        switch route {
+        case .tab(let tab):
+            self = .tab(tab)
+        case .content(.team(let game, let teamID, let viewModel)):
+            self = .team(game: game, teamID: teamID, viewModelID: ObjectIdentifier(viewModel))
+        case .content(.teamMember(let game, let teamID, let memberID, let viewModel)):
+            self = .teamMember(
+                game: game,
+                teamID: teamID,
+                memberID: memberID,
+                viewModelID: ObjectIdentifier(viewModel)
+            )
+        default:
+            self = .other
+        }
+    }
+}
+
 struct ContentViewGeometrySnapshot {
     let generation: Int
     let size: CGSize
+    let frame: CGRect
     let horizontalSizeClass: UserInterfaceSizeClass?
 }
 

@@ -16,9 +16,15 @@ public struct TeamMemberView: View {
     var continuity: ContentViewContinuityProbe? = nil
 
     public var body: some View {
+        let pokemonForm = viewModel.pokemonFormLookup.form
+
         List {
             Section {
-                NavigationLink(value: Route.content(.pokemonDetailForm(viewModel.pokemonForm, pokedex: .national))) {
+                if let pokemonForm {
+                    NavigationLink(value: Route.content(.pokemonDetailForm(pokemonForm, pokedex: .national))) {
+                        TeamMemberCell(viewModel: viewModel)
+                    }
+                } else {
                     TeamMemberCell(viewModel: viewModel)
                 }
             }
@@ -53,7 +59,7 @@ public struct TeamMemberView: View {
                 SectionHeader("Moves")
             }
         }
-        .navigationTitle(viewModel.pokemonForm.name)
+        .navigationTitle(pokemonForm?.name ?? viewModel.teamMember.pokemon)
         .listStyle(.grouped)
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarLeading) {
@@ -61,12 +67,12 @@ public struct TeamMemberView: View {
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 Button("Edit") {
-                    isShowingEditMode = true
+                    presentEditor()
                 }
             }
         }
         .navigationDestination(isPresented: $isShowingEditMode) {
-            TeamMemberEditor(viewModel: viewModel)
+            TeamMemberEditor(viewModel: viewModel, continuity: continuity)
                 .onAppear {
                     continuity?.onTeamMemberEditorVisibility?(true)
                 }
@@ -76,20 +82,6 @@ public struct TeamMemberView: View {
         }
         .onAppear {
             reportContinuity()
-            continuity?.onTeamMemberActionsReady?(
-                TeamMemberContinuityActions(
-                    viewModel: viewModel,
-                    presentEditor: {
-                        isShowingEditMode = true
-                    },
-                    setNickname: { nickname in
-                        viewModel.teamMember.nickname = nickname
-                    },
-                    setLevel: { level in
-                        viewModel.level = level
-                    }
-                )
-            )
         }
         .onChange(of: horizontalSizeClass) { _, _ in
             reportContinuity()
@@ -120,6 +112,21 @@ public struct TeamMemberView: View {
                 isEditorPresented: isShowingEditMode
             )
         )
+        continuity?.onTeamMemberActionsReady?(
+            TeamMemberContinuityActions(
+                viewModel: viewModel,
+                presentEditor: presentEditor,
+                dismissEditor: dismissEditor
+            )
+        )
+    }
+
+    private func presentEditor() {
+        isShowingEditMode = true
+    }
+
+    private func dismissEditor() {
+        isShowingEditMode = false
     }
 
 }
@@ -140,8 +147,7 @@ struct TeamMemberContinuitySnapshot {
 struct TeamMemberContinuityActions {
     let viewModel: TeamMemberViewModel
     let presentEditor: () -> Void
-    let setNickname: (String) -> Void
-    let setLevel: (Double) -> Void
+    let dismissEditor: () -> Void
 }
 
 #if DEBUG

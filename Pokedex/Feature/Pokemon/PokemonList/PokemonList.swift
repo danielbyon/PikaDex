@@ -57,6 +57,28 @@ public struct PokemonList: View {
         .navigationTitle("Pokémon")
         .sheet(isPresented: $isShowingFilter) {
             PokemonFilterView(game: game, filter: $pokemons)
+                .background {
+                    if continuity != nil {
+                        GeometryReader { geometry in
+                            Color.clear
+                                .onAppear {
+                                    reportFilterGeometry(geometry.size)
+                                }
+                                .onChange(of: geometry.size) { _, size in
+                                    reportFilterGeometry(size)
+                                }
+                                .onChange(of: horizontalSizeClass) { _, _ in
+                                    reportFilterGeometry(geometry.size)
+                                }
+                            }
+                    }
+                }
+                .onAppear {
+                    continuity?.onPokemonFilterVisibility?(true)
+                }
+                .onDisappear {
+                    continuity?.onPokemonFilterVisibility?(false)
+                }
                 .colorSchemeModifier()
         }
         .toolbar {
@@ -64,9 +86,7 @@ public struct PokemonList: View {
                 HomeButton()
             }
             ToolbarItem(placement: .navigationBarTrailing) {
-                Button(action: {
-                    self.isShowingFilter.toggle()
-                }) {
+            Button(action: toggleFilterPresentation) {
                     Image(
                         systemName: viewModel.filter == .default(for: game)
                         ? "line.horizontal.3.decrease.circle"
@@ -111,9 +131,7 @@ public struct PokemonList: View {
                     selectCaughtTab: {
                         currentTab = .caught
                     },
-                    presentFilter: {
-                        isShowingFilter = true
-                    }
+                toggleFilter: toggleFilterPresentation
                 )
             )
         }
@@ -124,6 +142,9 @@ public struct PokemonList: View {
             reportContinuity()
         }
         .onChange(of: currentTab) { _, _ in
+            reportContinuity()
+        }
+        .onChange(of: $pokemons.query.toString().wrappedValue) { _, _ in
             reportContinuity()
         }
         .onChange(of: isShowingFilter) { _, _ in
@@ -166,6 +187,20 @@ public struct PokemonList: View {
                 selectedTab: selectedTab,
                 filter: viewModel.filter,
                 isFilterPresented: isShowingFilter
+            )
+        )
+    }
+
+    private func toggleFilterPresentation() {
+        isShowingFilter.toggle()
+    }
+
+    private func reportFilterGeometry(_ size: CGSize) {
+        continuity?.onPokemonFilterGeometry?(
+            PokemonFilterGeometrySnapshot(
+                generation: continuity?.transitionGeneration() ?? 0,
+                size: size,
+                horizontalSizeClass: horizontalSizeClass
             )
         )
     }
@@ -281,12 +316,18 @@ struct PokemonListContinuitySnapshot {
     let isFilterPresented: Bool
 }
 
+struct PokemonFilterGeometrySnapshot {
+    let generation: Int
+    let size: CGSize
+    let horizontalSizeClass: UserInterfaceSizeClass?
+}
+
 struct PokemonListContinuityActions {
     let viewModel: PokemonListViewModel
     let setQuery: (String) -> Void
     let setFilter: (PokemonFilter) -> Void
     let selectCaughtTab: () -> Void
-    let presentFilter: () -> Void
+    let toggleFilter: () -> Void
 }
 
 struct PokemonList_Previews: PreviewProvider {

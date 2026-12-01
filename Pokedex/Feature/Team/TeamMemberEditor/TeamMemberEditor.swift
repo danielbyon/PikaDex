@@ -10,19 +10,32 @@ import SwiftUI
 
 struct TeamMemberEditor: View {
 
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ObservedObject var viewModel: TeamMemberViewModel
+    var continuity: ContentViewContinuityProbe? = nil
 
     var body: some View {
+        let pokemonFormLookup = viewModel.pokemonFormLookup
+        let pokemonForm = pokemonFormLookup.form
+
         Form {
+            if let message = pokemonFormLookup.message {
+                Section {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             Section {
                 TextField("Nickname", text: $viewModel.teamMember.nickname)
                     .monospacedBody()
                 TeamMemberLevel(level: $viewModel.level)
 
-                if viewModel.game.datasetFeatures.showsAbilities {
+                if viewModel.game.datasetFeatures.showsAbilities, let pokemonForm {
                     NavigationLink {
                         SelectAbility(
-                            pokemonForm: viewModel.pokemonForm,
+                            pokemonForm: pokemonForm,
                             game: viewModel.game,
                             currentAbility: viewModel.ability
                         ) { ability in
@@ -96,64 +109,65 @@ struct TeamMemberEditor: View {
             }
 
             Section {
-                NavigationLink {
-                    SelectTeamMemberMove(
-                        pokemonForm: viewModel.pokemonForm,
-                        currentMove: viewModel.move1
-                    ) { move in
-                        viewModel.move1 = move
+                if let pokemonForm {
+                    NavigationLink {
+                        SelectTeamMemberMove(
+                            pokemonForm: pokemonForm,
+                            currentMove: viewModel.move1
+                        ) { move in
+                            viewModel.move1 = move
+                        }
+                    } label: {
+                        if let move1 = viewModel.move1 {
+                            MoveCell(move: move1)
+                        } else {
+                            makeSelectMoveCell(number: 1)
+                        }
                     }
-                } label: {
-                    if let move1 = viewModel.move1 {
-                        MoveCell(move: move1)
-                    } else {
-                        makeSelectMoveCell(number: 1)
+                    NavigationLink {
+                        SelectTeamMemberMove(
+                            pokemonForm: pokemonForm,
+                            currentMove: viewModel.move2
+                        ) { move in
+                            viewModel.move2 = move
+                        }
+                    } label: {
+                        if let move2 = viewModel.move2 {
+                            MoveCell(move: move2)
+                        } else {
+                            makeSelectMoveCell(number: 2)
+                        }
                     }
-                }
-
-                NavigationLink {
-                    SelectTeamMemberMove(
-                        pokemonForm: viewModel.pokemonForm,
-                        currentMove: viewModel.move2
-                    ) { move in
-                        viewModel.move2 = move
+                    NavigationLink {
+                        SelectTeamMemberMove(
+                            pokemonForm: pokemonForm,
+                            currentMove: viewModel.move3
+                        ) { move in
+                            viewModel.move3 = move
+                        }
+                    } label: {
+                        if let move3 = viewModel.move3 {
+                            MoveCell(move: move3)
+                        } else {
+                            makeSelectMoveCell(number: 3)
+                        }
                     }
-                } label: {
-                    if let move2 = viewModel.move2 {
-                        MoveCell(move: move2)
-                    } else {
-                        makeSelectMoveCell(number: 2)
+                    NavigationLink {
+                        SelectTeamMemberMove(
+                            pokemonForm: pokemonForm,
+                            currentMove: viewModel.move4
+                        ) { move in
+                            viewModel.move4 = move
+                        }
+                    } label: {
+                        if let move4 = viewModel.move4 {
+                            MoveCell(move: move4)
+                        } else {
+                            makeSelectMoveCell(number: 4)
+                        }
                     }
-                }
-
-                NavigationLink {
-                    SelectTeamMemberMove(
-                        pokemonForm: viewModel.pokemonForm,
-                        currentMove: viewModel.move3
-                    ) { move in
-                        viewModel.move3 = move
-                    }
-                } label: {
-                    if let move3 = viewModel.move3 {
-                        MoveCell(move: move3)
-                    } else {
-                        makeSelectMoveCell(number: 3)
-                    }
-                }
-
-                NavigationLink {
-                    SelectTeamMemberMove(
-                        pokemonForm: viewModel.pokemonForm,
-                        currentMove: viewModel.move4
-                    ) { move in
-                        viewModel.move4 = move
-                    }
-                } label: {
-                    if let move4 = viewModel.move4 {
-                        MoveCell(move: move4)
-                    } else {
-                        makeSelectMoveCell(number: 4)
-                    }
+                } else {
+                    Text("Move selection unavailable")
                 }
             } header: {
                 SectionHeader("Moves")
@@ -245,6 +259,44 @@ struct TeamMemberEditor: View {
         }
         .listStyle(.grouped)
         .navigationTitle("Edit Team Member")
+        .onAppear {
+            reportContinuity()
+            continuity?.onTeamMemberEditorActionsReady?(
+                TeamMemberEditorContinuityActions(
+                    viewModel: viewModel,
+                    nickname: $viewModel.teamMember.nickname,
+                    level: Binding(
+                        get: { viewModel.level },
+                        set: { viewModel.level = $0 }
+                    )
+                )
+            )
+        }
+        .onChange(of: horizontalSizeClass) { _, _ in
+            reportContinuity()
+        }
+        .onChange(of: viewModel.teamMember.nickname) { _, _ in
+            reportContinuity()
+        }
+        .onChange(of: viewModel.level) { _, _ in
+            reportContinuity()
+        }
+    }
+
+    private func reportContinuity() {
+        continuity?.onTeamMemberEditorSnapshot?(
+            TeamMemberEditorContinuitySnapshot(
+                generation: continuity?.transitionGeneration() ?? 0,
+                horizontalSizeClass: horizontalSizeClass,
+                viewModelID: ObjectIdentifier(viewModel),
+                memberID: viewModel.teamMember.internalID,
+                game: viewModel.game,
+                pokemonName: viewModel.teamMember.pokemon,
+                formName: viewModel.teamMember.formName,
+                nickname: viewModel.teamMember.nickname,
+                level: viewModel.level
+            )
+        )
     }
 
     private func makeSelectMoveCell(number: Int) -> some View {
@@ -307,6 +359,26 @@ struct TeamMemberEditor: View {
         }
     }
 
+}
+
+/// Carries the editor's own bindings to a hosted continuity test.
+struct TeamMemberEditorContinuityActions {
+    let viewModel: TeamMemberViewModel
+    let nickname: Binding<String>
+    let level: Binding<Double>
+}
+
+/// Captures edited values from the mounted editor and its current model owner.
+struct TeamMemberEditorContinuitySnapshot {
+    let generation: Int
+    let horizontalSizeClass: UserInterfaceSizeClass?
+    let viewModelID: ObjectIdentifier
+    let memberID: UUID
+    let game: Game
+    let pokemonName: String
+    let formName: String
+    let nickname: String
+    let level: Double
 }
 
 #if DEBUG

@@ -38,21 +38,26 @@ struct TeamCell: View {
                 }
 
                 Card {
-                    HStack(spacing: 0) {
-                        Group {
-                            sprite(spriteName: member1SpriteName)
-                            Spacer(minLength: 0)
-                            sprite(spriteName: member2SpriteName)
-                            Spacer(minLength: 0)
-                            sprite(spriteName: member3SpriteName)
-                            Spacer(minLength: 0)
-                            sprite(spriteName: member4SpriteName)
-                            Spacer(minLength: 0)
-                            sprite(spriteName: member5SpriteName)
-                            Spacer(minLength: 0)
+                    GeometryReader { geometry in
+                        let spriteWidth = min(40, geometry.size.width / 6)
+
+                        HStack(spacing: 0) {
+                            Group {
+                                sprite(spriteName: member1SpriteName, width: spriteWidth)
+                                Spacer(minLength: 0)
+                                sprite(spriteName: member2SpriteName, width: spriteWidth)
+                                Spacer(minLength: 0)
+                                sprite(spriteName: member3SpriteName, width: spriteWidth)
+                                Spacer(minLength: 0)
+                                sprite(spriteName: member4SpriteName, width: spriteWidth)
+                                Spacer(minLength: 0)
+                                sprite(spriteName: member5SpriteName, width: spriteWidth)
+                                Spacer(minLength: 0)
+                            }
+                            sprite(spriteName: member6SpriteName, width: spriteWidth)
                         }
-                        sprite(spriteName: member6SpriteName)
                     }
+                    .frame(height: 40)
                 }
             }
         }
@@ -62,13 +67,13 @@ struct TeamCell: View {
     }
 
     @ViewBuilder
-    private func sprite(spriteName: String?) -> some View {
+    private func sprite(spriteName: String?, width: CGFloat) -> some View {
         if let spriteName {
-            Sprite(spriteName, bundle: .resources)
+            Sprite(spriteName, bundle: .resources, width: width)
         } else {
             Rectangle()
                 .fill(Color.clear)
-                .frame(width: 40, height: 40)
+                .frame(width: width, height: width)
         }
     }
 
