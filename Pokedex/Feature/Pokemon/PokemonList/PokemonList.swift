@@ -153,6 +153,17 @@ public struct PokemonList: View {
         .onChange(of: horizontalSizeClass) { _, _ in
             reportContinuity()
         }
+        .background {
+            if continuity != nil {
+                GeometryReader { geometry in
+                    Color.clear
+                        // Refresh the mounted list state when its width changes within one size class.
+                        .onChange(of: geometry.size) { _, _ in
+                            reportContinuity()
+                        }
+                }
+            }
+        }
     }
 
     public init(game: Game) {

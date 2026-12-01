@@ -78,6 +78,20 @@ struct ContentView: View {
                         gameSelectorButton()
                     }
                 }
+                .background {
+                    if continuity?.onHomeGridGeometry != nil {
+                        GeometryReader { geometry in
+                            Color.clear
+                                // Measure the grid before its outer padding.
+                                .onAppear {
+                                    reportHomeGridGeometry(geometry.size)
+                                }
+                                .onChange(of: geometry.size) { _, size in
+                                    reportHomeGridGeometry(size)
+                                }
+                        }
+                    }
+                }
                 .padding()
             }
             .navigationTitle(AppConstants.appName)
@@ -103,6 +117,7 @@ struct ContentView: View {
                         }
                         .onChange(of: geometry.size) { _, size in
                             reportGeometry(size, frame: geometry.frame(in: .global))
+                            reportRootState()
                         }
                         .onChange(of: horizontalSizeClass) { _, _ in
                             reportGeometry(geometry.size, frame: geometry.frame(in: .global))
@@ -154,6 +169,7 @@ struct ContentView: View {
         )
     }
 
+    /// Records the measured bounds and horizontal size class of the mounted root.
     private func reportGeometry(_ size: CGSize, frame: CGRect) {
         continuity?.onGeometry?(
             ContentViewGeometrySnapshot(
@@ -161,6 +177,18 @@ struct ContentView: View {
                 size: size,
                 frame: frame,
                 horizontalSizeClass: horizontalSizeClass
+            )
+        )
+    }
+
+    /// Reports the home grid's rendered bounds and Dynamic Type size.
+    private func reportHomeGridGeometry(_ size: CGSize) {
+        continuity?.onHomeGridGeometry?(
+            ContentViewGridGeometrySnapshot(
+                generation: continuity?.transitionGeneration() ?? 0,
+                horizontalSizeClass: horizontalSizeClass,
+                dynamicTypeSize: dynamicTypeSize,
+                size: size
             )
         )
     }
@@ -252,15 +280,26 @@ struct ContentView: View {
             SafariView(url: url)
             }
         }
-        .onAppear {
-            reportNavigationDestination(route)
+        .background {
+            if continuity != nil {
+                GeometryReader { geometry in
+                    Color.clear
+                        .onAppear {
+                            reportNavigationDestination(route)
+                        }
+                        // Track the displayed route when its width changes within one size class.
+                        .onChange(of: geometry.size) { _, _ in
+                            reportNavigationDestination(route)
+                        }
+                }
+            }
         }
         .onChange(of: horizontalSizeClass) { _, _ in
             reportNavigationDestination(route)
         }
     }
 
-    /// Reports the current destination when it appears or its size class changes.
+    /// Reports the mounted destination when it appears or its available bounds change.
     private func reportNavigationDestination(_ route: Route) {
         continuity?.onNavigationDestination?(ContentViewRouteIdentity(route))
     }
@@ -414,6 +453,7 @@ struct ContentView: View {
 struct ContentViewContinuityProbe {
     let transitionGeneration: () -> Int
     let onGeometry: ((ContentViewGeometrySnapshot) -> Void)?
+    let onHomeGridGeometry: ((ContentViewGridGeometrySnapshot) -> Void)?
     let onRootSnapshot: ((ContentViewRootSnapshot) -> Void)?
     let onRootActionsReady: ((ContentViewRootActions) -> Void)?
     let onNavigationDestination: ((ContentViewRouteIdentity) -> Void)?
@@ -443,6 +483,7 @@ struct ContentViewContinuityProbe {
     init(
         transitionGeneration: @escaping () -> Int = { 0 },
         onGeometry: ((ContentViewGeometrySnapshot) -> Void)? = nil,
+        onHomeGridGeometry: ((ContentViewGridGeometrySnapshot) -> Void)? = nil,
         onRootSnapshot: ((ContentViewRootSnapshot) -> Void)? = nil,
         onRootActionsReady: ((ContentViewRootActions) -> Void)? = nil,
         onNavigationDestination: ((ContentViewRouteIdentity) -> Void)? = nil,
@@ -471,6 +512,7 @@ struct ContentViewContinuityProbe {
     ) {
         self.transitionGeneration = transitionGeneration
         self.onGeometry = onGeometry
+        self.onHomeGridGeometry = onHomeGridGeometry
         self.onRootSnapshot = onRootSnapshot
         self.onRootActionsReady = onRootActionsReady
         self.onNavigationDestination = onNavigationDestination
@@ -541,6 +583,14 @@ struct ContentViewGeometrySnapshot {
     let size: CGSize
     let frame: CGRect
     let horizontalSizeClass: UserInterfaceSizeClass?
+}
+
+/// A measured snapshot of the home grid at its current Dynamic Type size.
+struct ContentViewGridGeometrySnapshot {
+    let generation: Int
+    let horizontalSizeClass: UserInterfaceSizeClass?
+    let dynamicTypeSize: DynamicTypeSize
+    let size: CGSize
 }
 
 /// Provides short-lived operations on the root view's current state.

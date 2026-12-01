@@ -208,10 +208,93 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         let initialNavigationID = ObjectIdentifier(initialNavigationStore)
         let initialSheetID = ObjectIdentifier(initialSheetState)
         let initialListID = ObjectIdentifier(initialPokemonListViewModel)
+        let initialRootGeometry = try XCTUnwrap(recorder.latestGeometry(for: 0))
+        let initialSettingsPresentation = try XCTUnwrap(
+            hostingController.presentedViewController,
+            "The hosted Settings sheet must have a UIKit presentation."
+        )
+        let initialSettingsPresentationID = ObjectIdentifier(initialSettingsPresentation)
+
+        recorder.generation = 1
+        let compactWidthRoot = recorder.expectRootSnapshot(
+            generation: 1,
+            sizeClass: .compact,
+            pathCount: 1,
+            sheet: .settings,
+            selectedGame: .shield
+        )
+        let compactWidthRoute = recorder.expectRouteIdentity(generation: 1, identity: .tab(.pokemon))
+        let compactWidthList = recorder.expectPokemonListSnapshot(
+            generation: 1,
+            sizeClass: .compact,
+            query: "Pikachu",
+            selectedTab: .caught,
+            filterGame: .shield,
+            filterPokedex: .galar,
+            sortBy: .name,
+            sortOrder: .descending,
+            isFilterPresented: false
+        )
+        resize(
+            hostingController,
+            container: container,
+            widthConstraint: widthConstraint,
+            heightConstraint: heightConstraint,
+            to: CGSize(width: 320, height: 844),
+            sizeClass: .compact
+        )
+        let compactWidthGeometry = recorder.expectGeometry(
+            generation: 1,
+            sizeClass: .compact,
+            size: mountedContentSize(in: hostingController)
+        )
+        await fulfillment(
+            of: [compactWidthRoot, compactWidthRoute, compactWidthList, compactWidthGeometry],
+            timeout: 5
+        )
+        assertMountedContentGeometry(
+            try XCTUnwrap(recorder.latestGeometry(for: 1)),
+            in: hostingController,
+            expectedSizeClass: .compact
+        )
+        let compactWidthRootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 1))
+        let compactWidthListSnapshot = try XCTUnwrap(recorder.latestPokemonListSnapshot(for: 1))
+        let compactWidthGeometrySnapshot = try XCTUnwrap(recorder.latestGeometry(for: 1))
+        XCTAssertEqual(compactWidthGeometrySnapshot.size.width, 320, accuracy: 1)
+        XCTAssertGreaterThan(abs(compactWidthGeometrySnapshot.size.width - initialRootGeometry.size.width), 1)
+        XCTAssertEqual(compactWidthGeometrySnapshot.size.height, initialRootGeometry.size.height, accuracy: 1)
+        XCTAssertEqual(compactWidthGeometrySnapshot.horizontalSizeClass, .compact)
+        XCTAssertEqual(compactWidthRootSnapshot.navigationStoreID, initialNavigationID)
+        XCTAssertEqual(compactWidthRootSnapshot.sheetStateID, initialSheetID)
+        XCTAssertEqual(compactWidthRootSnapshot.navigationPathCount, 1)
+        XCTAssertEqual(compactWidthRootSnapshot.presentedSheet, .settings)
+        XCTAssertTrue(compactWidthRootSnapshot.isSheetPresented)
+        XCTAssertEqual(compactWidthRootSnapshot.selectedGame, .shield)
+        XCTAssertEqual(compactWidthListSnapshot.viewModelID, initialListID)
+        XCTAssertEqual(compactWidthListSnapshot.query, "Pikachu")
+        XCTAssertEqual(compactWidthListSnapshot.selectedTab, .caught)
+        XCTAssertEqual(compactWidthListSnapshot.filter.game, .shield)
+        XCTAssertEqual(compactWidthListSnapshot.filter.pokedex, .galar)
+        XCTAssertEqual(compactWidthListSnapshot.filter.sortBy, .name)
+        XCTAssertEqual(compactWidthListSnapshot.filter.sortOrder, .descending)
+        XCTAssertFalse(compactWidthListSnapshot.isFilterPresented)
+        XCTAssertTrue(recorder.isRootSheetVisible)
+        let settingsPresentation = try XCTUnwrap(
+            hostingController.presentedViewController,
+            "The Settings sheet must remain presented after the compact width change."
+        )
+        XCTAssertEqual(ObjectIdentifier(settingsPresentation), initialSettingsPresentationID)
+        XCTAssertTrue(settingsPresentation.viewIfLoaded?.window === window)
+        attachHostedScreenshot(window, named: "Settings sheet compact 320pt", to: self)
+        attachHostedLayoutEvidence(
+            "host: \(CGSize(width: 320, height: 844))\nroot: size=\(compactWidthGeometrySnapshot.size), frame=\(compactWidthGeometrySnapshot.frame), horizontalSizeClass=\(String(describing: compactWidthGeometrySnapshot.horizontalSizeClass))",
+            named: "Compact width-only root geometry",
+            to: self
+        )
 
         for (generation, size, sizeClass) in [
-            (1, CGSize(width: 1024, height: 768), UserInterfaceSizeClass.regular),
-            (2, compactSize, UserInterfaceSizeClass.compact)
+            (2, CGSize(width: 1024, height: 768), UserInterfaceSizeClass.regular),
+            (3, compactSize, UserInterfaceSizeClass.compact)
         ] {
             recorder.generation = generation
             let rootChanged = recorder.expectRootSnapshot(
@@ -2247,13 +2330,85 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         XCTAssertEqual(storage.saveCount, 0)
     }
 
-    func testAccessibilityHomeGridMinimumFitsCompactViewportAfterPadding() {
-        let compactViewportWidth: CGFloat = 320
-        let horizontalPadding: CGFloat = 16
+    func testAccessibilityHomeGridMinimumFitsCompactViewportAfterPadding() async throws {
+        let isolatedDefaults = IsolatedUserDefaults()
+        defer { isolatedDefaults.cleanUp() }
+        let settings = AppSettings(userDefaults: isolatedDefaults.defaults)
+        settings.currentGame = .sword
+        let purchaseHarness = PurchasedProductStateTestHarness()
+        defer { purchaseHarness.cleanUp() }
+        let persistenceStores = try PersistenceBootstrap.makeBundledCatalogForTesting()
+        let teamStore = DefaultTeamStore(storage: VolatileTeamStorage(), debounceInterval: 60)
+        let dependencyScope = AppDependencyScope(
+            storeClientReference: StoreClientReference(TestStoreClient())
+        )
+        let recorder = AdaptiveContinuityRecorder()
+        var accessibilityGridSnapshot: ContentViewGridGeometrySnapshot?
+        var didObserveAccessibilityGrid = false
+        let accessibilityGrid = expectation(description: "Home grid rendered at an accessibility text size")
+        let continuity = ContentViewContinuityProbe(
+            onGeometry: recorder.record,
+            onHomeGridGeometry: { snapshot in
+                guard snapshot.dynamicTypeSize.isAccessibilitySize,
+                      snapshot.size.width > 0,
+                      snapshot.size.height > 0,
+                      !didObserveAccessibilityGrid
+                else {
+                    return
+                }
+                didObserveAccessibilityGrid = true
+                accessibilityGridSnapshot = snapshot
+                accessibilityGrid.fulfill()
+            }
+        )
+        let rootView = dependencyScope.rootView(
+            appSettings: settings,
+            purchasedProductState: purchaseHarness.state,
+            teamStore: teamStore,
+            persistenceStores: persistenceStores
+        ) {
+            ContentView(continuity: continuity)
+        }
+        let compactSize = CGSize(width: 320, height: 844)
+        let hostedContent = try HostedContentView(rootView: rootView, size: compactSize)
+        let hostingController = hostedContent.hostingController
+        defer { hostedContent.remove() }
+        hostingController.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
 
-        XCTAssertLessThanOrEqual(
-            ContentView.accessibilityHomeGridMinimumWidth,
-            compactViewportWidth - (horizontalPadding * 2)
+        resize(
+            hostingController,
+            container: hostedContent.container,
+            widthConstraint: hostedContent.widthConstraint,
+            heightConstraint: hostedContent.heightConstraint,
+            to: compactSize,
+            sizeClass: .compact
+        )
+        let geometryChanged = recorder.expectGeometry(
+            generation: 0,
+            sizeClass: .compact,
+            size: mountedContentSize(in: hostingController)
+        )
+        await fulfillment(of: [geometryChanged, accessibilityGrid], timeout: 5)
+        let geometry = try XCTUnwrap(recorder.latestGeometry(for: 0))
+        let gridGeometry = try XCTUnwrap(accessibilityGridSnapshot)
+        assertMountedContentGeometry(geometry, in: hostingController, expectedSizeClass: .compact)
+
+        let hostView = hostingController.view!
+        let safeAreaFrame = hostView.safeAreaLayoutGuide.layoutFrame
+        attachHostedScreenshot(hostView, named: "Home at accessibility XXXL and 320pt", to: self)
+        XCTAssertEqual(hostingController.view.traitCollection.preferredContentSizeCategory, .accessibilityExtraExtraExtraLarge)
+        XCTAssertEqual(geometry.size.width, compactSize.width, accuracy: 1)
+        XCTAssertEqual(geometry.horizontalSizeClass, .compact)
+        XCTAssertEqual(ContentView.accessibilityHomeGridMinimumWidth, compactSize.width - 32, accuracy: 1)
+        XCTAssertTrue(gridGeometry.dynamicTypeSize.isAccessibilitySize)
+        XCTAssertEqual(gridGeometry.horizontalSizeClass, .compact)
+        XCTAssertEqual(gridGeometry.size.width, ContentView.accessibilityHomeGridMinimumWidth, accuracy: 1)
+        XCTAssertEqual(geometry.size.width - gridGeometry.size.width, 32, accuracy: 1)
+        XCTAssertEqual(safeAreaFrame.width, geometry.size.width, accuracy: 1)
+        attachHostedLayoutEvidence(
+            "host: \(compactSize)\ndynamicType: \(hostingController.view.traitCollection.preferredContentSizeCategory.rawValue)\nroot: size=\(geometry.size), safeArea=\(safeAreaFrame), horizontalSizeClass=\(String(describing: geometry.horizontalSizeClass))\nhome grid: size=\(gridGeometry.size), dynamicTypeSize=\(gridGeometry.dynamicTypeSize)",
+            named: "Accessibility home grid at 320 points",
+            to: self
         )
     }
 
