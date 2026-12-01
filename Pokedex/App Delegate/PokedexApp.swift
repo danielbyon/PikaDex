@@ -93,12 +93,26 @@ struct PokedexApp: App {
                             isShowingUpdateMessage = true
                         }
                     }
-                    .onChange(of: scenePhase) { newPhase in
-                        if newPhase == .background {
-                            teamStore.flushPendingWrites()
-                        }
-                    }
+                    .flushTeamWritesOnBackground(scenePhase: scenePhase, teamStore: teamStore)
             }
+        }
+    }
+
+}
+
+@MainActor
+func flushPendingTeamWrites(for phase: ScenePhase, teamStore: any TeamStore) {
+    if phase == .background {
+        teamStore.flushPendingWrites()
+    }
+}
+
+extension View {
+
+    @MainActor
+    func flushTeamWritesOnBackground(scenePhase: ScenePhase, teamStore: any TeamStore) -> some View {
+        onChange(of: scenePhase) { _, phase in
+            flushPendingTeamWrites(for: phase, teamStore: teamStore)
         }
     }
 

@@ -127,6 +127,82 @@ final class PersistenceBootstrapTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testLegacyCaughtRecordsSurviveWritableStoreReopen() throws {
+        let directory = try makeTemporaryDirectory()
+        let url = directory.appendingPathComponent("UserData.sqlite")
+        let modelURL = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "HistoricalUserData", withExtension: "mom"))
+        let model = try XCTUnwrap(NSManagedObjectModel(contentsOf: modelURL))
+        try writeHistoricalCaughtRecords(model: model, url: url)
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        for suffix in ["-wal", "-shm", "-journal"] {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: url.path + suffix))
+        }
+        let metadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(
+            ofType: NSSQLiteStoreType, at: url, options: nil
+        )
+        XCTAssertTrue(model.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata))
+
+        let configuration = PersistenceBootstrap.Configuration(
+            resolver: .bundle(.pokedexCore),
+            pokedexStore: .inMemory,
+            userDataStore: .sqlite(url),
+            validatesBundledCatalog: false
+        )
+        let stores = try PersistenceBootstrap.make(configuration: configuration)
+        XCTAssertEqual(stores.userDataContainer.persistentStoreCoordinator.persistentStores.map(\.url), [url])
+        let redRecords = try stores.userData.fetch(CaughtPokemon.self, filter: .init(game: .red))
+        let scarletRecords = try stores.userData.fetch(CaughtPokemon.self, filter: .init(game: .scarlet))
+        XCTAssertEqual(redRecords.count, 1)
+        XCTAssertEqual(scarletRecords.count, 1)
+        let red = try XCTUnwrap(redRecords.first)
+        let scarlet = try XCTUnwrap(scarletRecords.first)
+        for (record, game) in [(red, Game.red), (scarlet, Game.scarlet)] {
+            XCTAssertEqual(record.game, game)
+            XCTAssertEqual(record.pokemonName, "Pikachu")
+            XCTAssertEqual(record.formName, "Pikachu")
+            XCTAssertEqual(record.index, 25)
+        }
+        XCTAssertEqual(try stores.userData.fetch(CaughtPokemon.self, filter: .init(game: .blue)), [])
+
+        try stores.userData.remove(CaughtPokemon.self, filter: .init(caughtPokemon: scarlet))
+        let container = stores.userDataContainer
+        container.viewContext.reset()
+        let coordinator = container.persistentStoreCoordinator
+        try coordinator.remove(try XCTUnwrap(coordinator.persistentStores.first))
+
+        let reloaded = try PersistenceBootstrap.make(configuration: configuration)
+        XCTAssertEqual(try reloaded.userData.fetch(CaughtPokemon.self, filter: .init(game: .red)), [red])
+        XCTAssertEqual(try reloaded.userData.fetch(CaughtPokemon.self, filter: .init(game: .scarlet)), [])
+    }
+
+    @MainActor
+    private func writeHistoricalCaughtRecords(model: NSManagedObjectModel, url: URL) throws {
+        let coordinator = NSPersistentStoreCoordinator(managedObjectModel: model)
+        let store = try coordinator.addPersistentStore(
+            ofType: NSSQLiteStoreType,
+            configurationName: nil,
+            at: url,
+            options: [NSSQLitePragmasOption: ["journal_mode": "DELETE"]]
+        )
+        let context = NSManagedObjectContext(concurrencyType: .mainQueueConcurrencyType)
+        context.persistentStoreCoordinator = coordinator
+        let entity = try XCTUnwrap(model.entitiesByName["StoredCaughtPokemon"])
+        for (game, index) in [("red", 0), ("scarlet", 35)] {
+            let record = NSManagedObject(entity: entity, insertInto: context)
+            record.setValue(game, forKey: "z_game")
+            record.setValue(index, forKey: "i_gameIndex")
+            record.setValue("Pikachu", forKey: "z_pokemonName")
+            record.setValue("Pikachu", forKey: "z_formName")
+            record.setValue(25, forKey: "z_index")
+        }
+        try context.save()
+        context.reset()
+        try coordinator.remove(store)
+        XCTAssertTrue(coordinator.persistentStores.isEmpty)
+    }
+
     func testTemporarySQLiteStoresUseCallerOwnedDirectory() throws {
         let directory = try makeTemporaryDirectory()
         let stores = try PersistenceBootstrap.makeTemporaryForTesting(directoryURL: directory)

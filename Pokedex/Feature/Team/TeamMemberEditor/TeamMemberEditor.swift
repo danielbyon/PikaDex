@@ -17,7 +17,7 @@ struct TeamMemberEditor: View {
     var body: some View {
         Form {
             Section {
-                TextField("Nickname", text: $viewModel.teamMember.nickname)
+                TextField("Nickname", text: viewModel.binding(for: \.nickname))
                     .monospacedBody()
                 TeamMemberLevel(level: $viewModel.level)
 
@@ -80,15 +80,15 @@ struct TeamMemberEditor: View {
                     .contentShape(Rectangle())
                 }
 
-                Picker("Happiness", selection: $viewModel.teamMember.happiness) {
+                Picker("Happiness", selection: viewModel.binding(for: \.happiness)) {
                     ForEach(0..<256) {
                         Text("\($0)")
                             .monospacedBody()
                     }
                 }
 
-                SegmentedControl(selectedSegment: $viewModel.teamMember.gender)
-                Picker("Shiny", selection: $viewModel.teamMember.isShiny) {
+                SegmentedControl(selectedSegment: viewModel.binding(for: \.gender))
+                Picker("Shiny", selection: viewModel.binding(for: \.isShiny)) {
                     Text("shiny")
                         .tag(true)
                     Text("not Shiny")
@@ -167,10 +167,10 @@ struct TeamMemberEditor: View {
                     value: viewModel.teamMember.hp.baseValue,
                     ivRange: viewModel.ivRange,
                     evRange: viewModel.remainingEVRange(forStatType: .hp),
-                    iv: $viewModel.teamMember.hp.iv,
-                    ev: $viewModel.teamMember.hp.ev,
-                    isCalculated: $viewModel.teamMember.hp.isCalculated,
-                    manualValue: $viewModel.teamMember.hp.value
+                    iv: viewModel.binding(for: \.hp.iv),
+                    ev: viewModel.binding(for: \.hp.ev),
+                    isCalculated: viewModel.binding(for: \.hp.isCalculated),
+                    manualValue: viewModel.binding(for: \.hp.value)
                 )
 
                 makeStatSection(
@@ -178,10 +178,10 @@ struct TeamMemberEditor: View {
                     value: viewModel.teamMember.attack.baseValue,
                     ivRange: viewModel.ivRange,
                     evRange: viewModel.remainingEVRange(forStatType: .attack),
-                    iv: $viewModel.teamMember.attack.iv,
-                    ev: $viewModel.teamMember.attack.ev,
-                    isCalculated: $viewModel.teamMember.attack.isCalculated,
-                    manualValue: $viewModel.teamMember.attack.value
+                    iv: viewModel.binding(for: \.attack.iv),
+                    ev: viewModel.binding(for: \.attack.ev),
+                    isCalculated: viewModel.binding(for: \.attack.isCalculated),
+                    manualValue: viewModel.binding(for: \.attack.value)
                 )
 
                 makeStatSection(
@@ -189,10 +189,10 @@ struct TeamMemberEditor: View {
                     value: viewModel.teamMember.defense.baseValue,
                     ivRange: viewModel.ivRange,
                     evRange: viewModel.remainingEVRange(forStatType: .defense),
-                    iv: $viewModel.teamMember.defense.iv,
-                    ev: $viewModel.teamMember.defense.ev,
-                    isCalculated: $viewModel.teamMember.defense.isCalculated,
-                    manualValue: $viewModel.teamMember.defense.value
+                    iv: viewModel.binding(for: \.defense.iv),
+                    ev: viewModel.binding(for: \.defense.ev),
+                    isCalculated: viewModel.binding(for: \.defense.isCalculated),
+                    manualValue: viewModel.binding(for: \.defense.value)
                 )
 
                     makeStatSection(
@@ -200,10 +200,10 @@ struct TeamMemberEditor: View {
                         value: viewModel.teamMember.specialAttack.baseValue,
                         ivRange: viewModel.ivRange,
                         evRange: viewModel.remainingEVRange(forStatType: .specialAttack),
-                        iv: $viewModel.teamMember.specialAttack.iv,
-                        ev: $viewModel.teamMember.specialAttack.ev,
-                        isCalculated: $viewModel.teamMember.specialAttack.isCalculated,
-                        manualValue: $viewModel.teamMember.specialAttack.value
+                        iv: viewModel.binding(for: \.specialAttack.iv),
+                        ev: viewModel.binding(for: \.specialAttack.ev),
+                        isCalculated: viewModel.binding(for: \.specialAttack.isCalculated),
+                        manualValue: viewModel.binding(for: \.specialAttack.value)
                     )
 
                 if viewModel.game.teamBuildingRulesGeneration > 2 {
@@ -212,10 +212,10 @@ struct TeamMemberEditor: View {
                         value: viewModel.teamMember.specialDefense.baseValue,
                         ivRange: viewModel.ivRange,
                         evRange: viewModel.remainingEVRange(forStatType: .specialDefense),
-                        iv: $viewModel.teamMember.specialDefense.iv,
-                        ev: $viewModel.teamMember.specialDefense.ev,
-                        isCalculated: $viewModel.teamMember.specialDefense.isCalculated,
-                        manualValue: $viewModel.teamMember.specialDefense.value
+                        iv: viewModel.binding(for: \.specialDefense.iv),
+                        ev: viewModel.binding(for: \.specialDefense.ev),
+                        isCalculated: viewModel.binding(for: \.specialDefense.isCalculated),
+                        manualValue: viewModel.binding(for: \.specialDefense.value)
                     )
                 }
 
@@ -224,10 +224,10 @@ struct TeamMemberEditor: View {
                     value: viewModel.teamMember.speed.baseValue,
                     ivRange: viewModel.ivRange,
                     evRange: viewModel.remainingEVRange(forStatType: .speed),
-                    iv: $viewModel.teamMember.speed.iv,
-                    ev: $viewModel.teamMember.speed.ev,
-                    isCalculated: $viewModel.teamMember.speed.isCalculated,
-                    manualValue: $viewModel.teamMember.speed.value
+                    iv: viewModel.binding(for: \.speed.iv),
+                    ev: viewModel.binding(for: \.speed.ev),
+                    isCalculated: viewModel.binding(for: \.speed.isCalculated),
+                    manualValue: viewModel.binding(for: \.speed.value)
                 )
 
                 if viewModel.game.teamBuildingRulesGeneration < 3 {
@@ -236,10 +236,10 @@ struct TeamMemberEditor: View {
                         value: viewModel.teamMember.specialAttack.baseValue,
                         ivRange: viewModel.ivRange,
                         evRange: viewModel.remainingEVRange(forStatType: .specialAttack),
-                        iv: $viewModel.teamMember.specialAttack.iv,
-                        ev: $viewModel.teamMember.specialAttack.ev,
-                        isCalculated: $viewModel.teamMember.specialAttack.isCalculated,
-                        manualValue: $viewModel.teamMember.specialAttack.value
+                        iv: viewModel.binding(for: \.specialAttack.iv),
+                        ev: viewModel.binding(for: \.specialAttack.ev),
+                        isCalculated: viewModel.binding(for: \.specialAttack.isCalculated),
+                        manualValue: viewModel.binding(for: \.specialAttack.value)
                     )
 
                 }
@@ -252,7 +252,7 @@ struct TeamMemberEditor: View {
             continuity?.onTeamMemberEditorActionsReady?(
                 TeamMemberEditorContinuityActions(
                     viewModel: viewModel,
-                    nickname: $viewModel.teamMember.nickname,
+                    nickname: viewModel.binding(for: \.nickname),
                     level: Binding(
                         get: { viewModel.level },
                         set: { viewModel.level = $0 }
@@ -382,11 +382,13 @@ struct TeamMemberEditorContinuitySnapshot {
 #if DEBUG
 struct TeamMemberEditor_Previews: PreviewProvider {
     static var previews: some View {
-        PreviewDependencyRoot {
-            TeamMemberEditor(
+        PreviewDependencyRoot { context in
+            let team = Team.stub1
+            context.teamStore.saveTeam(team, forGame: .sword)
+            return TeamMemberEditor(
                 viewModel: .init(
-                    teamMember: Team.stub1.members[0],
-                    team: .stub1
+                    teamMember: team.members[0],
+                    team: team
                 )
             )
         }

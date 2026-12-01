@@ -4,6 +4,89 @@ import XCTest
 
 final class TeamTests: XCTestCase {
 
+    @MainActor
+    func testLegacyTeamsLoadFromAppGroupKeysAndPreserveIdentities() throws {
+        let suiteName = "com.danielbyon.pokepedia.tests.saved-teams.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let red = historicalTeamJSON(
+            teamID: "D06B0649-71EA-44F2-B918-888AD66AF0A1",
+            memberID: "D06B0649-71EA-44F2-B918-888AD66AF1A1",
+            game: "red",
+            name: "Red party"
+        )
+        let scarlet = historicalTeamJSON(
+            teamID: "D06B0649-71EA-44F2-B918-888AD66AF0A2",
+            memberID: "D06B0649-71EA-44F2-B918-888AD66AF1A2",
+            game: "scarlet",
+            name: "Scarlet party"
+        )
+        defaults.set(red, forKey: "teams-red")
+        defaults.set(scarlet, forKey: "teams-scarlet")
+
+        let store = DefaultTeamStore(
+            storage: AppGroupTeamStorage(suiteName: suiteName),
+            notificationCenter: NotificationCenter(),
+            debounceInterval: 3_600
+        )
+        let redTeam = try XCTUnwrap(store.getTeams(forGame: .red).first)
+        let scarletTeam = try XCTUnwrap(store.getTeams(forGame: .scarlet).first)
+        XCTAssertEqual(store.getTeams(forGame: .red).count, 1)
+        XCTAssertEqual(store.getTeams(forGame: .scarlet).count, 1)
+        XCTAssertEqual(store.getTeams(forGame: .blue), [])
+        XCTAssertEqual(redTeam.internalID.uuidString, "D06B0649-71EA-44F2-B918-888AD66AF0A1")
+        XCTAssertEqual(scarletTeam.internalID.uuidString, "D06B0649-71EA-44F2-B918-888AD66AF0A2")
+        XCTAssertEqual(redTeam.name, "Red party")
+        XCTAssertEqual(scarletTeam.name, "Scarlet party")
+        XCTAssertEqual(redTeam.members.map(\.internalID.uuidString), ["D06B0649-71EA-44F2-B918-888AD66AF1A1"])
+        XCTAssertEqual(scarletTeam.members.map(\.internalID.uuidString), ["D06B0649-71EA-44F2-B918-888AD66AF1A2"])
+        XCTAssertEqual(redTeam.members.map(\.game), [.red])
+        XCTAssertEqual(scarletTeam.members.map(\.game), [.scarlet])
+        XCTAssertEqual(redTeam.members.first?.move1, "Thunderbolt")
+        XCTAssertNil(redTeam.members.first?.move2)
+        XCTAssertEqual(scarletTeam.members.first?.hp.iv, 13)
+
+        var editedTeam = redTeam
+        editedTeam.name = "Renamed"
+        store.saveTeam(editedTeam, forGame: .red)
+        store.flushPendingWrites()
+
+        let reloaded = DefaultTeamStore(storage: AppGroupTeamStorage(suiteName: suiteName))
+        XCTAssertEqual(reloaded.getTeams(forGame: .red), [editedTeam])
+        XCTAssertEqual(reloaded.getTeams(forGame: .scarlet), [scarletTeam])
+        XCTAssertEqual(Set(defaults.persistentDomain(forName: suiteName)?.keys.map { $0 } ?? []), ["teams-red", "teams-scarlet"])
+    }
+
+    private func historicalTeamJSON(teamID: String, memberID: String, game: String, name: String) -> Data {
+        // The 2.1.2 encoder omitted absent optional fields and used raw game strings.
+        let stat = #"{"baseValue":35,"ev":0,"iv":13,"isCalculated":true,"value":0}"#
+        return Data("""
+        [{
+          "internalID": "\(teamID)",
+          "name": "\(name)",
+          "members": [{
+            "internalID": "\(memberID)",
+            "game": "\(game)",
+            "pokemon": "Pikachu",
+            "formName": "Pikachu",
+            "nickname": "Bolt",
+            "level": 48,
+            "hp": \(stat),
+            "attack": \(stat),
+            "defense": \(stat),
+            "specialAttack": \(stat),
+            "specialDefense": \(stat),
+            "speed": \(stat),
+            "move1": "Thunderbolt",
+            "happiness": 255,
+            "isShiny": false,
+            "gender": "unspecified"
+          }]
+        }]
+        """.utf8)
+    }
+
     func testPokePasteFullSnapshot() {
         let team = Team(
             name: "Some Team",
