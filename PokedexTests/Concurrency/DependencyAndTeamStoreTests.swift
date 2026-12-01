@@ -324,6 +324,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         let recorder = AdaptiveContinuityRecorder()
         var didConfigureRoot = false
         var allowNavigationActions = true
+        var allowEditorBindingCapture = true
         var openTeamAction: ((UUID) -> Void)?
         var openMemberAction: ((UUID) -> Void)?
         var presentEditorAction: (() -> Void)?
@@ -393,8 +394,8 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                 }
                 if allowNavigationActions {
                     presentEditorAction = actions.presentEditor
+                    dismissEditorAction = actions.dismissEditor
                 }
-                dismissEditorAction = actions.dismissEditor
             },
             onTeamMemberEditorVisibility: recorder.recordTeamMemberEditorVisibility,
             onTeamMemberEditorSnapshot: recorder.record,
@@ -403,7 +404,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                     didCaptureEditorOwner = true
                     recorder.teamMemberEditorViewModel = actions.viewModel
                 }
-                guard editorNicknameBinding == nil else { return }
+                guard allowEditorBindingCapture, editorNicknameBinding == nil else { return }
                 editorNicknameBinding = actions.nickname
                 editorLevelBinding = actions.level
             }
@@ -481,8 +482,6 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         attachHostedScreenshot(hostingController.view, named: "TeamList compact 320pt", to: self)
         XCTAssertTrue(recorder.navigationDestinationIdentities.contains(.tab(.teams)))
 
-        let openTeam = try XCTUnwrap(openTeamAction)
-        openTeamAction = nil
         let teamDestination = recorder.expectRootSnapshot(
             generation: 0,
             sizeClass: .compact,
@@ -497,7 +496,11 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             teamID: teamID,
             memberID: memberID
         )
-        openTeam(teamID)
+        do {
+            let openTeam = try XCTUnwrap(openTeamAction)
+            openTeamAction = nil
+            openTeam(teamID)
+        }
         await fulfillment(of: [teamDestination, visibleTeam], timeout: 10)
         let visibleMemberCell = recorder.expectTeamViewCellGeometry(
             generation: 0,
@@ -511,10 +514,10 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         }
         attachHostedScreenshot(hostingController.view, named: "TeamView compact 320pt", to: self)
         let mountedTeamViewModelID = ObjectIdentifier(try XCTUnwrap(recorder.teamViewModel))
-        let mountedMemberModel = try XCTUnwrap(
-            (recorder.teamViewModel as? TeamViewModel)?.members.first(where: { $0.teamMember.internalID == memberID })
-        )
-        XCTAssertEqual(mountedMemberModel.pokemonFormLookup.form?.name, "Pikachu")
+        let mountedMemberPokemonFormName = (recorder.teamViewModel as? TeamViewModel)?
+            .members.first(where: { $0.teamMember.internalID == memberID })?
+            .pokemonFormLookup.form?.name
+        XCTAssertEqual(mountedMemberPokemonFormName, "Pikachu")
         XCTAssertTrue(recorder.navigationDestinationIdentities.contains(
             .team(game: .sword, teamID: teamID, viewModelID: mountedTeamViewModelID)
         ))
@@ -540,8 +543,6 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             named: "320-point team layout measurements",
             to: self
         )
-        let openMember = try XCTUnwrap(openMemberAction)
-        openMemberAction = nil
         let memberDestination = recorder.expectRootSnapshot(
             generation: 0,
             sizeClass: .compact,
@@ -558,7 +559,11 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             level: 61,
             isEditorPresented: false
         )
-        openMember(memberID)
+        do {
+            let openMember = try XCTUnwrap(openMemberAction)
+            openMemberAction = nil
+            openMember(memberID)
+        }
         await fulfillment(of: [memberDestination, visibleMember], timeout: 10)
         guard await waitForHostedAnimationsToSettle(in: hostingController.view) else {
             XCTFail("The TeamMemberView push did not settle before Edit was activated.")
@@ -575,8 +580,6 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         ))
         attachHostedScreenshot(hostingController.view, named: "TeamMemberView before Edit", to: self)
 
-        let presentEditor = try XCTUnwrap(presentEditorAction)
-        presentEditorAction = nil
         let editorPresented = recorder.expectTeamMemberEditorVisibility(true)
         let presentedMember = recorder.expectTeamMemberSnapshot(
             generation: 0,
@@ -587,12 +590,19 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             level: 61,
             isEditorPresented: true
         )
-        presentEditor()
+        do {
+            let presentEditor = try XCTUnwrap(presentEditorAction)
+            presentEditorAction = nil
+            presentEditor()
+        }
         await fulfillment(of: [editorPresented, presentedMember], timeout: 10)
-        let nicknameBinding = try XCTUnwrap(editorNicknameBinding)
-        let levelBinding = try XCTUnwrap(editorLevelBinding)
-        nicknameBinding.wrappedValue = editedNickname
-        levelBinding.wrappedValue = editedLevel
+        do {
+            let nicknameBinding = try XCTUnwrap(editorNicknameBinding)
+            let levelBinding = try XCTUnwrap(editorLevelBinding)
+            allowEditorBindingCapture = false
+            nicknameBinding.wrappedValue = editedNickname
+            levelBinding.wrappedValue = editedLevel
+        }
         editorNicknameBinding = nil
         editorLevelBinding = nil
 
@@ -614,7 +624,48 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             level: editedLevel
         )
         await fulfillment(of: [editedMember, editedEditor, savedEditedMember], timeout: 10)
+
+        let editorDismissedBeforeResize = recorder.expectTeamMemberEditorVisibility(false)
+        let memberAfterEditorBack = recorder.expectTeamMemberSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            memberID: memberID,
+            game: .sword,
+            nickname: editedNickname,
+            level: editedLevel,
+            isEditorPresented: false
+        )
+        do {
+            let dismissEditor = try XCTUnwrap(dismissEditorAction)
+            dismissEditorAction = nil
+            dismissEditor()
+        }
+        await fulfillment(of: [editorDismissedBeforeResize, memberAfterEditorBack], timeout: 10)
+
+        let editorReopened = recorder.expectTeamMemberEditorVisibility(true)
+        let memberAfterEdit = recorder.expectTeamMemberSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            memberID: memberID,
+            game: .sword,
+            nickname: editedNickname,
+            level: editedLevel,
+            isEditorPresented: true
+        )
+        do {
+            let presentEditor = try XCTUnwrap(presentEditorAction)
+            presentEditorAction = nil
+            presentEditor()
+        }
+        await fulfillment(of: [editorReopened, memberAfterEdit], timeout: 10)
+
         allowNavigationActions = false
+        openTeamAction = nil
+        openMemberAction = nil
+        presentEditorAction = nil
+        dismissEditorAction = nil
+        editorNicknameBinding = nil
+        editorLevelBinding = nil
 
         let initialRoot = recorder.expectRootSnapshot(
             generation: 0,
@@ -756,7 +807,6 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                 generation: generation,
                 identity: memberRouteIdentity
             )
-            dismissEditorAction = nil
             let rootChanged = recorder.expectRootSnapshot(
                 generation: generation,
                 sizeClass: sizeClass,
@@ -798,6 +848,15 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                 of: [rootChanged, memberChanged, editorChanged, geometryChanged, memberRouteIdentityChanged],
                 timeout: 10
             )
+            XCTAssertNil(openTeamAction)
+            XCTAssertNil(openMemberAction)
+            XCTAssertNil(presentEditorAction)
+            XCTAssertNil(
+                dismissEditorAction,
+                "Size-class observations must not retain a TeamMemberView action across transitions."
+            )
+            XCTAssertNil(editorNicknameBinding)
+            XCTAssertNil(editorLevelBinding)
 
             let rootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: generation))
             let memberSnapshot = try XCTUnwrap(recorder.latestTeamMemberSnapshot(for: generation))
@@ -843,93 +902,70 @@ final class DependencyAndTeamStoreTests: XCTestCase {
 
         recorder.generation = 3
         let editorDismissed = recorder.expectTeamMemberEditorVisibility(false)
-        let memberReturned = recorder.expectTeamMemberSnapshot(
-            generation: 3,
-            sizeClass: .compact,
-            memberID: memberID,
-            game: .sword,
-            nickname: editedNickname,
-            level: editedLevel,
-            isEditorPresented: false
-        )
-        let dismissEditor = try XCTUnwrap(dismissEditorAction)
-        dismissEditorAction = nil
-        dismissEditor()
-        await fulfillment(of: [editorDismissed, memberReturned], timeout: 5)
-        XCTAssertEqual((recorder.navigationStore as? NavigationStore)?.path.count, 3)
-        XCTAssertTrue(recorder.navigationDestinationIdentities.contains(
-            .teamMember(
-                game: .sword,
-                teamID: teamID,
-                memberID: memberID,
-                viewModelID: initialViewModelID
-            )
-        ))
-        let returnedMember = try XCTUnwrap(recorder.latestTeamMemberSnapshot(for: 3))
-        XCTAssertEqual(returnedMember.nickname, editedNickname)
-        XCTAssertEqual(returnedMember.level, editedLevel)
-
-        recorder.generation = 4
         let teamViewRestored = recorder.expectTeamViewSnapshot(
-            generation: 4,
+            generation: 3,
             sizeClass: .compact,
             game: .sword,
             teamID: teamID,
             memberID: memberID
         )
         let teamViewRoot = recorder.expectRootSnapshot(
-            generation: 4,
+            generation: 3,
             sizeClass: .compact,
             pathCount: 2,
             sheet: nil,
             selectedGame: .sword
         )
         let teamViewRouteIdentityChanged = recorder.expectRouteIdentity(
-            generation: 4,
+            generation: 3,
             identity: .team(game: .sword, teamID: teamID, viewModelID: initialTeamViewID)
         )
         let mountedNavigationStore = try XCTUnwrap(recorder.navigationStore as? NavigationStore)
         withAnimation {
             mountedNavigationStore.path.removeLast()
         }
-        await fulfillment(of: [teamViewRestored, teamViewRoot, teamViewRouteIdentityChanged], timeout: 5)
-        let restoredTeamView = try XCTUnwrap(recorder.latestTeamViewSnapshot(for: 4))
+        await fulfillment(
+            of: [editorDismissed, teamViewRestored, teamViewRoot, teamViewRouteIdentityChanged],
+            timeout: 5
+        )
+        XCTAssertEqual(mountedNavigationStore.path.count, 2)
+        let restoredTeamView = try XCTUnwrap(recorder.latestTeamViewSnapshot(for: 3))
         XCTAssertEqual(restoredTeamView.viewModelID, initialTeamViewID)
         XCTAssertEqual(restoredTeamView.game, .sword)
         XCTAssertEqual(restoredTeamView.teamID, teamID)
         XCTAssertTrue(restoredTeamView.memberIDs.contains(memberID))
 
-        recorder.generation = 5
+        recorder.generation = 4
         let teamListRestored = recorder.expectTeamListSnapshot(
-            generation: 5,
+            generation: 4,
             sizeClass: .compact,
             game: .sword,
             teamID: teamID
         )
         let teamListRootReturned = recorder.expectRootSnapshot(
-            generation: 5,
+            generation: 4,
             sizeClass: .compact,
             pathCount: 1,
             sheet: nil,
             selectedGame: .sword
         )
         let teamListRouteIdentityChanged = recorder.expectRouteIdentity(
-            generation: 5,
+            generation: 4,
             identity: .tab(.teams)
         )
         withAnimation {
             mountedNavigationStore.path.removeLast()
         }
         await fulfillment(of: [teamListRestored, teamListRootReturned, teamListRouteIdentityChanged], timeout: 5)
-        let restoredTeamList = try XCTUnwrap(recorder.latestTeamListSnapshot(for: 5))
+        let restoredTeamList = try XCTUnwrap(recorder.latestTeamListSnapshot(for: 4))
         XCTAssertEqual(restoredTeamList.viewModelID, initialTeamListID)
         XCTAssertEqual(ObjectIdentifier(try XCTUnwrap(recorder.teamListViewModel)), initialTeamListID)
         XCTAssertEqual(restoredTeamList.game, .sword)
         XCTAssertEqual(restoredTeamList.teamIDs, initialTeamListSnapshot.teamIDs)
 
-        recorder.generation = 6
+        recorder.generation = 5
         let home = recorder.expectRootSnapshot(
-            generation: 6,
+            generation: 5,
             sizeClass: .compact,
             pathCount: 0,
             sheet: nil,
@@ -937,7 +973,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         )
         HomeButton.clearNavigation(in: mountedNavigationStore)
         await fulfillment(of: [home], timeout: 5)
-        let homeSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 6))
+        let homeSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 5))
         XCTAssertEqual(homeSnapshot.navigationPathCount, 0)
     }
 
