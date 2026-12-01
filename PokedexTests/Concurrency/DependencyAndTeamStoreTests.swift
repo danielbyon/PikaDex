@@ -479,6 +479,18 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(narrowTeamCell.frame.minX - narrowRootGeometry.frame.minX, 15)
         XCTAssertGreaterThanOrEqual(narrowRootGeometry.frame.maxX - narrowTeamCell.frame.maxX, 15)
         XCTAssertGreaterThanOrEqual(narrowTeamCell.size.height, 44)
+        let navigationTitleFrame = try XCTUnwrap(
+            visibleRenderedTextFrames(
+                matching: "Teams",
+                in: hostingController.view,
+                coordinateSpace: window
+            ).max(by: { $0.maxY < $1.maxY })
+        )
+        XCTAssertLessThanOrEqual(
+            navigationTitleFrame.maxY,
+            narrowTeamCell.frame.minY + 1,
+            "The compact TeamList navigation title must clear the first rendered team card."
+        )
         attachHostedScreenshot(hostingController.view, named: "TeamList compact 320pt", to: self)
         XCTAssertTrue(recorder.navigationDestinationIdentities.contains(.tab(.teams)))
 
@@ -3152,6 +3164,30 @@ private func attachHostedScreenshot(_ view: UIView, named name: String, to testC
     attachment.name = name
     attachment.lifetime = .keepAlways
     testCase.add(attachment)
+}
+
+@MainActor
+private func visibleRenderedTextFrames(
+    matching text: String,
+    in root: UIView,
+    coordinateSpace: UIView
+) -> [CGRect] {
+    var frames: [CGRect] = []
+
+    func collect(_ view: UIView) {
+        if let label = view as? UILabel,
+           (label.text == text || label.attributedText?.string == text),
+           !label.isHidden,
+           label.alpha > 0.01,
+           !label.bounds.isEmpty {
+            frames.append(label.convert(label.bounds, to: coordinateSpace))
+        }
+
+        view.subviews.forEach(collect)
+    }
+
+    collect(root)
+    return frames
 }
 
 @MainActor

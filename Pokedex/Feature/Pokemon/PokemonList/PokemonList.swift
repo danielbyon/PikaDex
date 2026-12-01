@@ -86,7 +86,7 @@ public struct PokemonList: View {
                 HomeButton()
             }
             ToolbarItem(placement: .navigationBarTrailing) {
-            Button(action: toggleFilterPresentation) {
+                Button(action: toggleFilterPresentation) {
                     Image(
                         systemName: viewModel.filter == .default(for: game)
                         ? "line.horizontal.3.decrease.circle"
@@ -131,7 +131,7 @@ public struct PokemonList: View {
                     selectCaughtTab: {
                         currentTab = .caught
                     },
-                toggleFilter: toggleFilterPresentation
+                    toggleFilter: toggleFilterPresentation
                 )
             )
         }

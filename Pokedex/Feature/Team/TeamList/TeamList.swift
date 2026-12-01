@@ -45,6 +45,8 @@ public struct TeamList: View {
                     .opacity(viewModel.sections.isEmpty ? 1.0 : 0.0)
             }
             .navigationTitle("Teams")
+            // Keep the compact title clear of the first padded team card.
+            .navigationBarTitleDisplayMode(horizontalSizeClass == .compact ? .inline : .large)
             .toolbar {
                 ToolbarItemGroup(placement: .navigationBarLeading) {
                     HomeButton()
@@ -133,8 +135,8 @@ public struct TeamList: View {
                                                     .onChange(of: geometry.frame(in: .global)) { _, frame in
                                                         reportCellGeometry(team: team, size: geometry.size, frame: frame)
                                                     }
-                                                }
                                             }
+                                        }
                                     }
                             }
                         }

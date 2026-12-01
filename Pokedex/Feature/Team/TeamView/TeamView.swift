@@ -86,8 +86,8 @@ public struct TeamView: View {
                                                 .onChange(of: geometry.frame(in: .global)) { _, frame in
                                                     reportCellGeometry(member: member, size: geometry.size, frame: frame)
                                                 }
-                                            }
                                         }
+                                    }
                                 }
                         }
                     }
