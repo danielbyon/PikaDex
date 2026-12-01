@@ -253,8 +253,16 @@ struct ContentView: View {
             }
         }
         .onAppear {
-            continuity?.onNavigationDestination?(ContentViewRouteIdentity(route))
+            reportNavigationDestination(route)
         }
+        .onChange(of: horizontalSizeClass) { _, _ in
+            reportNavigationDestination(route)
+        }
+    }
+
+    /// Reports the current destination when it appears or its size class changes.
+    private func reportNavigationDestination(_ route: Route) {
+        continuity?.onNavigationDestination?(ContentViewRouteIdentity(route))
     }
 
     @ViewBuilder

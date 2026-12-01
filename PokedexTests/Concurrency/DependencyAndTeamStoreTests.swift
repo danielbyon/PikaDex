@@ -746,6 +746,16 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             (2, compactSize, UserInterfaceSizeClass.compact)
         ] {
             recorder.generation = generation
+            let memberRouteIdentity = ContentViewRouteIdentity.teamMember(
+                game: .sword,
+                teamID: teamID,
+                memberID: memberID,
+                viewModelID: initialViewModelID
+            )
+            let memberRouteIdentityChanged = recorder.expectRouteIdentity(
+                generation: generation,
+                identity: memberRouteIdentity
+            )
             dismissEditorAction = nil
             let rootChanged = recorder.expectRootSnapshot(
                 generation: generation,
@@ -785,7 +795,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                 sizeClass: sizeClass
             )
             await fulfillment(
-                of: [rootChanged, memberChanged, editorChanged, geometryChanged],
+                of: [rootChanged, memberChanged, editorChanged, geometryChanged, memberRouteIdentityChanged],
                 timeout: 10
             )
 
@@ -874,11 +884,15 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             sheet: nil,
             selectedGame: .sword
         )
+        let teamViewRouteIdentityChanged = recorder.expectRouteIdentity(
+            generation: 4,
+            identity: .team(game: .sword, teamID: teamID, viewModelID: initialTeamViewID)
+        )
         let mountedNavigationStore = try XCTUnwrap(recorder.navigationStore as? NavigationStore)
         withAnimation {
             mountedNavigationStore.path.removeLast()
         }
-        await fulfillment(of: [teamViewRestored, teamViewRoot], timeout: 5)
+        await fulfillment(of: [teamViewRestored, teamViewRoot, teamViewRouteIdentityChanged], timeout: 5)
         let restoredTeamView = try XCTUnwrap(recorder.latestTeamViewSnapshot(for: 4))
         XCTAssertEqual(restoredTeamView.viewModelID, initialTeamViewID)
         XCTAssertEqual(restoredTeamView.game, .sword)
@@ -899,10 +913,14 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             sheet: nil,
             selectedGame: .sword
         )
+        let teamListRouteIdentityChanged = recorder.expectRouteIdentity(
+            generation: 5,
+            identity: .tab(.teams)
+        )
         withAnimation {
             mountedNavigationStore.path.removeLast()
         }
-        await fulfillment(of: [teamListRestored, teamListRootReturned], timeout: 5)
+        await fulfillment(of: [teamListRestored, teamListRootReturned, teamListRouteIdentityChanged], timeout: 5)
         let restoredTeamList = try XCTUnwrap(recorder.latestTeamListSnapshot(for: 5))
         XCTAssertEqual(restoredTeamList.viewModelID, initialTeamListID)
         XCTAssertEqual(ObjectIdentifier(try XCTUnwrap(recorder.teamListViewModel)), initialTeamListID)
@@ -2281,6 +2299,12 @@ final class PurchasedProductStateTestHarness {
 @MainActor
 private final class AdaptiveContinuityRecorder {
 
+    private struct RouteIdentityWaiter {
+        let generation: Int
+        let identity: ContentViewRouteIdentity
+        let expectation: XCTestExpectation
+    }
+
     private struct RootWaiter {
         let generation: Int
         let sizeClass: UserInterfaceSizeClass
@@ -2386,6 +2410,7 @@ private final class AdaptiveContinuityRecorder {
         let expectation: XCTestExpectation
     }
 
+    private var routeIdentityWaiters: [RouteIdentityWaiter] = []
     private var rootWaiters: [RootWaiter] = []
     private var pokemonListWaiters: [PokemonListWaiter] = []
     private var geometryWaiters: [GeometryWaiter] = []
@@ -2413,6 +2438,7 @@ private final class AdaptiveContinuityRecorder {
     weak var battleAssistantViewModel: AnyObject?
     private(set) var rootSnapshots: [ContentViewRootSnapshot] = []
     private(set) var navigationDestinationIdentities: Set<ContentViewRouteIdentity> = []
+    private(set) var routeIdentitiesByGeneration: [Int: Set<ContentViewRouteIdentity>] = [:]
     private(set) var pokemonListSnapshots: [PokemonListContinuitySnapshot] = []
     private(set) var geometrySnapshots: [ContentViewGeometrySnapshot] = []
     private(set) var pokemonFilterGeometrySnapshots: [PokemonFilterGeometrySnapshot] = []
@@ -2430,6 +2456,31 @@ private final class AdaptiveContinuityRecorder {
 
     func recordRouteIdentity(_ identity: ContentViewRouteIdentity) {
         navigationDestinationIdentities.insert(identity)
+        routeIdentitiesByGeneration[generation, default: []].insert(identity)
+        let fulfilled = routeIdentityWaiters.filter {
+            $0.generation == generation && $0.identity == identity
+        }
+        routeIdentityWaiters.removeAll { waiter in
+            fulfilled.contains { $0.expectation === waiter.expectation }
+        }
+        fulfilled.forEach { $0.expectation.fulfill() }
+    }
+
+    func expectRouteIdentity(
+        generation: Int,
+        identity: ContentViewRouteIdentity
+    ) -> XCTestExpectation {
+        let result = XCTestExpectation(description: "Navigation destination identity at transition \(generation)")
+        if routeIdentitiesByGeneration[generation]?.contains(identity) == true {
+            result.fulfill()
+        } else {
+            routeIdentityWaiters.append(.init(
+                generation: generation,
+                identity: identity,
+                expectation: result
+            ))
+        }
+        return result
     }
 
     func record(_ snapshot: ContentViewRootSnapshot) {
