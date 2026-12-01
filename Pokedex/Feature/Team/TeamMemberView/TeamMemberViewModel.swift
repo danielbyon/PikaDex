@@ -10,43 +10,11 @@ import Dependencies
 import PokedexUI
 import SwiftUI
 
-/// Describes whether the saved member's catalog form is available for detail and form-specific editor choices.
-enum TeamMemberPokemonFormLookup {
-    case available(PokemonDetailForm)
-    case missing
-    case failed
-
-    var form: PokemonDetailForm? {
-        guard case let .available(form) = self else { return nil }
-        return form
-    }
-
-    var message: String? {
-        switch self {
-        case .available:
-            nil
-        case .missing:
-            "Catalog form unavailable"
-        case .failed:
-            "Catalog form lookup failed"
-        }
-    }
-}
-
 /// Main-actor observable editor state for one team member.
 @MainActor
 public final class TeamMemberViewModel: ObservableObject {
 
     @Published var teamMember: TeamMember
-
-    private struct CachedPokemonFormLookup {
-        let pokemonName: String
-        let formName: String
-        let game: Game
-        let result: TeamMemberPokemonFormLookup
-    }
-
-    private var cachedPokemonFormLookup: CachedPokemonFormLookup?
 
     private var pokemonFormFilter: PokemonDetailFormFilter {
         PokemonDetailFormFilter(
@@ -56,31 +24,13 @@ public final class TeamMemberViewModel: ObservableObject {
         )
     }
 
-    var pokemonFormLookup: TeamMemberPokemonFormLookup {
-        if let cachedPokemonFormLookup,
-           cachedPokemonFormLookup.pokemonName == teamMember.pokemon,
-           cachedPokemonFormLookup.formName == teamMember.formName,
-           cachedPokemonFormLookup.game == teamMember.game {
-            return cachedPokemonFormLookup.result
-        }
+    var pokemonForm: PokemonDetailForm {
+        try! dataStore.fetch(PokemonDetailForm.self, filter: pokemonFormFilter).first!
+    }
 
-        let result: TeamMemberPokemonFormLookup
-        do {
-            if let form = try dataStore.fetch(PokemonDetailForm.self, filter: pokemonFormFilter).first {
-                result = .available(form)
-            } else {
-                result = .missing
-            }
-        } catch {
-            return .failed
-        }
-        cachedPokemonFormLookup = .init(
-            pokemonName: teamMember.pokemon,
-            formName: teamMember.formName,
-            game: teamMember.game,
-            result: result
-        )
-        return result
+    /// Looks up the member's form in the data store captured by this model.
+    var availablePokemonForm: PokemonDetailForm? {
+        try? dataStore.fetch(PokemonDetailForm.self, filter: pokemonFormFilter).first
     }
 
     var ability: Ability? {

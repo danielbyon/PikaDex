@@ -15,55 +15,15 @@ struct TeamMemberCell: View {
 
     @ViewBuilder
     var body: some View {
-        let formLookup = viewModel.pokemonFormLookup
-        switch formLookup {
-        case let .available(pokemonForm):
+        if let pokemonForm = viewModel.availablePokemonForm {
             Card {
                 VStack(alignment: .leading, spacing: 16.0) {
-                    TeamMemberFormInfo(
-                        form: pokemonForm,
-                        nickname: viewModel.teamMember.nickname,
-                        gender: viewModel.teamMember.gender
-                    )
+                    TeamMemberFormInfo(form: pokemonForm, nickname: viewModel.teamMember.nickname, gender: viewModel.teamMember.gender)
                     TeamMemberMoves(viewModel: viewModel)
                     TeamMemberStats(viewModel: viewModel)
                     TeamMemberFactoids(viewModel: viewModel)
                 }
             }
-        case .missing, .failed:
-            if let message = formLookup.message {
-                fallbackCard(message: message)
-            }
-        }
-    }
-
-    private func fallbackCard(message: String) -> some View {
-        Card {
-            VStack(alignment: .leading, spacing: 8.0) {
-                Text(viewModel.teamMember.nickname.isEmpty
-                     ? viewModel.teamMember.pokemon
-                     : viewModel.teamMember.nickname)
-                    .monospacedBody()
-                    .fixedSize(horizontal: false, vertical: true)
-                if !viewModel.teamMember.nickname.isEmpty {
-                    Text(viewModel.teamMember.pokemon)
-                        .monospacedCaption()
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if viewModel.teamMember.formName != viewModel.teamMember.pokemon {
-                    Text(viewModel.teamMember.formName)
-                        .monospacedCaption()
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Text(message)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(
-                "\(viewModel.teamMember.pokemon), \(viewModel.teamMember.formName), "
-                + "\(viewModel.teamMember.nickname). \(message)."
-            )
         }
     }
 

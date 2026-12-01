@@ -16,15 +16,9 @@ public struct TeamMemberView: View {
     var continuity: ContentViewContinuityProbe? = nil
 
     public var body: some View {
-        let pokemonForm = viewModel.pokemonFormLookup.form
-
         List {
             Section {
-                if let pokemonForm {
-                    NavigationLink(value: Route.content(.pokemonDetailForm(pokemonForm, pokedex: .national))) {
-                        TeamMemberCell(viewModel: viewModel)
-                    }
-                } else {
+                NavigationLink(value: Route.content(.pokemonDetailForm(viewModel.pokemonForm, pokedex: .national))) {
                     TeamMemberCell(viewModel: viewModel)
                 }
             }
@@ -59,7 +53,7 @@ public struct TeamMemberView: View {
                 SectionHeader("Moves")
             }
         }
-        .navigationTitle(pokemonForm?.name ?? viewModel.teamMember.pokemon)
+        .navigationTitle(viewModel.pokemonForm.name)
         .listStyle(.grouped)
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarLeading) {

@@ -15,27 +15,16 @@ struct TeamMemberEditor: View {
     var continuity: ContentViewContinuityProbe? = nil
 
     var body: some View {
-        let pokemonFormLookup = viewModel.pokemonFormLookup
-        let pokemonForm = pokemonFormLookup.form
-
         Form {
-            if let message = pokemonFormLookup.message {
-                Section {
-                    Text(message)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
             Section {
                 TextField("Nickname", text: $viewModel.teamMember.nickname)
                     .monospacedBody()
                 TeamMemberLevel(level: $viewModel.level)
 
-                if viewModel.game.datasetFeatures.showsAbilities, let pokemonForm {
+                if viewModel.game.datasetFeatures.showsAbilities {
                     NavigationLink {
                         SelectAbility(
-                            pokemonForm: pokemonForm,
+                            pokemonForm: viewModel.pokemonForm,
                             game: viewModel.game,
                             currentAbility: viewModel.ability
                         ) { ability in
@@ -109,65 +98,64 @@ struct TeamMemberEditor: View {
             }
 
             Section {
-                if let pokemonForm {
-                    NavigationLink {
-                        SelectTeamMemberMove(
-                            pokemonForm: pokemonForm,
-                            currentMove: viewModel.move1
-                        ) { move in
-                            viewModel.move1 = move
-                        }
-                    } label: {
-                        if let move1 = viewModel.move1 {
-                            MoveCell(move: move1)
-                        } else {
-                            makeSelectMoveCell(number: 1)
-                        }
+                NavigationLink {
+                    SelectTeamMemberMove(
+                        pokemonForm: viewModel.pokemonForm,
+                        currentMove: viewModel.move1
+                    ) { move in
+                        viewModel.move1 = move
                     }
-                    NavigationLink {
-                        SelectTeamMemberMove(
-                            pokemonForm: pokemonForm,
-                            currentMove: viewModel.move2
-                        ) { move in
-                            viewModel.move2 = move
-                        }
-                    } label: {
-                        if let move2 = viewModel.move2 {
-                            MoveCell(move: move2)
-                        } else {
-                            makeSelectMoveCell(number: 2)
-                        }
+                } label: {
+                    if let move1 = viewModel.move1 {
+                        MoveCell(move: move1)
+                    } else {
+                        makeSelectMoveCell(number: 1)
                     }
-                    NavigationLink {
-                        SelectTeamMemberMove(
-                            pokemonForm: pokemonForm,
-                            currentMove: viewModel.move3
-                        ) { move in
-                            viewModel.move3 = move
-                        }
-                    } label: {
-                        if let move3 = viewModel.move3 {
-                            MoveCell(move: move3)
-                        } else {
-                            makeSelectMoveCell(number: 3)
-                        }
+                }
+
+                NavigationLink {
+                    SelectTeamMemberMove(
+                        pokemonForm: viewModel.pokemonForm,
+                        currentMove: viewModel.move2
+                    ) { move in
+                        viewModel.move2 = move
                     }
-                    NavigationLink {
-                        SelectTeamMemberMove(
-                            pokemonForm: pokemonForm,
-                            currentMove: viewModel.move4
-                        ) { move in
-                            viewModel.move4 = move
-                        }
-                    } label: {
-                        if let move4 = viewModel.move4 {
-                            MoveCell(move: move4)
-                        } else {
-                            makeSelectMoveCell(number: 4)
-                        }
+                } label: {
+                    if let move2 = viewModel.move2 {
+                        MoveCell(move: move2)
+                    } else {
+                        makeSelectMoveCell(number: 2)
                     }
-                } else {
-                    Text("Move selection unavailable")
+                }
+
+                NavigationLink {
+                    SelectTeamMemberMove(
+                        pokemonForm: viewModel.pokemonForm,
+                        currentMove: viewModel.move3
+                    ) { move in
+                        viewModel.move3 = move
+                    }
+                } label: {
+                    if let move3 = viewModel.move3 {
+                        MoveCell(move: move3)
+                    } else {
+                        makeSelectMoveCell(number: 3)
+                    }
+                }
+
+                NavigationLink {
+                    SelectTeamMemberMove(
+                        pokemonForm: viewModel.pokemonForm,
+                        currentMove: viewModel.move4
+                    ) { move in
+                        viewModel.move4 = move
+                    }
+                } label: {
+                    if let move4 = viewModel.move4 {
+                        MoveCell(move: move4)
+                    } else {
+                        makeSelectMoveCell(number: 4)
+                    }
                 }
             } header: {
                 SectionHeader("Moves")

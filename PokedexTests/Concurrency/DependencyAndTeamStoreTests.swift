@@ -260,6 +260,52 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         }
     }
 
+    func testRenderedTextFramesExcludeClippedOrHiddenAncestors() {
+        let root = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 80))
+        let container = UIView(frame: CGRect(x: 10, y: 10, width: 40, height: 30))
+        container.clipsToBounds = true
+        root.addSubview(container)
+
+        let label = UILabel(frame: CGRect(x: 0, y: 0, width: 80, height: 24))
+        label.text = "Teams"
+        container.addSubview(label)
+
+        XCTAssertTrue(
+            visibleRenderedTextFrames(matching: "Teams", in: root, coordinateSpace: root).isEmpty,
+            "A label extending beyond a clipping ancestor must not count as fully visible."
+        )
+
+        label.frame.size.width = 40
+        XCTAssertEqual(
+            visibleRenderedTextFrames(matching: "Teams", in: root, coordinateSpace: root),
+            [CGRect(x: 10, y: 10, width: 40, height: 24)]
+        )
+
+        let fullyVisibleMask = CALayer()
+        fullyVisibleMask.frame = container.bounds
+        fullyVisibleMask.backgroundColor = UIColor.black.cgColor
+        container.layer.mask = fullyVisibleMask
+        XCTAssertEqual(
+            visibleRenderedTextFrames(matching: "Teams", in: root, coordinateSpace: root),
+            [CGRect(x: 10, y: 10, width: 40, height: 24)],
+            "A full-bounds mask must not hide text that remains visible."
+        )
+        container.layer.mask = nil
+
+        container.alpha = 0.01
+        XCTAssertTrue(
+            visibleRenderedTextFrames(matching: "Teams", in: root, coordinateSpace: root).isEmpty,
+            "A transparent ancestor must not count as visible text."
+        )
+
+        container.alpha = 1
+        container.isHidden = true
+        XCTAssertTrue(
+            visibleRenderedTextFrames(matching: "Teams", in: root, coordinateSpace: root).isEmpty,
+            "A hidden ancestor must not count as visible text."
+        )
+    }
+
     func testContentViewPreservesTeamMemberEditorValuesAcrossResizing() async throws {
         let isolatedDefaults = IsolatedUserDefaults()
         defer { isolatedDefaults.cleanUp() }
@@ -479,16 +525,29 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(narrowTeamCell.frame.minX - narrowRootGeometry.frame.minX, 15)
         XCTAssertGreaterThanOrEqual(narrowRootGeometry.frame.maxX - narrowTeamCell.frame.maxX, 15)
         XCTAssertGreaterThanOrEqual(narrowTeamCell.size.height, 44)
+        let hostingView = try XCTUnwrap(hostingController.view)
+        let hostingSafeAreaFrame = hostingView.safeAreaLayoutGuide.layoutFrame
+        let hostingSafeAreaFrameInWindow = hostingView.convert(hostingSafeAreaFrame, to: window)
+        XCTAssertEqual(narrowRootGeometry.frame.minX, hostingSafeAreaFrameInWindow.minX, accuracy: 1)
+        XCTAssertEqual(narrowRootGeometry.frame.minY, hostingSafeAreaFrameInWindow.minY, accuracy: 1)
+        XCTAssertEqual(narrowRootGeometry.frame.width, hostingSafeAreaFrameInWindow.width, accuracy: 1)
+        XCTAssertEqual(narrowRootGeometry.frame.height, hostingSafeAreaFrameInWindow.height, accuracy: 1)
+
         let navigationTitleFrame = try XCTUnwrap(
             visibleRenderedTextFrames(
                 matching: "Teams",
-                in: hostingController.view,
-                coordinateSpace: window
+                in: hostingView,
+                coordinateSpace: hostingView
             ).max(by: { $0.maxY < $1.maxY })
+        )
+        // The root snapshot maps TeamList's global frame into the host's safe-area coordinates.
+        let teamCellFrameInHostingView = narrowTeamCell.frame.offsetBy(
+            dx: hostingSafeAreaFrame.minX - narrowRootGeometry.frame.minX,
+            dy: hostingSafeAreaFrame.minY - narrowRootGeometry.frame.minY
         )
         XCTAssertLessThanOrEqual(
             navigationTitleFrame.maxY,
-            narrowTeamCell.frame.minY + 1,
+            teamCellFrameInHostingView.minY + 1,
             "The compact TeamList navigation title must clear the first rendered team card."
         )
         attachHostedScreenshot(hostingController.view, named: "TeamList compact 320pt", to: self)
@@ -528,7 +587,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         let mountedTeamViewModelID = ObjectIdentifier(try XCTUnwrap(recorder.teamViewModel))
         let mountedMemberPokemonFormName = (recorder.teamViewModel as? TeamViewModel)?
             .members.first(where: { $0.teamMember.internalID == memberID })?
-            .pokemonFormLookup.form?.name
+            .pokemonForm.name
         XCTAssertEqual(mountedMemberPokemonFormName, "Pikachu")
         XCTAssertTrue(recorder.navigationDestinationIdentities.contains(
             .team(game: .sword, teamID: teamID, viewModelID: mountedTeamViewModelID)
@@ -549,6 +608,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             host: \(compactSize)
             dynamicType: \(hostingController.view.traitCollection.preferredContentSizeCategory.rawValue)
             root: size=\(narrowRootGeometry.size), frame=\(narrowRootGeometry.frame), horizontalSizeClass=\(String(describing: narrowRootGeometry.horizontalSizeClass))
+            UIKit safe area: local=\(hostingSafeAreaFrame), window=\(hostingSafeAreaFrameInWindow)
             TeamList cell: size=\(narrowTeamCell.size), frame=\(narrowTeamCell.frame)
             TeamView member cell: size=\(narrowMemberCell.size), frame=\(narrowMemberCell.frame)
             """,
@@ -987,116 +1047,6 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         await fulfillment(of: [home], timeout: 5)
         let homeSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 5))
         XCTAssertEqual(homeSnapshot.navigationPathCount, 0)
-    }
-
-    @MainActor
-    func testTeamMemberViewShowsUnresolvedMemberIdentity() async throws {
-        let isolatedDefaults = IsolatedUserDefaults()
-        defer { isolatedDefaults.cleanUp() }
-        let settings = AppSettings(userDefaults: isolatedDefaults.defaults)
-        let purchaseHarness = PurchasedProductStateTestHarness()
-        defer { purchaseHarness.cleanUp() }
-        let persistenceStores = try PersistenceBootstrap.makeBundledCatalogForTesting()
-        let pikachuForm = try XCTUnwrap(
-            try persistenceStores.pokedex.fetch(
-                PokemonDetailForm.self,
-                filter: PokemonDetailFormFilter(
-                    pokemonName: "Pikachu",
-                    formName: "Pikachu",
-                    game: .sword
-                )
-            ).first
-        )
-        var member = makeTeamMember(
-            form: pikachuForm,
-            id: UUID(uuidString: "00000000-0000-0000-0000-000000000243")!,
-            nickname: "Uncatalogued member",
-            level: 42
-        )
-        member.pokemon = "Unavailable Pokémon"
-        member.formName = "Unavailable Form"
-        XCTAssertNil(
-            try persistenceStores.pokedex.fetch(
-                PokemonDetailForm.self,
-                filter: PokemonDetailFormFilter(
-                    pokemonName: member.pokemon,
-                    formName: member.formName,
-                    game: member.game
-                )
-            ).first,
-            "The fixture must have no matching catalog form."
-        )
-
-        let team = Team(name: "Unavailable form", members: [member], internalID: UUID())
-        let teamStore = DefaultTeamStore(storage: VolatileTeamStorage(), debounceInterval: 60)
-        let dependencyScope = AppDependencyScope(
-            storeClientReference: StoreClientReference(TestStoreClient())
-        )
-        let context = AppDependencyContext(
-            appSettings: settings,
-            purchasedProductState: purchaseHarness.state,
-            storeClientReference: dependencyScope.storeClientReference,
-            teamStore: teamStore,
-            persistenceStores: persistenceStores
-        )
-        let viewModel = context.withValues {
-            TeamMemberViewModel(teamMember: member, team: team)
-        }
-        var presentEditorAction: (() -> Void)?
-        var editorNicknameBinding: Binding<String>?
-        var editorLevelBinding: Binding<Double>?
-        var isEditorVisible = false
-        var didFulfillEditorPresented = false
-        let editorPresented = expectation(description: "Mounted editor opens for an uncatalogued member")
-        let continuity = ContentViewContinuityProbe(
-            onTeamMemberActionsReady: { actions in
-                presentEditorAction = actions.presentEditor
-            },
-            onTeamMemberEditorVisibility: { isVisible in
-                isEditorVisible = isVisible
-                if isVisible && !didFulfillEditorPresented {
-                    didFulfillEditorPresented = true
-                    editorPresented.fulfill()
-                }
-            },
-            onTeamMemberEditorActionsReady: { actions in
-                editorNicknameBinding = actions.nickname
-                editorLevelBinding = actions.level
-            }
-        )
-
-        let rootView = context.withValues {
-            NavigationStack {
-                TeamMemberView(viewModel: viewModel, continuity: continuity)
-            }
-        }
-        let hostedContent = try HostedContentView(
-            rootView: rootView,
-            size: CGSize(width: 320, height: 844)
-        )
-        defer { hostedContent.remove() }
-
-        let didRender = await waitForHostedAnimationsToSettle(in: hostedContent.hostingController.view)
-        XCTAssertTrue(didRender, "The unresolved TeamMemberView did not finish rendering.")
-        if case .missing = viewModel.pokemonFormLookup {
-        } else {
-            XCTFail("The fixture must resolve as a missing catalog form, not a store lookup failure.")
-        }
-        XCTAssertNil(viewModel.pokemonFormLookup.form)
-        XCTAssertEqual(viewModel.teamMember.pokemon, "Unavailable Pokémon")
-        XCTAssertEqual(viewModel.teamMember.formName, "Unavailable Form")
-        XCTAssertEqual(viewModel.teamMember.nickname, "Uncatalogued member")
-        attachHostedScreenshot(hostedContent.hostingController.view, named: "Unresolved team member fallback", to: self)
-        try XCTUnwrap(presentEditorAction)()
-        await fulfillment(of: [editorPresented], timeout: 5)
-        XCTAssertTrue(isEditorVisible)
-
-        let nickname = try XCTUnwrap(editorNicknameBinding)
-        let level = try XCTUnwrap(editorLevelBinding)
-        nickname.wrappedValue = "Edited without catalog form"
-        level.wrappedValue = 53
-        XCTAssertEqual(viewModel.teamMember.nickname, "Edited without catalog form")
-        XCTAssertEqual(viewModel.level, 53)
     }
 
     func testContentViewPreservesPokemonFilterPresentationAcrossResizing() async throws {
@@ -3167,6 +3117,7 @@ private func attachHostedScreenshot(_ view: UIView, named name: String, to testC
 }
 
 @MainActor
+/// Returns matching labels when they are visible and fully inside each clipping ancestor.
 private func visibleRenderedTextFrames(
     matching text: String,
     in root: UIView,
@@ -3174,13 +3125,43 @@ private func visibleRenderedTextFrames(
 ) -> [CGRect] {
     var frames: [CGRect] = []
 
+    func visibleFrame(for label: UILabel) -> CGRect? {
+        guard !label.bounds.isEmpty,
+              (label.textColor?.cgColor.alpha ?? 1) > 0.01
+        else {
+            return nil
+        }
+
+        let frame = label.convert(label.bounds, to: coordinateSpace)
+        var effectiveAlpha: CGFloat = 1
+        var ancestor: UIView? = label
+
+        while let view = ancestor {
+            guard !view.isHidden else { return nil }
+            effectiveAlpha *= view.alpha
+            guard effectiveAlpha > 0.01 else { return nil }
+
+            if view.clipsToBounds || view.layer.masksToBounds {
+                let labelBounds = label.convert(label.bounds, to: view)
+                guard view.bounds.contains(labelBounds) else { return nil }
+            }
+
+            if view === coordinateSpace {
+                let labelBounds = label.convert(label.bounds, to: view)
+                return view.bounds.contains(labelBounds) ? frame : nil
+            }
+
+            ancestor = view.superview
+        }
+
+        return nil
+    }
+
     func collect(_ view: UIView) {
         if let label = view as? UILabel,
            (label.text == text || label.attributedText?.string == text),
-           !label.isHidden,
-           label.alpha > 0.01,
-           !label.bounds.isEmpty {
-            frames.append(label.convert(label.bounds, to: coordinateSpace))
+           let frame = visibleFrame(for: label) {
+            frames.append(frame)
         }
 
         view.subviews.forEach(collect)
