@@ -171,6 +171,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             sheet: .settings,
             selectedGame: .shield
         )
+        let initialRoute = recorder.expectRouteIdentity(generation: 0, identity: .tab(.pokemon))
         let initialList = recorder.expectPokemonListSnapshot(
             generation: 0,
             sizeClass: .compact,
@@ -195,7 +196,10 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             sizeClass: .compact,
             size: mountedContentSize(in: hostingController)
         )
-        await fulfillment(of: [initialRoot, initialList, initialGeometry, initialSheet], timeout: 5)
+        await fulfillment(
+            of: [initialRoot, initialRoute, initialList, initialGeometry, initialSheet],
+            timeout: 5
+        )
         assertMountedContentGeometry(
             try XCTUnwrap(recorder.latestGeometry(for: 0)),
             in: hostingController,
