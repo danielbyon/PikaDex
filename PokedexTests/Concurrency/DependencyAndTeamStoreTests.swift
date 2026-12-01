@@ -1248,6 +1248,10 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             of: [teamViewRestored, teamViewRoot, teamViewRouteIdentityChanged, restoredTeamViewCell],
             timeout: 5
         )
+        guard await waitForHostedAnimationsToSettle(in: hostingController.view) else {
+            XCTFail("The TeamView return did not settle before its narrow layout was measured.")
+            return
+        }
         XCTAssertEqual(mountedNavigationStore.path.count, 2)
         let restoredTeamView = try XCTUnwrap(recorder.latestTeamViewSnapshot(for: 4))
         XCTAssertEqual(restoredTeamView.viewModelID, initialTeamViewID)
@@ -1315,15 +1319,35 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             recorder.latestTeamViewCellGeometry(for: 5, memberID: memberID)
         )
         XCTAssertEqual(renderedTeamViewCellAt300.viewModelID, initialTeamViewID)
+        let teamViewSafeAreaAt300 = hostingView.safeAreaLayoutGuide.layoutFrame
+        let teamViewSafeAreaInWindowAt300 = hostingView.convert(teamViewSafeAreaAt300, to: window)
+        XCTAssertEqual(
+            narrowTeamViewGeometrySnapshot.frame.minX,
+            teamViewSafeAreaInWindowAt300.minX,
+            accuracy: 1
+        )
+        XCTAssertEqual(
+            narrowTeamViewGeometrySnapshot.frame.minY,
+            teamViewSafeAreaInWindowAt300.minY,
+            accuracy: 1
+        )
+        XCTAssertEqual(
+            narrowTeamViewGeometrySnapshot.frame.width,
+            teamViewSafeAreaInWindowAt300.width,
+            accuracy: 1
+        )
+        XCTAssertEqual(
+            narrowTeamViewGeometrySnapshot.frame.height,
+            teamViewSafeAreaInWindowAt300.height,
+            accuracy: 1
+        )
         assertPaddedCellFitsViewport(
             frame: renderedTeamViewCellAt300.frame,
             size: renderedTeamViewCellAt300.size,
-            viewportFrame: narrowTeamViewGeometrySnapshot.frame,
-            viewportWidth: narrowTeamViewSize.width,
+            viewportFrame: teamViewSafeAreaInWindowAt300,
+            viewportWidth: teamViewSafeAreaInWindowAt300.width,
             name: "TeamView member cell at 300 points"
         )
-        let teamViewSafeAreaAt300 = hostingView.safeAreaLayoutGuide.layoutFrame
-        let teamViewSafeAreaInWindowAt300 = hostingView.convert(teamViewSafeAreaAt300, to: window)
         attachHostedLayoutEvidence(
             """
             host: \(narrowTeamViewSize)
