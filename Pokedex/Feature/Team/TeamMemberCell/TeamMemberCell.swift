@@ -13,20 +13,9 @@ struct TeamMemberCell: View {
 
     @ObservedObject var viewModel: TeamMemberViewModel
 
-    @Dependency(\.pokedexDataStore) private var dataStore
-
-    private var pokemonForm: PokemonDetailForm? {
-        try? dataStore.fetch(PokemonDetailForm.self, filter: PokemonDetailFormFilter(
-            pokemonName: viewModel.teamMember.pokemon,
-            formName: viewModel.teamMember.formName,
-            game: viewModel.teamMember.game
-        ))
-        .first
-    }
-
     @ViewBuilder
     var body: some View {
-        if let pokemonForm {
+        if let pokemonForm = viewModel.availablePokemonForm {
             Card {
                 VStack(alignment: .leading, spacing: 16.0) {
                     TeamMemberFormInfo(form: pokemonForm, nickname: viewModel.teamMember.nickname, gender: viewModel.teamMember.gender)

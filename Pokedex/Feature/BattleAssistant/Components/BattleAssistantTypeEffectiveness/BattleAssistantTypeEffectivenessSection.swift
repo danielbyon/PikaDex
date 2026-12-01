@@ -13,15 +13,19 @@ struct BattleAssistantTypeEffectivenessSection: View {
     let title: String
     let types: [BattleAssistantTypeEffectivenessViewModel.CellViewModel]
 
-    @Environment(\.horizontalSizeClass) var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    private var numberOfColumns: Int { horizontalSizeClass == .regular ? 6 : 3 }
+    private var minimumColumnWidth: CGFloat { dynamicTypeSize.isAccessibilitySize ? 200 : 160 }
+    private var maximumColumnWidth: CGFloat { dynamicTypeSize.isAccessibilitySize ? 260 : 200 }
 
     var body: some View {
         VStack(alignment: .leading) {
             Text(title)
                 .monospacedBody()
-            LazyVGrid(columns: .init(repeating: .init(), count: numberOfColumns), spacing: 8.0) {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: minimumColumnWidth, maximum: maximumColumnWidth), spacing: 8.0)],
+                spacing: 8.0
+            ) {
                 ForEach(types) { cellViewModel in
                     PokemonTypeEffectivenessCell(
                         type: cellViewModel.type,

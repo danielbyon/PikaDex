@@ -16,12 +16,21 @@ public final class TeamMemberViewModel: ObservableObject {
 
     @Published var teamMember: TeamMember
 
-    var pokemonForm: PokemonDetailForm {
-        try! dataStore.fetch(PokemonDetailForm.self, filter: PokemonDetailFormFilter(
+    private var pokemonFormFilter: PokemonDetailFormFilter {
+        PokemonDetailFormFilter(
             pokemonName: teamMember.pokemon,
             formName: teamMember.formName,
             game: teamMember.game
-        )).first!
+        )
+    }
+
+    var pokemonForm: PokemonDetailForm {
+        try! dataStore.fetch(PokemonDetailForm.self, filter: pokemonFormFilter).first!
+    }
+
+    /// Looks up the member's form in the data store captured by this model.
+    var availablePokemonForm: PokemonDetailForm? {
+        try? dataStore.fetch(PokemonDetailForm.self, filter: pokemonFormFilter).first
     }
 
     var ability: Ability? {

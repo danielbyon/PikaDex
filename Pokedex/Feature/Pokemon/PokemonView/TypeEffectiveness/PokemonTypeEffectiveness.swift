@@ -12,12 +12,16 @@ public struct PokemonTypeEffectiveness: View {
 
     private let typeViewModels: [PokemonTypeEffectivenessViewModel]
 
-    @Environment(\.horizontalSizeClass) var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    private var numberOfColumns: Int { horizontalSizeClass == .regular ? 6 : 3 }
+    private var minimumColumnWidth: CGFloat { dynamicTypeSize.isAccessibilitySize ? 180 : 140 }
+    private var maximumColumnWidth: CGFloat { dynamicTypeSize.isAccessibilitySize ? 240 : 180 }
 
     public var body: some View {
-        LazyVGrid(columns: Array(repeating: .init(), count: numberOfColumns), spacing: 8.0) {
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: minimumColumnWidth, maximum: maximumColumnWidth), spacing: 8.0)],
+            spacing: 8.0
+        ) {
             ForEach(typeViewModels) { viewModel in
                 PokemonTypeEffectivenessCell(type: viewModel.type, value: viewModel.value)
             }

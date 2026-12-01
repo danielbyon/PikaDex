@@ -13,10 +13,16 @@ struct SelectNature: View {
     let onSelect: (Nature) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var minimumColumnWidth: CGFloat { dynamicTypeSize.isAccessibilitySize ? 220 : 160 }
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: Array(repeating: .init(spacing: 16.0), count: 2), spacing: 16.0) {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: minimumColumnWidth, maximum: 240), spacing: 16.0)],
+                spacing: 16.0
+            ) {
                 ForEach(Nature.all) { nature in
                     NatureCell(viewModel: .init(nature: nature))
                         .onTapGesture {

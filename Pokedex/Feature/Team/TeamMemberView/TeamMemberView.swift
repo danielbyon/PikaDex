@@ -10,8 +10,10 @@ import SwiftUI
 
 public struct TeamMemberView: View {
 
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ObservedObject var viewModel: TeamMemberViewModel
     @State private var isShowingEditMode = false
+    var continuity: ContentViewContinuityProbe? = nil
 
     public var body: some View {
         List {
@@ -58,13 +60,88 @@ public struct TeamMemberView: View {
                 HomeButton()
             }
             ToolbarItemGroup(placement: .primaryAction) {
-                NavigationLink("Edit") {
-                    TeamMemberEditor(viewModel: viewModel)
+                Button("Edit") {
+                    presentEditor()
                 }
             }
         }
+        .navigationDestination(isPresented: $isShowingEditMode) {
+            TeamMemberEditor(viewModel: viewModel, continuity: continuity)
+                .onAppear {
+                    continuity?.onTeamMemberEditorVisibility?(true)
+                }
+                .onDisappear {
+                    continuity?.onTeamMemberEditorVisibility?(false)
+                }
+        }
+        .onAppear {
+            reportContinuity()
+        }
+        .onChange(of: horizontalSizeClass) { _, _ in
+            reportContinuity()
+        }
+        .onChange(of: isShowingEditMode) { _, _ in
+            reportContinuity()
+        }
+        .onChange(of: viewModel.teamMember.nickname) { _, _ in
+            reportContinuity()
+        }
+        .onChange(of: viewModel.level) { _, _ in
+            reportContinuity()
+        }
     }
 
+    private func reportContinuity() {
+        continuity?.onTeamMemberSnapshot?(
+            TeamMemberContinuitySnapshot(
+                generation: continuity?.transitionGeneration() ?? 0,
+                horizontalSizeClass: horizontalSizeClass,
+                viewModelID: ObjectIdentifier(viewModel),
+                memberID: viewModel.teamMember.internalID,
+                game: viewModel.game,
+                pokemonName: viewModel.teamMember.pokemon,
+                formName: viewModel.teamMember.formName,
+                nickname: viewModel.teamMember.nickname,
+                level: viewModel.level,
+                isEditorPresented: isShowingEditMode
+            )
+        )
+        continuity?.onTeamMemberActionsReady?(
+            TeamMemberContinuityActions(
+                viewModel: viewModel,
+                presentEditor: presentEditor,
+                dismissEditor: dismissEditor
+            )
+        )
+    }
+
+    private func presentEditor() {
+        isShowingEditMode = true
+    }
+
+    private func dismissEditor() {
+        isShowingEditMode = false
+    }
+
+}
+
+struct TeamMemberContinuitySnapshot {
+    let generation: Int
+    let horizontalSizeClass: UserInterfaceSizeClass?
+    let viewModelID: ObjectIdentifier
+    let memberID: UUID
+    let game: Game
+    let pokemonName: String
+    let formName: String
+    let nickname: String
+    let level: Double
+    let isEditorPresented: Bool
+}
+
+struct TeamMemberContinuityActions {
+    let viewModel: TeamMemberViewModel
+    let presentEditor: () -> Void
+    let dismissEditor: () -> Void
 }
 
 #if DEBUG

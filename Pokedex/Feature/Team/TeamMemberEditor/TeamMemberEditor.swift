@@ -10,7 +10,9 @@ import SwiftUI
 
 struct TeamMemberEditor: View {
 
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ObservedObject var viewModel: TeamMemberViewModel
+    var continuity: ContentViewContinuityProbe? = nil
 
     var body: some View {
         Form {
@@ -245,6 +247,52 @@ struct TeamMemberEditor: View {
         }
         .listStyle(.grouped)
         .navigationTitle("Edit Team Member")
+        .onAppear {
+            reportContinuity()
+            continuity?.onTeamMemberEditorActionsReady?(
+                TeamMemberEditorContinuityActions(
+                    viewModel: viewModel,
+                    nickname: $viewModel.teamMember.nickname,
+                    level: Binding(
+                        get: { viewModel.level },
+                        set: { viewModel.level = $0 }
+                    ),
+                    ability: Binding(
+                        get: { viewModel.ability },
+                        set: { viewModel.ability = $0 }
+                    ),
+                    move1: Binding(
+                        get: { viewModel.move1 },
+                        set: { viewModel.move1 = $0 }
+                    )
+                )
+            )
+        }
+        .onChange(of: horizontalSizeClass) { _, _ in
+            reportContinuity()
+        }
+        .onChange(of: viewModel.teamMember.nickname) { _, _ in
+            reportContinuity()
+        }
+        .onChange(of: viewModel.level) { _, _ in
+            reportContinuity()
+        }
+    }
+
+    private func reportContinuity() {
+        continuity?.onTeamMemberEditorSnapshot?(
+            TeamMemberEditorContinuitySnapshot(
+                generation: continuity?.transitionGeneration() ?? 0,
+                horizontalSizeClass: horizontalSizeClass,
+                viewModelID: ObjectIdentifier(viewModel),
+                memberID: viewModel.teamMember.internalID,
+                game: viewModel.game,
+                pokemonName: viewModel.teamMember.pokemon,
+                formName: viewModel.teamMember.formName,
+                nickname: viewModel.teamMember.nickname,
+                level: viewModel.level
+            )
+        )
     }
 
     private func makeSelectMoveCell(number: Int) -> some View {
@@ -307,6 +355,28 @@ struct TeamMemberEditor: View {
         }
     }
 
+}
+
+/// Carries the editor's own bindings to a hosted continuity test.
+struct TeamMemberEditorContinuityActions {
+    let viewModel: TeamMemberViewModel
+    let nickname: Binding<String>
+    let level: Binding<Double>
+    let ability: Binding<Ability?>
+    let move1: Binding<Move?>
+}
+
+/// Captures edited values from the mounted editor and its current model owner.
+struct TeamMemberEditorContinuitySnapshot {
+    let generation: Int
+    let horizontalSizeClass: UserInterfaceSizeClass?
+    let viewModelID: ObjectIdentifier
+    let memberID: UUID
+    let game: Game
+    let pokemonName: String
+    let formName: String
+    let nickname: String
+    let level: Double
 }
 
 #if DEBUG

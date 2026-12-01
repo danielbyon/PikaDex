@@ -1,11 +1,12 @@
 import Combine
 import Foundation
 import Dependencies
-import PokedexCore
+@testable import PokedexCore
 import StoreKit
 import SwiftUI
 import UIKit
 import XCTest
+@testable import PokedexUI
 @testable import PikaDex
 
 @MainActor
@@ -89,6 +90,2119 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         }
 
         XCTAssertGreaterThan(storeClient.productRequestCount, 0)
+    }
+
+    func testContentViewPreservesOwnedNavigationAndSheetStateAcrossResizing() async throws {
+        let isolatedDefaults = IsolatedUserDefaults()
+        defer { isolatedDefaults.cleanUp() }
+        let settings = AppSettings(userDefaults: isolatedDefaults.defaults)
+        settings.currentGame = .shield
+        let purchaseHarness = PurchasedProductStateTestHarness()
+        defer { purchaseHarness.cleanUp() }
+        let persistenceStores = try PersistenceBootstrap.makeBundledCatalogForTesting()
+        let teamStore = DefaultTeamStore(storage: VolatileTeamStorage(), debounceInterval: 60)
+        let dependencyScope = AppDependencyScope(
+            storeClientReference: StoreClientReference(TestStoreClient())
+        )
+        let recorder = AdaptiveContinuityRecorder()
+        var didConfigureRoot = false
+        var didConfigurePokemonList = false
+        let pokemonFilter = PokemonFilter(
+            game: .shield,
+            pokedex: .galar,
+            sortBy: .name,
+            sortOrder: .descending
+        )
+
+        let continuity = ContentViewContinuityProbe(
+            transitionGeneration: { recorder.generation },
+            onGeometry: recorder.record,
+            onRootSnapshot: recorder.record,
+            onRootActionsReady: { actions in
+                guard !didConfigureRoot else { return }
+                didConfigureRoot = true
+                Task { @MainActor in
+                    await Task.yield()
+                    recorder.navigationStore = actions.navigationOwner
+                    recorder.sheetState = actions.sheetOwner
+                    actions.setNavigationPath([.tab(.pokemon)])
+                    actions.presentSheet(.settings)
+                }
+            },
+            onNavigationDestination: recorder.recordRouteIdentity,
+            onRootSheetVisibility: recorder.recordSheetVisibility,
+            onPokemonListSnapshot: recorder.record,
+            onPokemonListActionsReady: { actions in
+                if recorder.pokemonListViewModel == nil {
+                    recorder.pokemonListViewModel = actions.viewModel
+                }
+                guard !didConfigurePokemonList else { return }
+                didConfigurePokemonList = true
+                Task { @MainActor in
+                    await Task.yield()
+                    actions.setFilter(pokemonFilter)
+                    actions.setQuery("Pikachu")
+                    actions.selectCaughtTab()
+                }
+            },
+            pokemonListUserDefaults: isolatedDefaults.defaults
+        )
+        let rootView = dependencyScope.rootView(
+            appSettings: settings,
+            purchasedProductState: purchaseHarness.state,
+            teamStore: teamStore,
+            persistenceStores: persistenceStores
+        ) {
+            ContentView(continuity: continuity)
+        }
+        let compactSize = CGSize(width: 390, height: 844)
+        let hostedContent = try HostedContentView(rootView: rootView, size: compactSize)
+        let hostingController = hostedContent.hostingController
+        let window = hostedContent.window
+        let container = hostedContent.container
+        let widthConstraint = hostedContent.widthConstraint
+        let heightConstraint = hostedContent.heightConstraint
+        defer { hostedContent.remove() }
+
+        let initialRoot = recorder.expectRootSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            pathCount: 1,
+            sheet: .settings,
+            selectedGame: .shield
+        )
+        let initialRoute = recorder.expectRouteIdentity(generation: 0, identity: .tab(.pokemon))
+        let initialList = recorder.expectPokemonListSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            query: "Pikachu",
+            selectedTab: .caught,
+            filterGame: .shield,
+            filterPokedex: .galar,
+            sortBy: .name,
+            sortOrder: .descending
+        )
+        let initialSheet = recorder.expectSheetVisibility(true)
+        resize(
+            hostingController,
+            container: container,
+            widthConstraint: widthConstraint,
+            heightConstraint: heightConstraint,
+            to: compactSize,
+            sizeClass: .compact
+        )
+        let initialGeometry = recorder.expectGeometry(
+            generation: 0,
+            sizeClass: .compact,
+            size: mountedContentSize(in: hostingController)
+        )
+        await fulfillment(
+            of: [initialRoot, initialRoute, initialList, initialGeometry, initialSheet],
+            timeout: 5
+        )
+        assertMountedContentGeometry(
+            try XCTUnwrap(recorder.latestGeometry(for: 0)),
+            in: hostingController,
+            expectedSizeClass: .compact
+        )
+
+        let initialNavigationStore = try XCTUnwrap(recorder.navigationStore)
+        let initialSheetState = try XCTUnwrap(recorder.sheetState)
+        let initialPokemonListViewModel = try XCTUnwrap(recorder.pokemonListViewModel)
+        let initialNavigationID = ObjectIdentifier(initialNavigationStore)
+        let initialSheetID = ObjectIdentifier(initialSheetState)
+        let initialListID = ObjectIdentifier(initialPokemonListViewModel)
+        let initialRootGeometry = try XCTUnwrap(recorder.latestGeometry(for: 0))
+        let initialSettingsPresentation = try XCTUnwrap(
+            hostingController.presentedViewController,
+            "The hosted Settings sheet must have a UIKit presentation."
+        )
+        let initialSettingsPresentationID = ObjectIdentifier(initialSettingsPresentation)
+
+        recorder.generation = 1
+        let compactWidthRoot = recorder.expectRootSnapshot(
+            generation: 1,
+            sizeClass: .compact,
+            pathCount: 1,
+            sheet: .settings,
+            selectedGame: .shield
+        )
+        let compactWidthRoute = recorder.expectRouteIdentity(generation: 1, identity: .tab(.pokemon))
+        let compactWidthList = recorder.expectPokemonListSnapshot(
+            generation: 1,
+            sizeClass: .compact,
+            query: "Pikachu",
+            selectedTab: .caught,
+            filterGame: .shield,
+            filterPokedex: .galar,
+            sortBy: .name,
+            sortOrder: .descending,
+            isFilterPresented: false
+        )
+        resize(
+            hostingController,
+            container: container,
+            widthConstraint: widthConstraint,
+            heightConstraint: heightConstraint,
+            to: CGSize(width: 320, height: 844),
+            sizeClass: .compact
+        )
+        let compactWidthGeometry = recorder.expectGeometry(
+            generation: 1,
+            sizeClass: .compact,
+            size: mountedContentSize(in: hostingController)
+        )
+        await fulfillment(
+            of: [compactWidthRoot, compactWidthRoute, compactWidthList, compactWidthGeometry],
+            timeout: 5
+        )
+        assertMountedContentGeometry(
+            try XCTUnwrap(recorder.latestGeometry(for: 1)),
+            in: hostingController,
+            expectedSizeClass: .compact
+        )
+        let compactWidthRootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 1))
+        let compactWidthListSnapshot = try XCTUnwrap(recorder.latestPokemonListSnapshot(for: 1))
+        let compactWidthGeometrySnapshot = try XCTUnwrap(recorder.latestGeometry(for: 1))
+        XCTAssertEqual(compactWidthGeometrySnapshot.size.width, 320, accuracy: 1)
+        XCTAssertGreaterThan(abs(compactWidthGeometrySnapshot.size.width - initialRootGeometry.size.width), 1)
+        XCTAssertEqual(compactWidthGeometrySnapshot.size.height, initialRootGeometry.size.height, accuracy: 1)
+        XCTAssertEqual(compactWidthGeometrySnapshot.horizontalSizeClass, .compact)
+        XCTAssertEqual(compactWidthRootSnapshot.navigationStoreID, initialNavigationID)
+        XCTAssertEqual(compactWidthRootSnapshot.sheetStateID, initialSheetID)
+        XCTAssertEqual(compactWidthRootSnapshot.navigationPathCount, 1)
+        XCTAssertEqual(compactWidthRootSnapshot.presentedSheet, .settings)
+        XCTAssertTrue(compactWidthRootSnapshot.isSheetPresented)
+        XCTAssertEqual(compactWidthRootSnapshot.selectedGame, .shield)
+        XCTAssertEqual(compactWidthListSnapshot.viewModelID, initialListID)
+        XCTAssertEqual(compactWidthListSnapshot.query, "Pikachu")
+        XCTAssertEqual(compactWidthListSnapshot.selectedTab, .caught)
+        XCTAssertEqual(compactWidthListSnapshot.filter.game, .shield)
+        XCTAssertEqual(compactWidthListSnapshot.filter.pokedex, .galar)
+        XCTAssertEqual(compactWidthListSnapshot.filter.sortBy, .name)
+        XCTAssertEqual(compactWidthListSnapshot.filter.sortOrder, .descending)
+        XCTAssertFalse(compactWidthListSnapshot.isFilterPresented)
+        XCTAssertTrue(recorder.isRootSheetVisible)
+        let settingsPresentation = try XCTUnwrap(
+            hostingController.presentedViewController,
+            "The Settings sheet must remain presented after the compact width change."
+        )
+        XCTAssertEqual(ObjectIdentifier(settingsPresentation), initialSettingsPresentationID)
+        XCTAssertTrue(settingsPresentation.viewIfLoaded?.window === window)
+        attachHostedScreenshot(window, named: "Settings sheet compact 320pt", to: self)
+        attachHostedLayoutEvidence(
+            "host: \(CGSize(width: 320, height: 844))\nroot: size=\(compactWidthGeometrySnapshot.size), frame=\(compactWidthGeometrySnapshot.frame), horizontalSizeClass=\(String(describing: compactWidthGeometrySnapshot.horizontalSizeClass))",
+            named: "Compact width-only root geometry",
+            to: self
+        )
+
+        for (generation, size, sizeClass) in [
+            (2, CGSize(width: 1024, height: 768), UserInterfaceSizeClass.regular),
+            (3, compactSize, UserInterfaceSizeClass.compact)
+        ] {
+            recorder.generation = generation
+            let rootChanged = recorder.expectRootSnapshot(
+                generation: generation,
+                sizeClass: sizeClass,
+                pathCount: 1,
+                sheet: .settings,
+                selectedGame: .shield
+            )
+            let listChanged = recorder.expectPokemonListSnapshot(
+                generation: generation,
+                sizeClass: sizeClass,
+                query: "Pikachu",
+                selectedTab: .caught,
+                filterGame: .shield,
+                filterPokedex: .galar,
+                sortBy: .name,
+                sortOrder: .descending
+            )
+            resize(
+                hostingController,
+                container: container,
+                widthConstraint: widthConstraint,
+                heightConstraint: heightConstraint,
+                to: size,
+                sizeClass: sizeClass
+            )
+            let geometryChanged = recorder.expectGeometry(
+                generation: generation,
+                sizeClass: sizeClass,
+                size: mountedContentSize(in: hostingController)
+            )
+            await fulfillment(of: [rootChanged, listChanged, geometryChanged], timeout: 5)
+            assertMountedContentGeometry(
+                try XCTUnwrap(recorder.latestGeometry(for: generation)),
+                in: hostingController,
+                expectedSizeClass: sizeClass
+            )
+
+            let rootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: generation))
+            let listSnapshot = try XCTUnwrap(recorder.latestPokemonListSnapshot(for: generation))
+            XCTAssertEqual(rootSnapshot.navigationStoreID, initialNavigationID)
+            XCTAssertEqual(rootSnapshot.sheetStateID, initialSheetID)
+            XCTAssertEqual(rootSnapshot.navigationPathCount, 1)
+            XCTAssertEqual(rootSnapshot.presentedSheet, .settings)
+            XCTAssertTrue(rootSnapshot.isSheetPresented)
+            XCTAssertEqual(rootSnapshot.selectedGame, .shield)
+            XCTAssertEqual(listSnapshot.viewModelID, initialListID)
+            XCTAssertEqual(listSnapshot.query, "Pikachu")
+            XCTAssertEqual(listSnapshot.selectedTab, .caught)
+            XCTAssertEqual(listSnapshot.filter.game, .shield)
+            XCTAssertEqual(listSnapshot.filter.pokedex, .galar)
+            XCTAssertEqual(listSnapshot.filter.sortBy, .name)
+            XCTAssertEqual(listSnapshot.filter.sortOrder, .descending)
+            XCTAssertTrue(recorder.isRootSheetVisible)
+        }
+    }
+
+    func testRenderedTextFramesExcludeClippedOrHiddenAncestors() {
+        let root = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 80))
+        let container = UIView(frame: CGRect(x: 10, y: 10, width: 40, height: 30))
+        container.clipsToBounds = true
+        root.addSubview(container)
+
+        let label = UILabel(frame: CGRect(x: 0, y: 0, width: 80, height: 24))
+        label.text = "Teams"
+        container.addSubview(label)
+
+        XCTAssertTrue(
+            visibleRenderedTextFrames(matching: "Teams", in: root, coordinateSpace: root).isEmpty,
+            "A label extending beyond a clipping ancestor must not count as fully visible."
+        )
+
+        label.frame.size.width = 40
+        XCTAssertEqual(
+            visibleRenderedTextFrames(matching: "Teams", in: root, coordinateSpace: root),
+            [CGRect(x: 10, y: 10, width: 40, height: 24)]
+        )
+
+        let fullyVisibleMask = CALayer()
+        fullyVisibleMask.frame = container.bounds
+        fullyVisibleMask.backgroundColor = UIColor.black.cgColor
+        container.layer.mask = fullyVisibleMask
+        XCTAssertEqual(
+            visibleRenderedTextFrames(matching: "Teams", in: root, coordinateSpace: root),
+            [CGRect(x: 10, y: 10, width: 40, height: 24)],
+            "A full-bounds mask must not hide text that remains visible."
+        )
+        container.layer.mask = nil
+
+        container.alpha = 0.01
+        XCTAssertTrue(
+            visibleRenderedTextFrames(matching: "Teams", in: root, coordinateSpace: root).isEmpty,
+            "A transparent ancestor must not count as visible text."
+        )
+
+        container.alpha = 1
+        container.isHidden = true
+        XCTAssertTrue(
+            visibleRenderedTextFrames(matching: "Teams", in: root, coordinateSpace: root).isEmpty,
+            "A hidden ancestor must not count as visible text."
+        )
+    }
+
+    func testGeometryWaiterRejectsSnapshotWithStaleHeight() async {
+        let recorder = AdaptiveContinuityRecorder()
+        let expectedSize = CGSize(width: 320, height: 778)
+        let staleSize = CGSize(width: 320, height: 700)
+        let waiter = recorder.expectGeometry(
+            generation: 2,
+            sizeClass: .compact,
+            size: expectedSize
+        )
+        waiter.isInverted = true
+
+        recorder.record(
+            ContentViewGeometrySnapshot(
+                generation: 2,
+                size: staleSize,
+                frame: CGRect(origin: .zero, size: staleSize),
+                horizontalSizeClass: .compact
+            )
+        )
+
+        await fulfillment(of: [waiter], timeout: 0.05)
+    }
+
+    func testContentViewPreservesTeamMemberEditorValuesAcrossResizing() async throws {
+        func assertPaddedCellFitsViewport(
+            frame: CGRect,
+            size: CGSize,
+            viewportFrame: CGRect,
+            viewportWidth: CGFloat,
+            name: String
+        ) {
+            XCTAssertEqual(size.width, viewportWidth - 32, accuracy: 1, "\(name) should keep 16-point side padding.")
+            XCTAssertGreaterThanOrEqual(frame.minX, viewportFrame.minX, "\(name) should start inside the viewport.")
+            XCTAssertLessThanOrEqual(frame.maxX, viewportFrame.maxX, "\(name) should end inside the viewport.")
+            XCTAssertGreaterThanOrEqual(frame.minX - viewportFrame.minX, 15, "\(name) should keep its leading inset.")
+            XCTAssertGreaterThanOrEqual(viewportFrame.maxX - frame.maxX, 15, "\(name) should keep its trailing inset.")
+            XCTAssertGreaterThanOrEqual(size.height, 44, "\(name) should retain a 44-point hit target.")
+        }
+
+        let isolatedDefaults = IsolatedUserDefaults()
+        defer { isolatedDefaults.cleanUp() }
+        let settings = AppSettings(userDefaults: isolatedDefaults.defaults)
+        settings.currentGame = .sword
+        let purchaseHarness = PurchasedProductStateTestHarness()
+        defer { purchaseHarness.cleanUp() }
+        let persistenceStores = try PersistenceBootstrap.makeBundledCatalogForTesting()
+        let pikachuForm = try XCTUnwrap(
+            try persistenceStores.pokedex.fetch(
+                PokemonDetailForm.self,
+                filter: PokemonDetailFormFilter(
+                    pokemonName: "Pikachu",
+                    formName: "Pikachu",
+                    game: .sword
+                )
+            ).first,
+            "The bundled catalog must contain the Pikachu Sword form used by this editor test."
+        )
+        XCTAssertEqual(pikachuForm.pokemonName, "Pikachu")
+        XCTAssertEqual(pikachuForm.name, "Pikachu")
+        XCTAssertEqual(pikachuForm.game, .sword)
+        let editedAbility = try XCTUnwrap(pikachuForm.primaryAbility)
+        let editedMove = try XCTUnwrap(
+            try persistenceStores.pokedex.fetch(
+                Move.self,
+                filter: MoveFilter(game: .sword, query: .exact("Thunder Shock"))
+            ).first,
+            "The bundled catalog must contain the Pikachu move selected in the mounted editor."
+        )
+
+        let teamID = UUID(uuidString: "00000000-0000-0000-0000-000000000024")!
+        let memberID = UUID(uuidString: "00000000-0000-0000-0000-000000000241")!
+        let secondMemberID = UUID(uuidString: "00000000-0000-0000-0000-000000000242")!
+        let secondTeamID = UUID(uuidString: "00000000-0000-0000-0000-000000000025")!
+        let secondTeamMemberID = UUID(uuidString: "00000000-0000-0000-0000-000000000251")!
+        let thirdMemberID = UUID(uuidString: "00000000-0000-0000-0000-000000000252")!
+        let member = makeTeamMember(
+            form: pikachuForm,
+            id: memberID,
+            nickname: "Starting nickname",
+            level: 61
+        )
+        let secondMember = makeTeamMember(
+            form: pikachuForm,
+            id: secondMemberID,
+            nickname: "Second member",
+            level: 72
+        )
+        let team = Team(
+            name: "Continuity",
+            members: [member, secondMember],
+            internalID: teamID
+        )
+        let otherTeam = Team(
+            name: "Other team",
+            members: [
+                makeTeamMember(form: pikachuForm, id: secondTeamMemberID, nickname: "Third member", level: 54),
+                makeTeamMember(form: pikachuForm, id: thirdMemberID, nickname: "Fourth member", level: 63)
+            ],
+            internalID: secondTeamID
+        )
+        let teamStore = DefaultTeamStore(storage: VolatileTeamStorage(), debounceInterval: 60)
+        teamStore.setTeams([team, otherTeam], forGame: .sword)
+        let dependencyScope = AppDependencyScope(
+            storeClientReference: StoreClientReference(TestStoreClient())
+        )
+        let editedNickname = "Resized draft"
+        let editedLevel = 47.0
+        let recorder = AdaptiveContinuityRecorder()
+        var didConfigureRoot = false
+        var allowNavigationActions = true
+        var allowEditorBindingCapture = true
+        var editorBackActionExpectation: XCTestExpectation?
+        var openTeamAction: ((UUID) -> Void)?
+        var openMemberAction: ((UUID) -> Void)?
+        var presentEditorAction: (() -> Void)?
+        var dismissEditorAction: (() -> Void)?
+        var editorNicknameBinding: Binding<String>?
+        var editorLevelBinding: Binding<Double>?
+        var editorAbilityBinding: Binding<Ability?>?
+        var editorMoveBinding: Binding<Move?>?
+        var didCaptureTeamListOwner = false
+        var didCaptureTeamViewOwner = false
+        var didCaptureMemberOwner = false
+        var didCaptureEditorOwner = false
+        var didFulfillSavedEditedMember = false
+        let savedEditedMember = expectation(description: "Mounted editor selections publish to the isolated team store")
+        let teamStoreObservation = teamStore.teams.sink { teams in
+            let savedMember = teams[.sword]?
+                .first(where: { $0.internalID == teamID })?
+                .members.first(where: { $0.internalID == memberID })
+            if savedMember?.nickname == editedNickname
+                && savedMember?.level == Int(editedLevel)
+                && savedMember?.ability == editedAbility.name
+                && savedMember?.move1 == editedMove.name
+                && !didFulfillSavedEditedMember {
+                didFulfillSavedEditedMember = true
+                savedEditedMember.fulfill()
+            }
+        }
+        defer { teamStoreObservation.cancel() }
+
+        let continuity = ContentViewContinuityProbe(
+            transitionGeneration: { recorder.generation },
+            onGeometry: recorder.record,
+            onRootSnapshot: recorder.record,
+            onRootActionsReady: { actions in
+                guard !didConfigureRoot else { return }
+                didConfigureRoot = true
+                recorder.navigationStore = actions.navigationOwner
+                recorder.sheetState = actions.sheetOwner
+                actions.setNavigationPath([.tab(.teams)])
+            },
+            onNavigationDestination: recorder.recordRouteIdentity,
+            onTeamListSnapshot: recorder.record,
+            onTeamListActionsReady: { actions in
+                if !didCaptureTeamListOwner {
+                    didCaptureTeamListOwner = true
+                    recorder.teamListViewModel = actions.viewModel
+                }
+                if allowNavigationActions,
+                   actions.viewModel.sections.flatMap(\.teams).contains(where: { $0.team.internalID == teamID }) {
+                    openTeamAction = actions.openTeam
+                }
+            },
+            onTeamListCellGeometry: recorder.record,
+            onTeamViewSnapshot: recorder.record,
+            onTeamViewActionsReady: { actions in
+                if !didCaptureTeamViewOwner {
+                    didCaptureTeamViewOwner = true
+                    recorder.teamViewModel = actions.viewModel
+                }
+                if allowNavigationActions,
+                   actions.viewModel.members.contains(where: { $0.teamMember.internalID == memberID }) {
+                    openMemberAction = actions.openMember
+                }
+            },
+            onTeamViewCellGeometry: recorder.record,
+            onTeamMemberSnapshot: recorder.record,
+            onTeamMemberActionsReady: { actions in
+                if !didCaptureMemberOwner {
+                    didCaptureMemberOwner = true
+                    recorder.teamMemberViewModel = actions.viewModel
+                }
+                if allowNavigationActions {
+                    presentEditorAction = actions.presentEditor
+                    dismissEditorAction = actions.dismissEditor
+                } else if let backActionExpectation = editorBackActionExpectation,
+                          let currentSnapshot = recorder.latestTeamMemberSnapshot(for: recorder.generation),
+                          currentSnapshot.horizontalSizeClass == .compact,
+                          currentSnapshot.viewModelID == ObjectIdentifier(actions.viewModel) {
+                    dismissEditorAction = actions.dismissEditor
+                    backActionExpectation.fulfill()
+                    editorBackActionExpectation = nil
+                }
+            },
+            onTeamMemberEditorVisibility: recorder.recordTeamMemberEditorVisibility,
+            onTeamMemberEditorSnapshot: recorder.record,
+            onTeamMemberEditorActionsReady: { actions in
+                if !didCaptureEditorOwner {
+                    didCaptureEditorOwner = true
+                    recorder.teamMemberEditorViewModel = actions.viewModel
+                }
+                guard allowEditorBindingCapture, editorNicknameBinding == nil else { return }
+                editorNicknameBinding = actions.nickname
+                editorLevelBinding = actions.level
+                editorAbilityBinding = actions.ability
+                editorMoveBinding = actions.move1
+            }
+        )
+        let rootView = dependencyScope.rootView(
+            appSettings: settings,
+            purchasedProductState: purchaseHarness.state,
+            teamStore: teamStore,
+            persistenceStores: persistenceStores
+        ) {
+            ContentView(continuity: continuity)
+        }
+        let compactSize = CGSize(width: 320, height: 844)
+        let hostedContent = try HostedContentView(rootView: rootView, size: compactSize)
+        let hostingController = hostedContent.hostingController
+        let window = hostedContent.window
+        let container = hostedContent.container
+        let widthConstraint = hostedContent.widthConstraint
+        let heightConstraint = hostedContent.heightConstraint
+        defer { hostedContent.remove() }
+
+        let teamListRoot = recorder.expectRootSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            pathCount: 1,
+            sheet: nil,
+            selectedGame: .sword
+        )
+        let visibleTeamList = recorder.expectTeamListSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            game: .sword,
+            teamID: teamID
+        )
+        let visibleTeamCell = recorder.expectTeamListCellGeometry(
+            generation: 0,
+            sizeClass: .compact,
+            teamID: teamID
+        )
+        resize(
+            hostingController,
+            container: container,
+            widthConstraint: widthConstraint,
+            heightConstraint: heightConstraint,
+            to: compactSize,
+            sizeClass: .compact
+        )
+        let initialGeometryObservation = recorder.expectGeometry(
+            generation: 0,
+            sizeClass: .compact,
+            size: mountedContentSize(in: hostingController)
+        )
+        await fulfillment(
+            of: [teamListRoot, visibleTeamList, visibleTeamCell, initialGeometryObservation],
+            timeout: 10
+        )
+        assertMountedContentGeometry(
+            try XCTUnwrap(recorder.latestGeometry(for: 0)),
+            in: hostingController,
+            expectedSizeClass: .compact
+        )
+        guard await waitForHostedAnimationsToSettle(in: hostingController.view) else {
+            XCTFail("The TeamList push did not settle before its compact geometry was captured.")
+            return
+        }
+        let narrowTeamCell = try XCTUnwrap(recorder.latestTeamListCellGeometry(for: 0, teamID: teamID))
+        let narrowRootGeometry = try XCTUnwrap(recorder.latestGeometry(for: 0))
+        let initialMountedRootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 0))
+        let initialNavigationStoreID = initialMountedRootSnapshot.navigationStoreID
+        let initialSheetStateID = initialMountedRootSnapshot.sheetStateID
+        XCTAssertEqual(narrowRootGeometry.size.width, compactSize.width, accuracy: 1)
+        XCTAssertGreaterThan(narrowRootGeometry.size.height, 0)
+        XCTAssertEqual(narrowRootGeometry.frame.size, narrowRootGeometry.size)
+        XCTAssertEqual(narrowRootGeometry.horizontalSizeClass, .compact)
+        XCTAssertGreaterThanOrEqual(narrowTeamCell.frame.minY, narrowRootGeometry.frame.minY)
+        XCTAssertLessThanOrEqual(narrowTeamCell.frame.maxY, narrowRootGeometry.frame.maxY)
+        assertPaddedCellFitsViewport(
+            frame: narrowTeamCell.frame,
+            size: narrowTeamCell.size,
+            viewportFrame: narrowRootGeometry.frame,
+            viewportWidth: compactSize.width,
+            name: "TeamList cell at 320 points"
+        )
+        let hostingView = try XCTUnwrap(hostingController.view)
+        let hostingSafeAreaFrame = hostingView.safeAreaLayoutGuide.layoutFrame
+        let hostingSafeAreaFrameInWindow = hostingView.convert(hostingSafeAreaFrame, to: window)
+        XCTAssertEqual(narrowRootGeometry.frame.minX, hostingSafeAreaFrameInWindow.minX, accuracy: 1)
+        XCTAssertEqual(narrowRootGeometry.frame.minY, hostingSafeAreaFrameInWindow.minY, accuracy: 1)
+        XCTAssertEqual(narrowRootGeometry.frame.width, hostingSafeAreaFrameInWindow.width, accuracy: 1)
+        XCTAssertEqual(narrowRootGeometry.frame.height, hostingSafeAreaFrameInWindow.height, accuracy: 1)
+
+        let navigationTitleFrame = try XCTUnwrap(
+            visibleRenderedTextFrames(
+                matching: "Teams",
+                in: hostingView,
+                coordinateSpace: hostingView
+            ).max(by: { $0.maxY < $1.maxY })
+        )
+        // The root snapshot maps TeamList's global frame into the host's safe-area coordinates.
+        let teamCellFrameInHostingView = narrowTeamCell.frame.offsetBy(
+            dx: hostingSafeAreaFrame.minX - narrowRootGeometry.frame.minX,
+            dy: hostingSafeAreaFrame.minY - narrowRootGeometry.frame.minY
+        )
+        XCTAssertLessThanOrEqual(
+            navigationTitleFrame.maxY,
+            teamCellFrameInHostingView.minY + 1,
+            "The compact TeamList navigation title must clear the first rendered team card."
+        )
+        attachHostedScreenshot(hostingController.view, named: "TeamList compact 320pt", to: self)
+        XCTAssertTrue(recorder.navigationDestinationIdentities.contains(.tab(.teams)))
+
+        let teamDestination = recorder.expectRootSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            pathCount: 2,
+            sheet: nil,
+            selectedGame: .sword
+        )
+        let visibleTeam = recorder.expectTeamViewSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            game: .sword,
+            teamID: teamID,
+            memberID: memberID
+        )
+        do {
+            let openTeam = try XCTUnwrap(openTeamAction)
+            openTeamAction = nil
+            openTeam(teamID)
+        }
+        await fulfillment(of: [teamDestination, visibleTeam], timeout: 10)
+        let visibleMemberCell = recorder.expectTeamViewCellGeometry(
+            generation: 0,
+            sizeClass: .compact,
+            memberID: memberID
+        )
+        await fulfillment(of: [visibleMemberCell], timeout: 5)
+        guard await waitForHostedAnimationsToSettle(in: hostingController.view) else {
+            XCTFail("The TeamView push did not settle before its compact geometry was captured.")
+            return
+        }
+        attachHostedScreenshot(hostingController.view, named: "TeamView compact 320pt", to: self)
+        let mountedTeamViewModelID = ObjectIdentifier(try XCTUnwrap(recorder.teamViewModel))
+        let mountedMemberPokemonFormName = (recorder.teamViewModel as? TeamViewModel)?
+            .members.first(where: { $0.teamMember.internalID == memberID })?
+            .pokemonForm.name
+        XCTAssertEqual(mountedMemberPokemonFormName, "Pikachu")
+        XCTAssertTrue(recorder.navigationDestinationIdentities.contains(
+            .team(game: .sword, teamID: teamID, viewModelID: mountedTeamViewModelID)
+        ))
+        let narrowMemberCell = try XCTUnwrap(recorder.latestTeamViewCellGeometry(for: 0, memberID: memberID))
+        XCTAssertGreaterThanOrEqual(narrowMemberCell.frame.minY, narrowRootGeometry.frame.minY)
+        XCTAssertLessThanOrEqual(narrowMemberCell.frame.maxY, narrowRootGeometry.frame.maxY)
+        assertPaddedCellFitsViewport(
+            frame: narrowMemberCell.frame,
+            size: narrowMemberCell.size,
+            viewportFrame: narrowRootGeometry.frame,
+            viewportWidth: compactSize.width,
+            name: "TeamView member cell at 320 points"
+        )
+        attachHostedLayoutEvidence(
+            """
+            host: \(compactSize)
+            dynamicType: \(hostingController.view.traitCollection.preferredContentSizeCategory.rawValue)
+            root: size=\(narrowRootGeometry.size), frame=\(narrowRootGeometry.frame), horizontalSizeClass=\(String(describing: narrowRootGeometry.horizontalSizeClass))
+            UIKit safe area: local=\(hostingSafeAreaFrame), window=\(hostingSafeAreaFrameInWindow)
+            TeamList cell: size=\(narrowTeamCell.size), frame=\(narrowTeamCell.frame)
+            TeamView member cell: size=\(narrowMemberCell.size), frame=\(narrowMemberCell.frame)
+            """,
+            named: "320-point team layout measurements",
+            to: self
+        )
+        let memberDestination = recorder.expectRootSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            pathCount: 3,
+            sheet: nil,
+            selectedGame: .sword
+        )
+        let visibleMember = recorder.expectTeamMemberSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            memberID: memberID,
+            game: .sword,
+            nickname: "Starting nickname",
+            level: 61,
+            isEditorPresented: false
+        )
+        do {
+            let openMember = try XCTUnwrap(openMemberAction)
+            openMemberAction = nil
+            openMember(memberID)
+        }
+        await fulfillment(of: [memberDestination, visibleMember], timeout: 10)
+        guard await waitForHostedAnimationsToSettle(in: hostingController.view) else {
+            XCTFail("The TeamMemberView push did not settle before Edit was activated.")
+            return
+        }
+        let mountedMemberViewModelID = ObjectIdentifier(try XCTUnwrap(recorder.teamMemberViewModel))
+        XCTAssertTrue(recorder.navigationDestinationIdentities.contains(
+            .teamMember(
+                game: .sword,
+                teamID: teamID,
+                memberID: memberID,
+                viewModelID: mountedMemberViewModelID
+            )
+        ))
+        attachHostedScreenshot(hostingController.view, named: "TeamMemberView before Edit", to: self)
+
+        let editorPresented = recorder.expectTeamMemberEditorVisibility(true)
+        let presentedMember = recorder.expectTeamMemberSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            memberID: memberID,
+            game: .sword,
+            nickname: "Starting nickname",
+            level: 61,
+            isEditorPresented: true
+        )
+        do {
+            let presentEditor = try XCTUnwrap(presentEditorAction)
+            presentEditorAction = nil
+            presentEditor()
+        }
+        await fulfillment(of: [editorPresented, presentedMember], timeout: 10)
+        do {
+            let nicknameBinding = try XCTUnwrap(editorNicknameBinding)
+            let levelBinding = try XCTUnwrap(editorLevelBinding)
+            let abilityBinding = try XCTUnwrap(editorAbilityBinding)
+            let moveBinding = try XCTUnwrap(editorMoveBinding)
+            allowEditorBindingCapture = false
+            nicknameBinding.wrappedValue = editedNickname
+            levelBinding.wrappedValue = editedLevel
+            abilityBinding.wrappedValue = editedAbility
+            moveBinding.wrappedValue = editedMove
+        }
+        editorNicknameBinding = nil
+        editorLevelBinding = nil
+        editorAbilityBinding = nil
+        editorMoveBinding = nil
+
+        let editedMember = recorder.expectTeamMemberSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            memberID: memberID,
+            game: .sword,
+            nickname: editedNickname,
+            level: editedLevel,
+            isEditorPresented: true
+        )
+        let editedEditor = recorder.expectTeamMemberEditorSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            memberID: memberID,
+            game: .sword,
+            nickname: editedNickname,
+            level: editedLevel
+        )
+        await fulfillment(of: [editedMember, editedEditor, savedEditedMember], timeout: 10)
+        XCTAssertEqual(
+            (recorder.teamMemberViewModel as? TeamMemberViewModel)?.ability?.name,
+            editedAbility.name
+        )
+        XCTAssertEqual((recorder.teamMemberViewModel as? TeamMemberViewModel)?.move1?.name, editedMove.name)
+
+        let editorDismissedBeforeResize = recorder.expectTeamMemberEditorVisibility(false)
+        let memberAfterEditorBack = recorder.expectTeamMemberSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            memberID: memberID,
+            game: .sword,
+            nickname: editedNickname,
+            level: editedLevel,
+            isEditorPresented: false
+        )
+        do {
+            let dismissEditor = try XCTUnwrap(dismissEditorAction)
+            dismissEditorAction = nil
+            dismissEditor()
+        }
+        await fulfillment(of: [editorDismissedBeforeResize, memberAfterEditorBack], timeout: 10)
+
+        let editorReopened = recorder.expectTeamMemberEditorVisibility(true)
+        let memberAfterEdit = recorder.expectTeamMemberSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            memberID: memberID,
+            game: .sword,
+            nickname: editedNickname,
+            level: editedLevel,
+            isEditorPresented: true
+        )
+        do {
+            let presentEditor = try XCTUnwrap(presentEditorAction)
+            presentEditorAction = nil
+            presentEditor()
+        }
+        await fulfillment(of: [editorReopened, memberAfterEdit], timeout: 10)
+
+        allowNavigationActions = false
+        openTeamAction = nil
+        openMemberAction = nil
+        presentEditorAction = nil
+        dismissEditorAction = nil
+        editorNicknameBinding = nil
+        editorLevelBinding = nil
+        editorAbilityBinding = nil
+        editorMoveBinding = nil
+
+        let initialRoot = recorder.expectRootSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            pathCount: 3,
+            sheet: nil,
+            selectedGame: .sword
+        )
+        let initialTeamList = recorder.expectTeamListSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            game: .sword,
+            teamID: teamID
+        )
+        let initialTeamView = recorder.expectTeamViewSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            game: .sword,
+            teamID: teamID,
+            memberID: memberID
+        )
+        let initialMember = recorder.expectTeamMemberSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            memberID: memberID,
+            game: .sword,
+            nickname: editedNickname,
+            level: editedLevel,
+            isEditorPresented: true
+        )
+        let initialEditor = recorder.expectTeamMemberEditorSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            memberID: memberID,
+            game: .sword,
+            nickname: editedNickname,
+            level: editedLevel
+        )
+        let initialTeamCell = recorder.expectTeamListCellGeometry(
+            generation: 0,
+            sizeClass: .compact,
+            teamID: teamID
+        )
+        let initialMemberCell = recorder.expectTeamViewCellGeometry(
+            generation: 0,
+            sizeClass: .compact,
+            memberID: memberID
+        )
+        let editorVisible = recorder.expectTeamMemberEditorVisibility(true)
+        resize(
+            hostingController,
+            container: container,
+            widthConstraint: widthConstraint,
+            heightConstraint: heightConstraint,
+            to: compactSize,
+            sizeClass: .compact
+        )
+        let initialGeometry = recorder.expectGeometry(
+            generation: 0,
+            sizeClass: .compact,
+            size: mountedContentSize(in: hostingController)
+        )
+        await fulfillment(
+            of: [
+                initialRoot,
+                initialTeamList,
+                initialTeamView,
+                initialMember,
+                initialEditor,
+                initialGeometry,
+                initialTeamCell,
+                initialMemberCell,
+                editorVisible
+            ],
+            timeout: 10
+        )
+        assertMountedContentGeometry(
+            try XCTUnwrap(recorder.latestGeometry(for: 0)),
+            in: hostingController,
+            expectedSizeClass: .compact
+        )
+
+        let initialRootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 0))
+        let initialTeamListSnapshot = try XCTUnwrap(recorder.latestTeamListSnapshot(for: 0))
+        let initialTeamViewSnapshot = try XCTUnwrap(recorder.latestTeamViewSnapshot(for: 0))
+        let initialMemberSnapshot = try XCTUnwrap(recorder.latestTeamMemberSnapshot(for: 0))
+        let initialEditorSnapshot = try XCTUnwrap(recorder.latestTeamMemberEditorSnapshot(for: 0))
+        let initialRootGeometry = try XCTUnwrap(recorder.latestGeometry(for: 0))
+        let initialTeamCellSnapshot = try XCTUnwrap(recorder.latestTeamListCellGeometry(for: 0, teamID: teamID))
+        let initialMemberCellSnapshot = try XCTUnwrap(recorder.latestTeamViewCellGeometry(for: 0, memberID: memberID))
+        let initialNavigationID = initialRootSnapshot.navigationStoreID
+        let initialSheetID = initialRootSnapshot.sheetStateID
+        let initialTeamListID = initialTeamListSnapshot.viewModelID
+        let initialTeamViewID = initialTeamViewSnapshot.viewModelID
+        let initialViewModelID = initialMemberSnapshot.viewModelID
+        XCTAssertEqual(initialRootSnapshot.navigationPathCount, 3)
+        XCTAssertTrue(recorder.navigationDestinationIdentities.contains(.tab(.teams)))
+        XCTAssertTrue(recorder.navigationDestinationIdentities.contains(
+            .team(game: .sword, teamID: teamID, viewModelID: initialTeamViewID)
+        ))
+        XCTAssertTrue(recorder.navigationDestinationIdentities.contains(
+            .teamMember(
+                game: .sword,
+                teamID: teamID,
+                memberID: memberID,
+                viewModelID: initialViewModelID
+            )
+        ))
+        XCTAssertEqual(initialTeamListSnapshot.teamIDs.count, 2)
+        XCTAssertEqual(initialTeamViewSnapshot.teamID, teamID)
+        XCTAssertEqual(initialTeamViewSnapshot.memberIDs.count, 2)
+        XCTAssertEqual(initialEditorSnapshot.viewModelID, initialViewModelID)
+        XCTAssertTrue(recorder.isTeamMemberEditorVisible)
+        XCTAssertEqual(initialTeamCellSnapshot.viewModelID, initialTeamListID)
+        XCTAssertEqual(initialTeamCellSnapshot.game, .sword)
+        XCTAssertEqual(initialTeamCellSnapshot.teamID, teamID)
+        XCTAssertEqual(initialMemberCellSnapshot.viewModelID, initialTeamViewID)
+        XCTAssertEqual(initialMemberCellSnapshot.game, .sword)
+        XCTAssertEqual(initialMemberCellSnapshot.teamID, teamID)
+        XCTAssertEqual(initialMemberCellSnapshot.memberID, memberID)
+        XCTAssertGreaterThanOrEqual(initialTeamCellSnapshot.size.height, 44)
+        XCTAssertGreaterThanOrEqual(initialMemberCellSnapshot.size.height, 44)
+        XCTAssertGreaterThanOrEqual(initialTeamCellSnapshot.frame.minX, 0)
+        XCTAssertLessThanOrEqual(initialTeamCellSnapshot.frame.maxX, compactSize.width)
+        XCTAssertGreaterThanOrEqual(initialMemberCellSnapshot.frame.minX, 0)
+        XCTAssertLessThanOrEqual(initialMemberCellSnapshot.frame.maxX, compactSize.width)
+        XCTAssertNotNil(recorder.teamListViewModel)
+        XCTAssertNotNil(recorder.teamViewModel)
+        XCTAssertNotNil(recorder.teamMemberViewModel)
+        XCTAssertNotNil(recorder.teamMemberEditorViewModel)
+
+        for (generation, size, sizeClass) in [
+            (1, CGSize(width: 1024, height: 768), UserInterfaceSizeClass.regular),
+            (2, compactSize, UserInterfaceSizeClass.compact)
+        ] {
+            recorder.generation = generation
+            let memberRouteIdentity = ContentViewRouteIdentity.teamMember(
+                game: .sword,
+                teamID: teamID,
+                memberID: memberID,
+                viewModelID: initialViewModelID
+            )
+            let memberRouteIdentityChanged = recorder.expectRouteIdentity(
+                generation: generation,
+                identity: memberRouteIdentity
+            )
+            let rootChanged = recorder.expectRootSnapshot(
+                generation: generation,
+                sizeClass: sizeClass,
+                pathCount: 3,
+                sheet: nil,
+                selectedGame: .sword
+            )
+            let memberChanged = recorder.expectTeamMemberSnapshot(
+                generation: generation,
+                sizeClass: sizeClass,
+                memberID: memberID,
+                game: .sword,
+                nickname: editedNickname,
+                level: editedLevel,
+                isEditorPresented: true
+            )
+            let editorChanged = recorder.expectTeamMemberEditorSnapshot(
+                generation: generation,
+                sizeClass: sizeClass,
+                memberID: memberID,
+                game: .sword,
+                nickname: editedNickname,
+                level: editedLevel
+            )
+            XCTAssertNil(dismissEditorAction, "An editor action from before resizing must not be retained.")
+            var transitionExpectations = [
+                rootChanged,
+                memberChanged,
+                editorChanged,
+                memberRouteIdentityChanged
+            ]
+            if generation == 2 {
+                let freshBackAction = expectation(
+                    description: "The resized TeamMemberView publishes its current Back action"
+                )
+                editorBackActionExpectation = freshBackAction
+                transitionExpectations.append(freshBackAction)
+            }
+            resize(
+                hostingController,
+                container: container,
+                widthConstraint: widthConstraint,
+                heightConstraint: heightConstraint,
+                to: size,
+                sizeClass: sizeClass
+            )
+            let geometryChanged = recorder.expectGeometry(
+                generation: generation,
+                sizeClass: sizeClass,
+                size: mountedContentSize(in: hostingController)
+            )
+            transitionExpectations.append(geometryChanged)
+            await fulfillment(of: transitionExpectations, timeout: 10)
+            assertMountedContentGeometry(
+                try XCTUnwrap(recorder.latestGeometry(for: generation)),
+                in: hostingController,
+                expectedSizeClass: sizeClass
+            )
+            XCTAssertNil(openTeamAction)
+            XCTAssertNil(openMemberAction)
+            XCTAssertNil(presentEditorAction)
+            if generation == 1 {
+                XCTAssertNil(dismissEditorAction)
+            } else {
+                XCTAssertNotNil(dismissEditorAction, "The final mounted editor should publish a fresh Back action.")
+            }
+            XCTAssertNil(editorNicknameBinding)
+            XCTAssertNil(editorLevelBinding)
+            XCTAssertNil(editorAbilityBinding)
+            XCTAssertNil(editorMoveBinding)
+
+            let rootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: generation))
+            let memberSnapshot = try XCTUnwrap(recorder.latestTeamMemberSnapshot(for: generation))
+            let editorSnapshot = try XCTUnwrap(recorder.latestTeamMemberEditorSnapshot(for: generation))
+            XCTAssertEqual(rootSnapshot.navigationStoreID, initialNavigationID)
+            XCTAssertEqual(rootSnapshot.sheetStateID, initialSheetID)
+            XCTAssertEqual(rootSnapshot.navigationPathCount, 3)
+            XCTAssertEqual(rootSnapshot.selectedGame, .sword)
+            XCTAssertEqual(ObjectIdentifier(try XCTUnwrap(recorder.teamListViewModel)), initialTeamListID)
+            XCTAssertEqual(ObjectIdentifier(try XCTUnwrap(recorder.teamViewModel)), initialTeamViewID)
+            XCTAssertEqual(memberSnapshot.viewModelID, initialViewModelID)
+            XCTAssertEqual(memberSnapshot.memberID, memberID)
+            XCTAssertEqual(memberSnapshot.game, .sword)
+            XCTAssertEqual(memberSnapshot.pokemonName, "Pikachu")
+            XCTAssertEqual(memberSnapshot.formName, "Pikachu")
+            XCTAssertEqual(memberSnapshot.nickname, editedNickname)
+            XCTAssertEqual(memberSnapshot.level, editedLevel)
+            XCTAssertTrue(memberSnapshot.isEditorPresented)
+            XCTAssertEqual(
+                (recorder.teamMemberViewModel as? TeamMemberViewModel)?.ability?.name,
+                editedAbility.name
+            )
+            XCTAssertEqual(
+                (recorder.teamMemberViewModel as? TeamMemberViewModel)?.move1?.name,
+                editedMove.name
+            )
+            XCTAssertEqual(editorSnapshot.viewModelID, initialViewModelID)
+            XCTAssertEqual(editorSnapshot.memberID, memberID)
+            XCTAssertEqual(editorSnapshot.nickname, editedNickname)
+            XCTAssertEqual(editorSnapshot.level, editedLevel)
+            XCTAssertTrue(recorder.isTeamMemberEditorVisible)
+            XCTAssertEqual(ObjectIdentifier(try XCTUnwrap(recorder.teamMemberViewModel)), initialViewModelID)
+            XCTAssertEqual(ObjectIdentifier(try XCTUnwrap(recorder.teamMemberEditorViewModel)), initialViewModelID)
+            let geometry = try XCTUnwrap(recorder.latestGeometry(for: generation))
+            XCTAssertEqual(geometry.size.width, size.width, accuracy: 1)
+            XCTAssertGreaterThan(geometry.size.height, 0)
+            XCTAssertEqual(geometry.frame.size, geometry.size)
+            XCTAssertEqual(geometry.horizontalSizeClass, sizeClass)
+            if generation == 1 {
+                XCTAssertGreaterThan(abs(geometry.size.height - initialRootGeometry.size.height), 1)
+            }
+            if generation == 2 {
+                XCTAssertEqual(geometry.size, narrowRootGeometry.size)
+            }
+            attachHostedLayoutEvidence(
+                "host: \(size)\ndynamicType: \(hostingController.view.traitCollection.preferredContentSizeCategory.rawValue)\nroot: size=\(geometry.size), frame=\(geometry.frame), horizontalSizeClass=\(String(describing: geometry.horizontalSizeClass))",
+                named: "Team editor transition \(generation) geometry",
+                to: self
+            )
+        }
+
+        recorder.generation = 3
+        let editorDismissed = recorder.expectTeamMemberEditorVisibility(false)
+        let memberAfterResizeBack = recorder.expectTeamMemberSnapshot(
+            generation: 3,
+            sizeClass: .compact,
+            memberID: memberID,
+            game: .sword,
+            nickname: editedNickname,
+            level: editedLevel,
+            isEditorPresented: false
+        )
+        let dismissEditorAfterResize = try XCTUnwrap(dismissEditorAction)
+        dismissEditorAction = nil
+        dismissEditorAfterResize()
+        await fulfillment(of: [editorDismissed, memberAfterResizeBack], timeout: 5)
+        let memberAfterBackSnapshot = try XCTUnwrap(recorder.latestTeamMemberSnapshot(for: 3))
+        let mountedNavigationStore = try XCTUnwrap(recorder.navigationStore as? NavigationStore)
+        XCTAssertEqual(mountedNavigationStore.path.count, 3)
+        XCTAssertEqual(memberAfterBackSnapshot.viewModelID, initialViewModelID)
+        XCTAssertEqual(memberAfterBackSnapshot.memberID, memberID)
+        XCTAssertEqual(memberAfterBackSnapshot.nickname, editedNickname)
+        XCTAssertEqual(memberAfterBackSnapshot.level, editedLevel)
+        XCTAssertFalse(memberAfterBackSnapshot.isEditorPresented)
+        XCTAssertEqual((recorder.teamMemberViewModel as? TeamMemberViewModel)?.ability?.name, editedAbility.name)
+        XCTAssertEqual((recorder.teamMemberViewModel as? TeamMemberViewModel)?.move1?.name, editedMove.name)
+        XCTAssertTrue(recorder.navigationDestinationIdentities.contains(
+            .teamMember(
+                game: .sword,
+                teamID: teamID,
+                memberID: memberID,
+                viewModelID: initialViewModelID
+            )
+        ))
+
+        recorder.generation = 4
+        let teamViewRestored = recorder.expectTeamViewSnapshot(
+            generation: 4,
+            sizeClass: .compact,
+            game: .sword,
+            teamID: teamID,
+            memberID: memberID
+        )
+        let teamViewRoot = recorder.expectRootSnapshot(
+            generation: 4,
+            sizeClass: .compact,
+            pathCount: 2,
+            sheet: nil,
+            selectedGame: .sword
+        )
+        let teamViewRouteIdentityChanged = recorder.expectRouteIdentity(
+            generation: 4,
+            identity: .team(game: .sword, teamID: teamID, viewModelID: initialTeamViewID)
+        )
+        let restoredTeamViewCell = recorder.expectTeamViewCellGeometry(
+            generation: 4,
+            sizeClass: .compact,
+            memberID: memberID
+        )
+        withAnimation {
+            mountedNavigationStore.path.removeLast()
+        }
+        await fulfillment(
+            of: [teamViewRestored, teamViewRoot, teamViewRouteIdentityChanged, restoredTeamViewCell],
+            timeout: 5
+        )
+        guard await waitForHostedAnimationsToSettle(in: hostingController.view) else {
+            XCTFail("The TeamView return did not settle before its narrow layout was measured.")
+            return
+        }
+        XCTAssertEqual(mountedNavigationStore.path.count, 2)
+        let restoredTeamView = try XCTUnwrap(recorder.latestTeamViewSnapshot(for: 4))
+        XCTAssertEqual(restoredTeamView.viewModelID, initialTeamViewID)
+        XCTAssertEqual(restoredTeamView.game, .sword)
+        XCTAssertEqual(restoredTeamView.teamID, teamID)
+        XCTAssertTrue(restoredTeamView.memberIDs.contains(memberID))
+        let restoredTeamViewCellAt320 = try XCTUnwrap(
+            recorder.latestTeamViewCellGeometry(for: 4, memberID: memberID)
+        )
+        XCTAssertEqual(restoredTeamViewCellAt320.viewModelID, initialTeamViewID)
+        assertPaddedCellFitsViewport(
+            frame: restoredTeamViewCellAt320.frame,
+            size: restoredTeamViewCellAt320.size,
+            viewportFrame: narrowRootGeometry.frame,
+            viewportWidth: compactSize.width,
+            name: "Restored TeamView member cell at 320 points"
+        )
+
+        let narrowTeamViewSize = CGSize(width: 300, height: 844)
+        recorder.generation = 5
+        let narrowTeamViewRoot = recorder.expectRootSnapshot(
+            generation: 5,
+            sizeClass: .compact,
+            pathCount: 2,
+            sheet: nil,
+            selectedGame: .sword
+        )
+        let narrowTeamViewCell = recorder.expectTeamViewCellGeometry(
+            generation: 5,
+            sizeClass: .compact,
+            memberID: memberID
+        )
+        let narrowTeamViewRoute = recorder.expectRouteIdentity(
+            generation: 5,
+            identity: .team(game: .sword, teamID: teamID, viewModelID: initialTeamViewID)
+        )
+        resize(
+            hostingController,
+            container: container,
+            widthConstraint: widthConstraint,
+            heightConstraint: heightConstraint,
+            to: narrowTeamViewSize,
+            sizeClass: .compact
+        )
+        let narrowTeamViewGeometry = recorder.expectGeometry(
+            generation: 5,
+            sizeClass: .compact,
+            size: mountedContentSize(in: hostingController)
+        )
+        await fulfillment(
+            of: [narrowTeamViewRoot, narrowTeamViewGeometry, narrowTeamViewCell, narrowTeamViewRoute],
+            timeout: 10
+        )
+        let narrowTeamViewGeometrySnapshot = try XCTUnwrap(recorder.latestGeometry(for: 5))
+        assertMountedContentGeometry(
+            narrowTeamViewGeometrySnapshot,
+            in: hostingController,
+            expectedSizeClass: .compact
+        )
+        let narrowTeamViewSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 5))
+        XCTAssertEqual(narrowTeamViewSnapshot.navigationStoreID, initialNavigationStoreID)
+        XCTAssertEqual(narrowTeamViewSnapshot.sheetStateID, initialSheetStateID)
+        XCTAssertEqual(narrowTeamViewSnapshot.navigationPathCount, 2)
+        let renderedTeamViewCellAt300 = try XCTUnwrap(
+            recorder.latestTeamViewCellGeometry(for: 5, memberID: memberID)
+        )
+        XCTAssertEqual(renderedTeamViewCellAt300.viewModelID, initialTeamViewID)
+        let teamViewSafeAreaAt300 = hostingView.safeAreaLayoutGuide.layoutFrame
+        let teamViewSafeAreaInWindowAt300 = hostingView.convert(teamViewSafeAreaAt300, to: window)
+        XCTAssertEqual(
+            narrowTeamViewGeometrySnapshot.frame.minX,
+            teamViewSafeAreaInWindowAt300.minX,
+            accuracy: 1
+        )
+        XCTAssertEqual(
+            narrowTeamViewGeometrySnapshot.frame.minY,
+            teamViewSafeAreaInWindowAt300.minY,
+            accuracy: 1
+        )
+        XCTAssertEqual(
+            narrowTeamViewGeometrySnapshot.frame.width,
+            teamViewSafeAreaInWindowAt300.width,
+            accuracy: 1
+        )
+        XCTAssertEqual(
+            narrowTeamViewGeometrySnapshot.frame.height,
+            teamViewSafeAreaInWindowAt300.height,
+            accuracy: 1
+        )
+        assertPaddedCellFitsViewport(
+            frame: renderedTeamViewCellAt300.frame,
+            size: renderedTeamViewCellAt300.size,
+            viewportFrame: teamViewSafeAreaInWindowAt300,
+            viewportWidth: teamViewSafeAreaInWindowAt300.width,
+            name: "TeamView member cell at 300 points"
+        )
+        attachHostedLayoutEvidence(
+            """
+            host: \(narrowTeamViewSize)
+            dynamicType: \(hostingView.traitCollection.preferredContentSizeCategory.rawValue)
+            root: size=\(narrowTeamViewGeometrySnapshot.size), frame=\(narrowTeamViewGeometrySnapshot.frame), horizontalSizeClass=compact
+            UIKit safe area: local=\(teamViewSafeAreaAt300), window=\(teamViewSafeAreaInWindowAt300)
+            TeamView member cell: size=\(renderedTeamViewCellAt300.size), frame=\(renderedTeamViewCellAt300.frame)
+            """,
+            named: "300-point TeamView layout measurements",
+            to: self
+        )
+        attachHostedScreenshot(hostingController.view, named: "TeamView compact 300pt", to: self)
+
+        let narrowTeamListSize = narrowTeamViewSize
+        recorder.generation = 6
+        let teamListRestored = recorder.expectTeamListSnapshot(
+            generation: 6,
+            sizeClass: .compact,
+            game: .sword,
+            teamID: teamID
+        )
+        let teamListRootReturned = recorder.expectRootSnapshot(
+            generation: 6,
+            sizeClass: .compact,
+            pathCount: 1,
+            sheet: nil,
+            selectedGame: .sword
+        )
+        let teamListRouteIdentityChanged = recorder.expectRouteIdentity(
+            generation: 6,
+            identity: .tab(.teams)
+        )
+        let teamListCellRestored = recorder.expectTeamListCellGeometry(
+            generation: 6,
+            sizeClass: .compact,
+            teamID: teamID
+        )
+        withAnimation {
+            mountedNavigationStore.path.removeLast()
+        }
+        await fulfillment(
+            of: [teamListRestored, teamListRootReturned, teamListRouteIdentityChanged, teamListCellRestored],
+            timeout: 5
+        )
+        guard await waitForHostedAnimationsToSettle(in: hostingController.view) else {
+            XCTFail("The TeamList return did not settle at the narrow viewport.")
+            return
+        }
+        XCTAssertEqual(mountedNavigationStore.path.count, 1)
+        let restoredTeamList = try XCTUnwrap(recorder.latestTeamListSnapshot(for: 6))
+        XCTAssertEqual(restoredTeamList.viewModelID, initialTeamListID)
+        XCTAssertEqual(ObjectIdentifier(try XCTUnwrap(recorder.teamListViewModel)), initialTeamListID)
+        XCTAssertEqual(restoredTeamList.game, .sword)
+        XCTAssertEqual(restoredTeamList.teamIDs, initialTeamListSnapshot.teamIDs)
+        let narrowTeamListSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 6))
+        XCTAssertEqual(narrowTeamListSnapshot.navigationStoreID, initialNavigationStoreID)
+        XCTAssertEqual(narrowTeamListSnapshot.sheetStateID, initialSheetStateID)
+        XCTAssertEqual(narrowTeamListSnapshot.navigationPathCount, 1)
+        let teamListSafeAreaAt300 = hostingView.safeAreaLayoutGuide.layoutFrame
+        let teamListSafeAreaInWindowAt300 = hostingView.convert(teamListSafeAreaAt300, to: window)
+        let teamListHostBoundsAt300 = hostingView.bounds
+        XCTAssertEqual(teamListHostBoundsAt300.width, narrowTeamListSize.width, accuracy: 1)
+        XCTAssertEqual(teamListHostBoundsAt300.height, narrowTeamListSize.height, accuracy: 1)
+        XCTAssertEqual(hostingView.traitCollection.horizontalSizeClass, .compact)
+        XCTAssertEqual(teamListSafeAreaInWindowAt300.width, narrowTeamListSize.width, accuracy: 1)
+        let renderedTeamListCellAt300 = try XCTUnwrap(recorder.latestTeamListCellGeometry(for: 6, teamID: teamID))
+        XCTAssertEqual(renderedTeamListCellAt300.viewModelID, initialTeamListID)
+        assertPaddedCellFitsViewport(
+            frame: renderedTeamListCellAt300.frame,
+            size: renderedTeamListCellAt300.size,
+            viewportFrame: teamListSafeAreaInWindowAt300,
+            viewportWidth: narrowTeamListSize.width,
+            name: "TeamList cell at 300 points"
+        )
+        let teamListCellFrameInHostingViewAt300 = renderedTeamListCellAt300.frame.offsetBy(
+            dx: teamListSafeAreaAt300.minX - teamListSafeAreaInWindowAt300.minX,
+            dy: teamListSafeAreaAt300.minY - teamListSafeAreaInWindowAt300.minY
+        )
+        let teamListTitleFrameAt300 = try XCTUnwrap(
+            visibleRenderedTextFrames(
+                matching: "Teams",
+                in: hostingView,
+                coordinateSpace: hostingView
+            ).max(by: { $0.maxY < $1.maxY })
+        )
+        XCTAssertLessThanOrEqual(
+            teamListTitleFrameAt300.maxY,
+            teamListCellFrameInHostingViewAt300.minY + 1,
+            "The compact TeamList title must clear the first card at 300 points."
+        )
+        attachHostedLayoutEvidence(
+            """
+            host: \(narrowTeamListSize)
+            dynamicType: \(hostingView.traitCollection.preferredContentSizeCategory.rawValue)
+            SwiftUI root at 300 points: size=\(narrowTeamViewGeometrySnapshot.size), frame=\(narrowTeamViewGeometrySnapshot.frame), horizontalSizeClass=compact
+            Current TeamList host bounds: \(teamListHostBoundsAt300), horizontalSizeClass=\(String(describing: hostingView.traitCollection.horizontalSizeClass))
+            UIKit safe area: local=\(teamListSafeAreaAt300), window=\(teamListSafeAreaInWindowAt300)
+            TeamList cell: size=\(renderedTeamListCellAt300.size), frame=\(renderedTeamListCellAt300.frame)
+            TeamList title frame: \(teamListTitleFrameAt300)
+            """,
+            named: "300-point TeamList layout measurements",
+            to: self
+        )
+        attachHostedScreenshot(hostingController.view, named: "TeamList compact 300pt", to: self)
+
+        recorder.generation = 7
+        let home = recorder.expectRootSnapshot(
+            generation: 7,
+            sizeClass: .compact,
+            pathCount: 0,
+            sheet: nil,
+            selectedGame: .sword
+        )
+        HomeButton.clearNavigation(in: mountedNavigationStore)
+        await fulfillment(of: [home], timeout: 5)
+        let homeSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 7))
+        XCTAssertEqual(homeSnapshot.navigationPathCount, 0)
+        XCTAssertEqual(homeSnapshot.navigationStoreID, initialNavigationStoreID)
+    }
+
+    func testContentViewPreservesPokemonFilterPresentationAcrossResizing() async throws {
+        let isolatedDefaults = IsolatedUserDefaults()
+        defer { isolatedDefaults.cleanUp() }
+        let settings = AppSettings(userDefaults: isolatedDefaults.defaults)
+        settings.currentGame = .shield
+        let purchaseHarness = PurchasedProductStateTestHarness()
+        defer { purchaseHarness.cleanUp() }
+        let persistenceStores = try PersistenceBootstrap.makeBundledCatalogForTesting()
+        let teamStore = DefaultTeamStore(storage: VolatileTeamStorage(), debounceInterval: 60)
+        let dependencyScope = AppDependencyScope(
+            storeClientReference: StoreClientReference(TestStoreClient())
+        )
+        let recorder = AdaptiveContinuityRecorder()
+        var didConfigureRoot = false
+        var didConfigurePokemonList = false
+        var toggleFilterAction: (() -> Void)?
+        let filter = PokemonFilter(
+            game: .shield,
+            pokedex: .galar,
+            sortBy: .name,
+            sortOrder: .descending
+        )
+
+        let continuity = ContentViewContinuityProbe(
+            transitionGeneration: { recorder.generation },
+            onGeometry: recorder.record,
+            onRootSnapshot: recorder.record,
+            onRootActionsReady: { actions in
+                guard !didConfigureRoot else { return }
+                didConfigureRoot = true
+                Task { @MainActor in
+                    await Task.yield()
+                    recorder.navigationStore = actions.navigationOwner
+                    recorder.sheetState = actions.sheetOwner
+                    actions.setNavigationPath([.tab(.pokemon)])
+                }
+            },
+            onNavigationDestination: recorder.recordRouteIdentity,
+            onPokemonListSnapshot: recorder.record,
+            onPokemonListActionsReady: { actions in
+                if recorder.pokemonListViewModel == nil {
+                    recorder.pokemonListViewModel = actions.viewModel
+                }
+                toggleFilterAction = actions.toggleFilter
+                guard !didConfigurePokemonList else { return }
+                didConfigurePokemonList = true
+                Task { @MainActor in
+                    await Task.yield()
+                    actions.setFilter(filter)
+                    actions.setQuery("Pikachu")
+                    actions.selectCaughtTab()
+                }
+            },
+            onPokemonFilterVisibility: recorder.recordPokemonFilterVisibility,
+            onPokemonFilterGeometry: recorder.record,
+            pokemonListUserDefaults: isolatedDefaults.defaults
+        )
+        let rootView = dependencyScope.rootView(
+            appSettings: settings,
+            purchasedProductState: purchaseHarness.state,
+            teamStore: teamStore,
+            persistenceStores: persistenceStores
+        ) {
+            ContentView(continuity: continuity)
+        }
+        let compactSize = CGSize(width: 390, height: 844)
+        let hostedContent = try HostedContentView(rootView: rootView, size: compactSize)
+        let hostingController = hostedContent.hostingController
+        let window = hostedContent.window
+        let container = hostedContent.container
+        let widthConstraint = hostedContent.widthConstraint
+        let heightConstraint = hostedContent.heightConstraint
+        defer { hostedContent.remove() }
+
+        let initialRoot = recorder.expectRootSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            pathCount: 1,
+            sheet: nil,
+            selectedGame: .shield
+        )
+        let initialList = recorder.expectPokemonListSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            query: "Pikachu",
+            selectedTab: .caught,
+            filterGame: .shield,
+            filterPokedex: .galar,
+            sortBy: .name,
+            sortOrder: .descending,
+            isFilterPresented: false
+        )
+        resize(
+            hostingController,
+            container: container,
+            widthConstraint: widthConstraint,
+            heightConstraint: heightConstraint,
+            to: compactSize,
+            sizeClass: .compact
+        )
+        let initialGeometry = recorder.expectGeometry(
+            generation: 0,
+            sizeClass: .compact,
+            size: mountedContentSize(in: hostingController)
+        )
+        await fulfillment(
+            of: [initialRoot, initialList, initialGeometry],
+            timeout: 10
+        )
+        assertMountedContentGeometry(
+            try XCTUnwrap(recorder.latestGeometry(for: 0)),
+            in: hostingController,
+            expectedSizeClass: .compact
+        )
+
+        let initialRootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 0))
+        let initialListSnapshot = try XCTUnwrap(recorder.latestPokemonListSnapshot(for: 0))
+        let initialRootGeometry = try XCTUnwrap(recorder.latestGeometry(for: 0))
+        let initialNavigationID = initialRootSnapshot.navigationStoreID
+        let initialSheetID = initialRootSnapshot.sheetStateID
+        let initialListID = initialListSnapshot.viewModelID
+        XCTAssertNil(initialRootSnapshot.presentedSheet)
+        XCTAssertFalse(initialRootSnapshot.isSheetPresented)
+        XCTAssertFalse(recorder.isPokemonFilterVisible)
+        XCTAssertTrue(recorder.navigationDestinationIdentities.contains(.tab(.pokemon)))
+        XCTAssertEqual(initialRootGeometry.size.width, compactSize.width, accuracy: 1)
+        XCTAssertGreaterThan(initialRootGeometry.size.height, 0)
+        XCTAssertEqual(initialRootGeometry.frame.size, initialRootGeometry.size)
+        let filterPresented = recorder.expectPokemonFilterVisibility(true)
+        let filterListPresented = recorder.expectPokemonListSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            query: "Pikachu",
+            selectedTab: .caught,
+            filterGame: .shield,
+            filterPokedex: .galar,
+            sortBy: .name,
+            sortOrder: .descending,
+            isFilterPresented: true
+        )
+        let initialFilterGeometryObservation = recorder.expectPokemonFilterGeometry(
+            generation: 0,
+            sizeClass: .compact
+        )
+        do {
+            let toggleFilter = try XCTUnwrap(toggleFilterAction)
+            toggleFilterAction = nil
+            toggleFilter()
+            await fulfillment(of: [filterPresented, filterListPresented, initialFilterGeometryObservation], timeout: 10)
+            let filterDismissed = recorder.expectPokemonFilterVisibility(false)
+            let filterListDismissed = recorder.expectPokemonListSnapshot(
+                generation: 0,
+                sizeClass: .compact,
+                query: "Pikachu",
+                selectedTab: .caught,
+                filterGame: .shield,
+                filterPokedex: .galar,
+                sortBy: .name,
+                sortOrder: .descending,
+                isFilterPresented: false
+            )
+            toggleFilter()
+            await fulfillment(of: [filterDismissed, filterListDismissed], timeout: 10)
+            let filterReopened = recorder.expectPokemonFilterVisibility(true)
+            let filterListReopened = recorder.expectPokemonListSnapshot(
+                generation: 0,
+                sizeClass: .compact,
+                query: "Pikachu",
+                selectedTab: .caught,
+                filterGame: .shield,
+                filterPokedex: .galar,
+                sortBy: .name,
+                sortOrder: .descending,
+                isFilterPresented: true
+            )
+            toggleFilter()
+            await fulfillment(of: [filterReopened, filterListReopened], timeout: 10)
+        }
+        let initialFilterGeometry = try XCTUnwrap(recorder.latestPokemonFilterGeometry(for: 0))
+        let initialFilterPresentation = try XCTUnwrap(
+            hostingController.presentedViewController,
+            "The mounted Pokémon filter sheet must have a UIKit presentation."
+        )
+        initialFilterPresentation.view.layoutIfNeeded()
+        let initialFilterPresentationID = ObjectIdentifier(initialFilterPresentation)
+        let initialFilterPresentationContentFrame =
+            initialFilterPresentation.view.safeAreaLayoutGuide.layoutFrame
+        XCTAssertEqual(initialFilterGeometry.size, initialFilterPresentationContentFrame.size)
+        XCTAssertEqual(initialFilterGeometry.horizontalSizeClass, .compact)
+        XCTAssertTrue(recorder.isPokemonFilterVisible)
+        attachHostedScreenshot(window, named: "Pokémon filter presented compact", to: self)
+        attachHostedLayoutEvidence(
+            "host: \(compactSize)\ndynamicType: \(hostingController.view.traitCollection.preferredContentSizeCategory.rawValue)\nroot: size=\(initialRootGeometry.size), frame=\(initialRootGeometry.frame), horizontalSizeClass=\(String(describing: initialRootGeometry.horizontalSizeClass))\nfilter: measuredSize=\(initialFilterGeometry.size), presentationContentFrame=\(initialFilterPresentationContentFrame), horizontalSizeClass=\(String(describing: initialFilterGeometry.horizontalSizeClass))",
+            named: "Pokémon filter compact geometry",
+            to: self
+        )
+
+        for (generation, size, sizeClass) in [
+            (1, CGSize(width: 1024, height: 768), UserInterfaceSizeClass.regular),
+            (2, compactSize, UserInterfaceSizeClass.compact)
+        ] {
+            recorder.generation = generation
+            let rootChanged = recorder.expectRootSnapshot(
+                generation: generation,
+                sizeClass: sizeClass,
+                pathCount: 1,
+                sheet: nil,
+                selectedGame: .shield
+            )
+            let listChanged = recorder.expectPokemonListSnapshot(
+                generation: generation,
+                sizeClass: sizeClass,
+                query: "Pikachu",
+                selectedTab: .caught,
+                filterGame: .shield,
+                filterPokedex: .galar,
+                sortBy: .name,
+                sortOrder: .descending,
+                isFilterPresented: true
+            )
+            let filterGeometryChanged = recorder.expectPokemonFilterGeometry(
+                generation: generation,
+                sizeClass: sizeClass
+            )
+            resize(
+                hostingController,
+                container: container,
+                widthConstraint: widthConstraint,
+                heightConstraint: heightConstraint,
+                to: size,
+                sizeClass: sizeClass
+            )
+            let geometryChanged = recorder.expectGeometry(
+                generation: generation,
+                sizeClass: sizeClass,
+                size: mountedContentSize(in: hostingController)
+            )
+            await fulfillment(
+                of: [rootChanged, listChanged, geometryChanged, filterGeometryChanged],
+                timeout: 10
+            )
+            assertMountedContentGeometry(
+                try XCTUnwrap(recorder.latestGeometry(for: generation)),
+                in: hostingController,
+                expectedSizeClass: sizeClass
+            )
+
+            let rootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: generation))
+            let listSnapshot = try XCTUnwrap(recorder.latestPokemonListSnapshot(for: generation))
+            XCTAssertEqual(rootSnapshot.navigationStoreID, initialNavigationID)
+            XCTAssertEqual(rootSnapshot.sheetStateID, initialSheetID)
+            XCTAssertEqual(rootSnapshot.navigationPathCount, 1)
+            XCTAssertTrue(recorder.navigationDestinationIdentities.contains(.tab(.pokemon)))
+            XCTAssertNil(rootSnapshot.presentedSheet)
+            XCTAssertFalse(rootSnapshot.isSheetPresented)
+            XCTAssertEqual(listSnapshot.viewModelID, initialListID)
+            XCTAssertEqual(listSnapshot.query, "Pikachu")
+            XCTAssertEqual(listSnapshot.selectedTab, .caught)
+            XCTAssertEqual(listSnapshot.filter.game, .shield)
+            XCTAssertEqual(listSnapshot.filter.pokedex, .galar)
+            XCTAssertEqual(listSnapshot.filter.sortBy, .name)
+            XCTAssertEqual(listSnapshot.filter.sortOrder, .descending)
+            XCTAssertTrue(listSnapshot.isFilterPresented)
+            XCTAssertTrue(recorder.isPokemonFilterVisible)
+            let filterPresentation = try XCTUnwrap(
+                hostingController.presentedViewController,
+                "The Pokémon filter sheet must remain presented after transition \(generation)."
+            )
+            filterPresentation.view.setNeedsLayout()
+            filterPresentation.view.layoutIfNeeded()
+            XCTAssertEqual(ObjectIdentifier(filterPresentation), initialFilterPresentationID)
+            let currentFilterPresentationContentFrame =
+                filterPresentation.view.safeAreaLayoutGuide.layoutFrame
+            let filterGeometry = try XCTUnwrap(recorder.latestPokemonFilterGeometry(for: generation))
+            XCTAssertGreaterThan(filterGeometry.size.width, 0)
+            XCTAssertGreaterThan(filterGeometry.size.height, 0)
+            XCTAssertEqual(filterGeometry.size, currentFilterPresentationContentFrame.size)
+            XCTAssertEqual(filterGeometry.horizontalSizeClass, sizeClass)
+            let geometry = try XCTUnwrap(recorder.latestGeometry(for: generation))
+            XCTAssertEqual(geometry.size.width, size.width, accuracy: 1)
+            XCTAssertGreaterThan(geometry.size.height, 0)
+            XCTAssertEqual(geometry.frame.size, geometry.size)
+            XCTAssertEqual(geometry.horizontalSizeClass, sizeClass)
+            if generation == 1 {
+                XCTAssertGreaterThan(abs(geometry.size.height - initialRootGeometry.size.height), 1)
+            }
+            if generation == 2 {
+                XCTAssertEqual(geometry.size, initialRootGeometry.size)
+            }
+            attachHostedScreenshot(
+                window,
+                named: "Pokémon filter presented transition \(generation)",
+                to: self
+            )
+            attachHostedLayoutEvidence(
+                "host: \(size)\ndynamicType: \(hostingController.view.traitCollection.preferredContentSizeCategory.rawValue)\nroot: size=\(geometry.size), frame=\(geometry.frame), horizontalSizeClass=\(String(describing: geometry.horizontalSizeClass))\nfilter: measuredSize=\(filterGeometry.size), presentationContentFrame=\(currentFilterPresentationContentFrame), horizontalSizeClass=\(String(describing: filterGeometry.horizontalSizeClass))",
+                named: "Pokémon filter transition \(generation) geometry",
+                to: self
+            )
+        }
+    }
+
+    func testContentViewContinuityObservationDetectsForcedRootRemount() async throws {
+        let isolatedDefaults = IsolatedUserDefaults()
+        defer { isolatedDefaults.cleanUp() }
+        let settings = AppSettings(userDefaults: isolatedDefaults.defaults)
+        let purchaseHarness = PurchasedProductStateTestHarness()
+        defer { purchaseHarness.cleanUp() }
+        let persistenceStores = try PersistenceBootstrap.makeBundledCatalogForTesting()
+        let teamStore = DefaultTeamStore(storage: VolatileTeamStorage(), debounceInterval: 60)
+        let dependencyScope = AppDependencyScope(
+            storeClientReference: StoreClientReference(TestStoreClient())
+        )
+        let recorder = AdaptiveContinuityRecorder()
+        var didConfigureRoot = false
+
+        let continuity = ContentViewContinuityProbe(
+            transitionGeneration: { recorder.generation },
+            onGeometry: recorder.record,
+            onRootSnapshot: recorder.record,
+            onRootActionsReady: { actions in
+                guard !didConfigureRoot else { return }
+                didConfigureRoot = true
+                Task { @MainActor in
+                    await Task.yield()
+                    recorder.navigationStore = actions.navigationOwner
+                    recorder.sheetState = actions.sheetOwner
+                    actions.setNavigationPath([.tab(.pokemon)])
+                }
+            },
+            pokemonListUserDefaults: isolatedDefaults.defaults
+        )
+        let rootView = dependencyScope.rootView(
+            appSettings: settings,
+            purchasedProductState: purchaseHarness.state,
+            teamStore: teamStore,
+            persistenceStores: persistenceStores
+        ) {
+            ContentView(continuity: continuity).id(UUID())
+        }
+        let compactSize = CGSize(width: 390, height: 844)
+        let hostedContent = try HostedContentView(rootView: rootView, size: compactSize)
+        let hostingController = hostedContent.hostingController
+        let window = hostedContent.window
+        let container = hostedContent.container
+        let widthConstraint = hostedContent.widthConstraint
+        let heightConstraint = hostedContent.heightConstraint
+        defer { hostedContent.remove() }
+
+        let initialRoot = recorder.expectRootSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            pathCount: 1,
+            sheet: nil
+        )
+        resize(
+            hostingController,
+            container: container,
+            widthConstraint: widthConstraint,
+            heightConstraint: heightConstraint,
+            to: compactSize,
+            sizeClass: .compact
+        )
+        let initialGeometry = recorder.expectGeometry(
+            generation: 0,
+            sizeClass: .compact,
+            size: mountedContentSize(in: hostingController)
+        )
+        await fulfillment(of: [initialRoot, initialGeometry], timeout: 5)
+        assertMountedContentGeometry(
+            try XCTUnwrap(recorder.latestGeometry(for: 0)),
+            in: hostingController,
+            expectedSizeClass: .compact
+        )
+
+        let originalNavigationID = try XCTUnwrap(recorder.latestRootSnapshot(for: 0)).navigationStoreID
+        XCTAssertNotNil(recorder.navigationStore)
+
+        recorder.generation = 1
+        let remountedRoot = recorder.expectRootSnapshot(
+            generation: 1,
+            sizeClass: .compact,
+            pathCount: 0,
+            sheet: nil
+        )
+        hostingController.rootView = dependencyScope.rootView(
+            appSettings: settings,
+            purchasedProductState: purchaseHarness.state,
+            teamStore: teamStore,
+            persistenceStores: persistenceStores
+        ) {
+            ContentView(continuity: continuity).id(UUID())
+        }
+        resize(
+            hostingController,
+            container: container,
+            widthConstraint: widthConstraint,
+            heightConstraint: heightConstraint,
+            to: compactSize,
+            sizeClass: .compact
+        )
+        let remountedGeometry = recorder.expectGeometry(
+            generation: 1,
+            sizeClass: .compact,
+            size: mountedContentSize(in: hostingController)
+        )
+        await fulfillment(of: [remountedRoot, remountedGeometry], timeout: 5)
+        assertMountedContentGeometry(
+            try XCTUnwrap(recorder.latestGeometry(for: 1)),
+            in: hostingController,
+            expectedSizeClass: .compact
+        )
+
+        let remountedSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 1))
+        XCTAssertEqual(remountedSnapshot.navigationPathCount, 0)
+        XCTAssertTrue(
+            recorder.navigationStore == nil || remountedSnapshot.navigationStoreID != originalNavigationID,
+            "A root remount must be detected even if ObjectIdentifier is reused after deallocation."
+        )
+    }
+
+    func testContentViewPreservesDualTypeSelectionsAcrossResizing() async throws {
+        let isolatedDefaults = IsolatedUserDefaults()
+        defer { isolatedDefaults.cleanUp() }
+        let settings = AppSettings(userDefaults: isolatedDefaults.defaults)
+        settings.currentGame = .sword
+        let purchaseHarness = PurchasedProductStateTestHarness()
+        defer { purchaseHarness.cleanUp() }
+        let persistenceStores = try PersistenceBootstrap.makeBundledCatalogForTesting()
+        let teamStore = DefaultTeamStore(storage: VolatileTeamStorage(), debounceInterval: 60)
+        let dependencyScope = AppDependencyScope(
+            storeClientReference: StoreClientReference(TestStoreClient())
+        )
+        let recorder = AdaptiveContinuityRecorder()
+        var didConfigureRoot = false
+        var didConfigureDualTypes = false
+
+        let continuity = ContentViewContinuityProbe(
+            transitionGeneration: { recorder.generation },
+            onGeometry: recorder.record,
+            onRootSnapshot: recorder.record,
+            onRootActionsReady: { actions in
+                guard !didConfigureRoot else { return }
+                didConfigureRoot = true
+                Task { @MainActor in
+                    await Task.yield()
+                    recorder.navigationStore = actions.navigationOwner
+                    recorder.sheetState = actions.sheetOwner
+                    actions.setNavigationPath([.tab(.dualType)])
+                }
+            },
+            onDualTypeSnapshot: recorder.record,
+            onDualTypeActionsReady: { actions in
+                guard !didConfigureDualTypes else { return }
+                didConfigureDualTypes = true
+                Task { @MainActor in
+                    await Task.yield()
+                    actions.setFirstType(.water)
+                    actions.setSecondType(.ground)
+                }
+            }
+        )
+        let rootView = dependencyScope.rootView(
+            appSettings: settings,
+            purchasedProductState: purchaseHarness.state,
+            teamStore: teamStore,
+            persistenceStores: persistenceStores
+        ) {
+            ContentView(continuity: continuity)
+        }
+        let compactSize = CGSize(width: 390, height: 844)
+        let hostedContent = try HostedContentView(rootView: rootView, size: compactSize)
+        let hostingController = hostedContent.hostingController
+        let window = hostedContent.window
+        let container = hostedContent.container
+        let widthConstraint = hostedContent.widthConstraint
+        let heightConstraint = hostedContent.heightConstraint
+        defer { hostedContent.remove() }
+
+        let initialRoot = recorder.expectRootSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            pathCount: 1,
+            sheet: nil,
+            selectedGame: .sword
+        )
+        let initialTypes = recorder.expectDualTypeSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            firstType: .water,
+            secondType: .ground
+        )
+        resize(
+            hostingController,
+            container: container,
+            widthConstraint: widthConstraint,
+            heightConstraint: heightConstraint,
+            to: compactSize,
+            sizeClass: .compact
+        )
+        let initialGeometry = recorder.expectGeometry(
+            generation: 0,
+            sizeClass: .compact,
+            size: mountedContentSize(in: hostingController)
+        )
+        await fulfillment(of: [initialRoot, initialTypes, initialGeometry], timeout: 5)
+        assertMountedContentGeometry(
+            try XCTUnwrap(recorder.latestGeometry(for: 0)),
+            in: hostingController,
+            expectedSizeClass: .compact
+        )
+
+        let initialRootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 0))
+        let initialTypeSnapshot = try XCTUnwrap(recorder.latestDualTypeSnapshot(for: 0))
+        let initialNavigationID = initialRootSnapshot.navigationStoreID
+        let initialSheetID = initialRootSnapshot.sheetStateID
+
+        for (generation, size, sizeClass) in [
+            (1, CGSize(width: 1024, height: 768), UserInterfaceSizeClass.regular),
+            (2, compactSize, UserInterfaceSizeClass.compact)
+        ] {
+            recorder.generation = generation
+            let rootChanged = recorder.expectRootSnapshot(
+                generation: generation,
+                sizeClass: sizeClass,
+                pathCount: 1,
+                sheet: nil,
+                selectedGame: .sword
+            )
+            let typesChanged = recorder.expectDualTypeSnapshot(
+                generation: generation,
+                sizeClass: sizeClass,
+                firstType: .water,
+                secondType: .ground
+            )
+            resize(
+                hostingController,
+                container: container,
+                widthConstraint: widthConstraint,
+                heightConstraint: heightConstraint,
+                to: size,
+                sizeClass: sizeClass
+            )
+            let geometryChanged = recorder.expectGeometry(
+                generation: generation,
+                sizeClass: sizeClass,
+                size: mountedContentSize(in: hostingController)
+            )
+            await fulfillment(of: [rootChanged, typesChanged, geometryChanged], timeout: 5)
+            assertMountedContentGeometry(
+                try XCTUnwrap(recorder.latestGeometry(for: generation)),
+                in: hostingController,
+                expectedSizeClass: sizeClass
+            )
+
+            let rootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: generation))
+            let typeSnapshot = try XCTUnwrap(recorder.latestDualTypeSnapshot(for: generation))
+            XCTAssertEqual(rootSnapshot.navigationStoreID, initialNavigationID)
+            XCTAssertEqual(rootSnapshot.sheetStateID, initialSheetID)
+            XCTAssertEqual(rootSnapshot.navigationPathCount, 1)
+            XCTAssertEqual(rootSnapshot.selectedGame, .sword)
+            XCTAssertEqual(typeSnapshot.firstType, initialTypeSnapshot.firstType)
+            XCTAssertEqual(typeSnapshot.secondType, initialTypeSnapshot.secondType)
+        }
+    }
+
+    func testContentViewPreservesBattleAssistantStateAcrossResizing() async throws {
+        let isolatedDefaults = IsolatedUserDefaults()
+        defer { isolatedDefaults.cleanUp() }
+        let settings = AppSettings(userDefaults: isolatedDefaults.defaults)
+        settings.currentGame = .sword
+        let purchaseHarness = PurchasedProductStateTestHarness()
+        defer { purchaseHarness.cleanUp() }
+        let persistenceStores = try PersistenceBootstrap.makeBundledCatalogForTesting()
+        let pikachuForm = try XCTUnwrap(
+            try persistenceStores.pokedex.fetch(
+                PokemonDetailForm.self,
+                filter: PokemonDetailFormFilter(
+                    pokemonName: "Pikachu",
+                    formName: "Pikachu",
+                    game: .sword
+                )
+            ).first,
+            "The bundled catalog must contain the Pikachu Sword form used by this assistant test."
+        )
+        XCTAssertEqual(pikachuForm.pokemonName, "Pikachu")
+        XCTAssertEqual(pikachuForm.name, "Pikachu")
+        XCTAssertEqual(pikachuForm.game, .sword)
+
+        let teamStore = DefaultTeamStore(storage: VolatileTeamStorage(), debounceInterval: 60)
+        let dependencyScope = AppDependencyScope(
+            storeClientReference: StoreClientReference(TestStoreClient())
+        )
+        let recorder = AdaptiveContinuityRecorder()
+        var didConfigureRoot = false
+        var didConfigureAssistant = false
+        let selectedLevel = 37.0
+
+        let continuity = ContentViewContinuityProbe(
+            transitionGeneration: { recorder.generation },
+            onGeometry: recorder.record,
+            onRootSnapshot: recorder.record,
+            onRootActionsReady: { actions in
+                guard !didConfigureRoot else { return }
+                didConfigureRoot = true
+                Task { @MainActor in
+                    await Task.yield()
+                    recorder.navigationStore = actions.navigationOwner
+                    recorder.sheetState = actions.sheetOwner
+                    actions.setNavigationPath([.tab(.battleAssistant)])
+                }
+            },
+            onBattleAssistantSnapshot: recorder.record,
+            onBattleAssistantActionsReady: { actions in
+                guard !didConfigureAssistant else { return }
+                didConfigureAssistant = true
+                recorder.battleAssistantViewModel = actions.viewModel
+                Task { @MainActor in
+                    await Task.yield()
+                    actions.setPokemonForm(pikachuForm)
+                    actions.setLevel(selectedLevel)
+                }
+            },
+            battleAssistantUserDefaults: isolatedDefaults.defaults
+        )
+        let rootView = dependencyScope.rootView(
+            appSettings: settings,
+            purchasedProductState: purchaseHarness.state,
+            teamStore: teamStore,
+            persistenceStores: persistenceStores
+        ) {
+            ContentView(continuity: continuity)
+        }
+        let compactSize = CGSize(width: 390, height: 844)
+        let hostedContent = try HostedContentView(rootView: rootView, size: compactSize)
+        let hostingController = hostedContent.hostingController
+        let window = hostedContent.window
+        let container = hostedContent.container
+        let widthConstraint = hostedContent.widthConstraint
+        let heightConstraint = hostedContent.heightConstraint
+        defer { hostedContent.remove() }
+
+        let initialRoot = recorder.expectRootSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            pathCount: 1,
+            sheet: nil,
+            selectedGame: .sword
+        )
+        let initialAssistant = recorder.expectBattleAssistantSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            game: .sword,
+            level: selectedLevel,
+            pokemonName: "Pikachu",
+            formIndex: 0
+        )
+        resize(
+            hostingController,
+            container: container,
+            widthConstraint: widthConstraint,
+            heightConstraint: heightConstraint,
+            to: compactSize,
+            sizeClass: .compact
+        )
+        let initialGeometry = recorder.expectGeometry(
+            generation: 0,
+            sizeClass: .compact,
+            size: mountedContentSize(in: hostingController)
+        )
+        await fulfillment(of: [initialRoot, initialAssistant, initialGeometry], timeout: 5)
+        assertMountedContentGeometry(
+            try XCTUnwrap(recorder.latestGeometry(for: 0)),
+            in: hostingController,
+            expectedSizeClass: .compact
+        )
+
+        let initialRootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 0))
+        let initialAssistantSnapshot = try XCTUnwrap(recorder.latestBattleAssistantSnapshot(for: 0))
+        let initialNavigationID = initialRootSnapshot.navigationStoreID
+        let initialSheetID = initialRootSnapshot.sheetStateID
+
+        for (generation, size, sizeClass) in [
+            (1, CGSize(width: 1024, height: 768), UserInterfaceSizeClass.regular),
+            (2, compactSize, UserInterfaceSizeClass.compact)
+        ] {
+            recorder.generation = generation
+            let rootChanged = recorder.expectRootSnapshot(
+                generation: generation,
+                sizeClass: sizeClass,
+                pathCount: 1,
+                sheet: nil,
+                selectedGame: .sword
+            )
+            let assistantChanged = recorder.expectBattleAssistantSnapshot(
+                generation: generation,
+                sizeClass: sizeClass,
+                game: .sword,
+                level: selectedLevel,
+                pokemonName: "Pikachu",
+                formIndex: 0
+            )
+            resize(
+                hostingController,
+                container: container,
+                widthConstraint: widthConstraint,
+                heightConstraint: heightConstraint,
+                to: size,
+                sizeClass: sizeClass
+            )
+            let geometryChanged = recorder.expectGeometry(
+                generation: generation,
+                sizeClass: sizeClass,
+                size: mountedContentSize(in: hostingController)
+            )
+            await fulfillment(of: [rootChanged, assistantChanged, geometryChanged], timeout: 5)
+            assertMountedContentGeometry(
+                try XCTUnwrap(recorder.latestGeometry(for: generation)),
+                in: hostingController,
+                expectedSizeClass: sizeClass
+            )
+
+            let rootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: generation))
+            let assistantSnapshot = try XCTUnwrap(recorder.latestBattleAssistantSnapshot(for: generation))
+            XCTAssertEqual(rootSnapshot.navigationStoreID, initialNavigationID)
+            XCTAssertEqual(rootSnapshot.sheetStateID, initialSheetID)
+            XCTAssertEqual(rootSnapshot.navigationPathCount, 1)
+            XCTAssertEqual(rootSnapshot.selectedGame, .sword)
+            XCTAssertEqual(assistantSnapshot.viewModelID, initialAssistantSnapshot.viewModelID)
+            XCTAssertEqual(assistantSnapshot.game, .sword)
+            XCTAssertEqual(assistantSnapshot.level, selectedLevel)
+            XCTAssertEqual(assistantSnapshot.pokemonName, "Pikachu")
+            XCTAssertEqual(assistantSnapshot.formIndex, 0)
+            XCTAssertNotNil(recorder.battleAssistantViewModel)
+        }
     }
 
     func testDeferredTeamMemberEditPersistsAfterDependencyScopeEnds() async throws {
@@ -467,6 +2581,88 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         XCTAssertEqual(storage.saveCount, 0)
     }
 
+    func testAccessibilityHomeGridMinimumFitsCompactViewportAfterPadding() async throws {
+        let isolatedDefaults = IsolatedUserDefaults()
+        defer { isolatedDefaults.cleanUp() }
+        let settings = AppSettings(userDefaults: isolatedDefaults.defaults)
+        settings.currentGame = .sword
+        let purchaseHarness = PurchasedProductStateTestHarness()
+        defer { purchaseHarness.cleanUp() }
+        let persistenceStores = try PersistenceBootstrap.makeBundledCatalogForTesting()
+        let teamStore = DefaultTeamStore(storage: VolatileTeamStorage(), debounceInterval: 60)
+        let dependencyScope = AppDependencyScope(
+            storeClientReference: StoreClientReference(TestStoreClient())
+        )
+        let recorder = AdaptiveContinuityRecorder()
+        var accessibilityGridSnapshot: ContentViewGridGeometrySnapshot?
+        var didObserveAccessibilityGrid = false
+        let accessibilityGrid = expectation(description: "Home grid rendered at an accessibility text size")
+        let continuity = ContentViewContinuityProbe(
+            onGeometry: recorder.record,
+            onHomeGridGeometry: { snapshot in
+                guard snapshot.dynamicTypeSize.isAccessibilitySize,
+                      snapshot.size.width > 0,
+                      snapshot.size.height > 0,
+                      !didObserveAccessibilityGrid
+                else {
+                    return
+                }
+                didObserveAccessibilityGrid = true
+                accessibilityGridSnapshot = snapshot
+                accessibilityGrid.fulfill()
+            }
+        )
+        let rootView = dependencyScope.rootView(
+            appSettings: settings,
+            purchasedProductState: purchaseHarness.state,
+            teamStore: teamStore,
+            persistenceStores: persistenceStores
+        ) {
+            ContentView(continuity: continuity)
+        }
+        let compactSize = CGSize(width: 320, height: 844)
+        let hostedContent = try HostedContentView(rootView: rootView, size: compactSize)
+        let hostingController = hostedContent.hostingController
+        defer { hostedContent.remove() }
+        hostingController.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+
+        resize(
+            hostingController,
+            container: hostedContent.container,
+            widthConstraint: hostedContent.widthConstraint,
+            heightConstraint: hostedContent.heightConstraint,
+            to: compactSize,
+            sizeClass: .compact
+        )
+        let geometryChanged = recorder.expectGeometry(
+            generation: 0,
+            sizeClass: .compact,
+            size: mountedContentSize(in: hostingController)
+        )
+        await fulfillment(of: [geometryChanged, accessibilityGrid], timeout: 5)
+        let geometry = try XCTUnwrap(recorder.latestGeometry(for: 0))
+        let gridGeometry = try XCTUnwrap(accessibilityGridSnapshot)
+        assertMountedContentGeometry(geometry, in: hostingController, expectedSizeClass: .compact)
+
+        let hostView = hostingController.view!
+        let safeAreaFrame = hostView.safeAreaLayoutGuide.layoutFrame
+        attachHostedScreenshot(hostView, named: "Home at accessibility XXXL and 320pt", to: self)
+        XCTAssertEqual(hostingController.view.traitCollection.preferredContentSizeCategory, .accessibilityExtraExtraExtraLarge)
+        XCTAssertEqual(geometry.size.width, compactSize.width, accuracy: 1)
+        XCTAssertEqual(geometry.horizontalSizeClass, .compact)
+        XCTAssertEqual(ContentView.accessibilityHomeGridMinimumWidth, compactSize.width - 32, accuracy: 1)
+        XCTAssertTrue(gridGeometry.dynamicTypeSize.isAccessibilitySize)
+        XCTAssertEqual(gridGeometry.horizontalSizeClass, .compact)
+        XCTAssertEqual(gridGeometry.size.width, ContentView.accessibilityHomeGridMinimumWidth, accuracy: 1)
+        XCTAssertEqual(geometry.size.width - gridGeometry.size.width, 32, accuracy: 1)
+        XCTAssertEqual(safeAreaFrame.width, geometry.size.width, accuracy: 1)
+        attachHostedLayoutEvidence(
+            "host: \(compactSize)\ndynamicType: \(hostingController.view.traitCollection.preferredContentSizeCategory.rawValue)\nroot: size=\(geometry.size), safeArea=\(safeAreaFrame), horizontalSizeClass=\(String(describing: geometry.horizontalSizeClass))\nhome grid: size=\(gridGeometry.size), dynamicTypeSize=\(gridGeometry.dynamicTypeSize)",
+            named: "Accessibility home grid at 320 points",
+            to: self
+        )
+    }
+
     func testImmutableNumberFormatsPreserveDisplayOutput() {
         XCTAssertEqual(PokedexNumberFormat.twoDigit.format(1), "01")
         XCTAssertEqual(PokedexNumberFormat.pokemonIndex.format(25), "025")
@@ -627,6 +2823,1059 @@ final class PurchasedProductStateTestHarness {
     func cleanUp() {
         defaults.removePersistentDomain(forName: suiteName)
     }
+}
+
+@MainActor
+private final class AdaptiveContinuityRecorder {
+
+    private struct RouteIdentityWaiter {
+        let generation: Int
+        let identity: ContentViewRouteIdentity
+        let expectation: XCTestExpectation
+    }
+
+    private struct RootWaiter {
+        let generation: Int
+        let sizeClass: UserInterfaceSizeClass
+        let pathCount: Int
+        let sheet: ContentViewSheet?
+        let selectedGame: Game?
+        let expectation: XCTestExpectation
+    }
+
+    private struct PokemonListWaiter {
+        let generation: Int
+        let sizeClass: UserInterfaceSizeClass
+        let query: String?
+        let selectedTab: PokemonListContinuityTab?
+        let filterGame: Game?
+        let filterPokedex: Pokedex?
+        let sortBy: PokemonFilter.SortBy?
+        let sortOrder: PokedexCore.SortOrder?
+        let isFilterPresented: Bool?
+        let expectation: XCTestExpectation
+    }
+
+    private struct GeometryWaiter {
+        let generation: Int
+        let sizeClass: UserInterfaceSizeClass
+        let size: CGSize
+        let expectation: XCTestExpectation
+    }
+
+    private struct PokemonFilterGeometryWaiter {
+        let generation: Int
+        let sizeClass: UserInterfaceSizeClass
+        let expectation: XCTestExpectation
+    }
+
+    private struct TeamListWaiter {
+        let generation: Int
+        let sizeClass: UserInterfaceSizeClass
+        let game: Game
+        let teamID: UUID
+        let expectation: XCTestExpectation
+    }
+
+    private struct TeamViewWaiter {
+        let generation: Int
+        let sizeClass: UserInterfaceSizeClass
+        let game: Game
+        let teamID: UUID
+        let memberID: UUID
+        let expectation: XCTestExpectation
+    }
+
+    private struct TeamMemberEditorWaiter {
+        let generation: Int
+        let sizeClass: UserInterfaceSizeClass
+        let memberID: UUID
+        let game: Game
+        let nickname: String
+        let level: Double
+        let expectation: XCTestExpectation
+    }
+
+    private struct TeamListCellGeometryWaiter {
+        let generation: Int
+        let sizeClass: UserInterfaceSizeClass
+        let teamID: UUID
+        let expectation: XCTestExpectation
+    }
+
+    private struct TeamViewCellGeometryWaiter {
+        let generation: Int
+        let sizeClass: UserInterfaceSizeClass
+        let memberID: UUID
+        let expectation: XCTestExpectation
+    }
+
+    private struct TeamMemberWaiter {
+        let generation: Int
+        let sizeClass: UserInterfaceSizeClass
+        let memberID: UUID
+        let game: Game
+        let nickname: String
+        let level: Double
+        let isEditorPresented: Bool
+        let expectation: XCTestExpectation
+    }
+
+    private struct DualTypeWaiter {
+        let generation: Int
+        let sizeClass: UserInterfaceSizeClass
+        let firstType: PokemonType
+        let secondType: PokemonType
+        let expectation: XCTestExpectation
+    }
+
+    private struct BattleAssistantWaiter {
+        let generation: Int
+        let sizeClass: UserInterfaceSizeClass
+        let game: Game
+        let level: Double
+        let pokemonName: String
+        let formIndex: Int
+        let expectation: XCTestExpectation
+    }
+
+    private var routeIdentityWaiters: [RouteIdentityWaiter] = []
+    private var rootWaiters: [RootWaiter] = []
+    private var pokemonListWaiters: [PokemonListWaiter] = []
+    private var geometryWaiters: [GeometryWaiter] = []
+    private var pokemonFilterGeometryWaiters: [PokemonFilterGeometryWaiter] = []
+    private var sheetVisibilityWaiters: [(Bool, XCTestExpectation)] = []
+    private var pokemonFilterVisibilityWaiters: [(Bool, XCTestExpectation)] = []
+    private var teamListWaiters: [TeamListWaiter] = []
+    private var teamViewWaiters: [TeamViewWaiter] = []
+    private var teamMemberEditorWaiters: [TeamMemberEditorWaiter] = []
+    private var teamListCellGeometryWaiters: [TeamListCellGeometryWaiter] = []
+    private var teamViewCellGeometryWaiters: [TeamViewCellGeometryWaiter] = []
+    private var teamMemberWaiters: [TeamMemberWaiter] = []
+    private var teamMemberEditorVisibilityWaiters: [(Bool, XCTestExpectation)] = []
+    private var dualTypeWaiters: [DualTypeWaiter] = []
+    private var battleAssistantWaiters: [BattleAssistantWaiter] = []
+
+    var generation = 0
+    weak var navigationStore: AnyObject?
+    weak var sheetState: AnyObject?
+    weak var pokemonListViewModel: AnyObject?
+    weak var teamListViewModel: AnyObject?
+    weak var teamViewModel: AnyObject?
+    weak var teamMemberViewModel: AnyObject?
+    weak var teamMemberEditorViewModel: AnyObject?
+    weak var battleAssistantViewModel: AnyObject?
+    private(set) var rootSnapshots: [ContentViewRootSnapshot] = []
+    private(set) var navigationDestinationIdentities: Set<ContentViewRouteIdentity> = []
+    private(set) var routeIdentitiesByGeneration: [Int: Set<ContentViewRouteIdentity>] = [:]
+    private(set) var pokemonListSnapshots: [PokemonListContinuitySnapshot] = []
+    private(set) var geometrySnapshots: [ContentViewGeometrySnapshot] = []
+    private(set) var pokemonFilterGeometrySnapshots: [PokemonFilterGeometrySnapshot] = []
+    private(set) var teamListSnapshots: [TeamListContinuitySnapshot] = []
+    private(set) var teamViewSnapshots: [TeamViewContinuitySnapshot] = []
+    private(set) var teamMemberEditorSnapshots: [TeamMemberEditorContinuitySnapshot] = []
+    private(set) var teamListCellGeometrySnapshots: [TeamListCellGeometrySnapshot] = []
+    private(set) var teamViewCellGeometrySnapshots: [TeamViewCellGeometrySnapshot] = []
+    private(set) var teamMemberSnapshots: [TeamMemberContinuitySnapshot] = []
+    private(set) var dualTypeSnapshots: [DualTypeContinuitySnapshot] = []
+    private(set) var battleAssistantSnapshots: [BattleAssistantContinuitySnapshot] = []
+    private(set) var isRootSheetVisible = false
+    private(set) var isPokemonFilterVisible = false
+    private(set) var isTeamMemberEditorVisible = false
+
+    func recordRouteIdentity(_ identity: ContentViewRouteIdentity) {
+        navigationDestinationIdentities.insert(identity)
+        routeIdentitiesByGeneration[generation, default: []].insert(identity)
+        let fulfilled = routeIdentityWaiters.filter {
+            $0.generation == generation && $0.identity == identity
+        }
+        routeIdentityWaiters.removeAll { waiter in
+            fulfilled.contains { $0.expectation === waiter.expectation }
+        }
+        fulfilled.forEach { $0.expectation.fulfill() }
+    }
+
+    func expectRouteIdentity(
+        generation: Int,
+        identity: ContentViewRouteIdentity
+    ) -> XCTestExpectation {
+        let result = XCTestExpectation(description: "Navigation destination identity at transition \(generation)")
+        if routeIdentitiesByGeneration[generation]?.contains(identity) == true {
+            result.fulfill()
+        } else {
+            routeIdentityWaiters.append(.init(
+                generation: generation,
+                identity: identity,
+                expectation: result
+            ))
+        }
+        return result
+    }
+
+    func record(_ snapshot: ContentViewRootSnapshot) {
+        rootSnapshots.append(snapshot)
+        let fulfilled = rootWaiters.filter {
+            $0.generation == snapshot.generation
+            && $0.sizeClass == snapshot.horizontalSizeClass
+            && $0.pathCount == snapshot.navigationPathCount
+            && $0.sheet == snapshot.presentedSheet
+            && ($0.selectedGame == nil || $0.selectedGame == snapshot.selectedGame)
+        }
+        rootWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
+        fulfilled.forEach { $0.expectation.fulfill() }
+    }
+
+    func record(_ snapshot: PokemonListContinuitySnapshot) {
+        pokemonListSnapshots.append(snapshot)
+        let fulfilled = pokemonListWaiters.filter {
+            $0.generation == snapshot.generation
+            && $0.sizeClass == snapshot.horizontalSizeClass
+            && ($0.query == nil || $0.query == snapshot.query)
+            && ($0.selectedTab == nil || $0.selectedTab == snapshot.selectedTab)
+            && ($0.filterGame == nil || $0.filterGame == snapshot.filter.game)
+            && ($0.filterPokedex == nil || $0.filterPokedex == snapshot.filter.pokedex)
+            && ($0.sortBy == nil || $0.sortBy == snapshot.filter.sortBy)
+            && ($0.sortOrder == nil || $0.sortOrder == snapshot.filter.sortOrder)
+            && ($0.isFilterPresented == nil || $0.isFilterPresented == snapshot.isFilterPresented)
+        }
+        pokemonListWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
+        fulfilled.forEach { $0.expectation.fulfill() }
+    }
+
+    func record(_ snapshot: ContentViewGeometrySnapshot) {
+        geometrySnapshots.append(snapshot)
+        let fulfilled = geometryWaiters.filter {
+            $0.generation == snapshot.generation
+            && $0.sizeClass == snapshot.horizontalSizeClass
+            && abs($0.size.width - snapshot.size.width) < 2
+            && abs($0.size.height - snapshot.size.height) < 2
+        }
+        geometryWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
+        fulfilled.forEach { $0.expectation.fulfill() }
+    }
+
+    func record(_ snapshot: PokemonFilterGeometrySnapshot) {
+        pokemonFilterGeometrySnapshots.append(snapshot)
+        let fulfilled = pokemonFilterGeometryWaiters.filter {
+            $0.generation == snapshot.generation
+            && $0.sizeClass == snapshot.horizontalSizeClass
+        }
+        pokemonFilterGeometryWaiters.removeAll { waiter in
+            fulfilled.contains { $0.expectation === waiter.expectation }
+        }
+        fulfilled.forEach { $0.expectation.fulfill() }
+    }
+
+    func record(_ snapshot: TeamListContinuitySnapshot) {
+        teamListSnapshots.append(snapshot)
+        let fulfilled = teamListWaiters.filter {
+            $0.generation == snapshot.generation
+            && $0.sizeClass == snapshot.horizontalSizeClass
+            && $0.game == snapshot.game
+            && snapshot.teamIDs.contains($0.teamID)
+        }
+        teamListWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
+        fulfilled.forEach { $0.expectation.fulfill() }
+    }
+
+    func record(_ snapshot: TeamViewContinuitySnapshot) {
+        teamViewSnapshots.append(snapshot)
+        let fulfilled = teamViewWaiters.filter {
+            $0.generation == snapshot.generation
+            && $0.sizeClass == snapshot.horizontalSizeClass
+            && $0.game == snapshot.game
+            && $0.teamID == snapshot.teamID
+            && snapshot.memberIDs.contains($0.memberID)
+        }
+        teamViewWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
+        fulfilled.forEach { $0.expectation.fulfill() }
+    }
+
+    func record(_ snapshot: TeamMemberEditorContinuitySnapshot) {
+        teamMemberEditorSnapshots.append(snapshot)
+        let fulfilled = teamMemberEditorWaiters.filter {
+            $0.generation == snapshot.generation
+            && $0.sizeClass == snapshot.horizontalSizeClass
+            && $0.memberID == snapshot.memberID
+            && $0.game == snapshot.game
+            && $0.nickname == snapshot.nickname
+            && $0.level == snapshot.level
+        }
+        teamMemberEditorWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
+        fulfilled.forEach { $0.expectation.fulfill() }
+    }
+
+    func record(_ snapshot: TeamListCellGeometrySnapshot) {
+        teamListCellGeometrySnapshots.append(snapshot)
+        let fulfilled = teamListCellGeometryWaiters.filter {
+            $0.generation == snapshot.generation
+            && $0.sizeClass == snapshot.horizontalSizeClass
+            && $0.teamID == snapshot.teamID
+            && snapshot.size.width > 0
+            && snapshot.size.height > 0
+        }
+        teamListCellGeometryWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
+        fulfilled.forEach { $0.expectation.fulfill() }
+    }
+
+    func record(_ snapshot: TeamViewCellGeometrySnapshot) {
+        teamViewCellGeometrySnapshots.append(snapshot)
+        let fulfilled = teamViewCellGeometryWaiters.filter {
+            $0.generation == snapshot.generation
+            && $0.sizeClass == snapshot.horizontalSizeClass
+            && $0.memberID == snapshot.memberID
+            && snapshot.size.width > 0
+            && snapshot.size.height > 0
+        }
+        teamViewCellGeometryWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
+        fulfilled.forEach { $0.expectation.fulfill() }
+    }
+
+    func record(_ snapshot: TeamMemberContinuitySnapshot) {
+        teamMemberSnapshots.append(snapshot)
+        let fulfilled = teamMemberWaiters.filter {
+            $0.generation == snapshot.generation
+            && $0.sizeClass == snapshot.horizontalSizeClass
+            && $0.memberID == snapshot.memberID
+            && $0.game == snapshot.game
+            && $0.nickname == snapshot.nickname
+            && $0.level == snapshot.level
+            && $0.isEditorPresented == snapshot.isEditorPresented
+        }
+        teamMemberWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
+        fulfilled.forEach { $0.expectation.fulfill() }
+    }
+
+    func record(_ snapshot: DualTypeContinuitySnapshot) {
+        dualTypeSnapshots.append(snapshot)
+        let fulfilled = dualTypeWaiters.filter {
+            $0.generation == snapshot.generation
+            && $0.sizeClass == snapshot.horizontalSizeClass
+            && $0.firstType == snapshot.firstType
+            && $0.secondType == snapshot.secondType
+        }
+        dualTypeWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
+        fulfilled.forEach { $0.expectation.fulfill() }
+    }
+
+    func record(_ snapshot: BattleAssistantContinuitySnapshot) {
+        battleAssistantSnapshots.append(snapshot)
+        guard let pokemonName = snapshot.pokemonName else { return }
+        let fulfilled = battleAssistantWaiters.filter {
+            $0.generation == snapshot.generation
+            && $0.sizeClass == snapshot.horizontalSizeClass
+            && $0.game == snapshot.game
+            && $0.level == snapshot.level
+            && $0.pokemonName == pokemonName
+            && $0.formIndex == snapshot.formIndex
+        }
+        battleAssistantWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
+        fulfilled.forEach { $0.expectation.fulfill() }
+    }
+
+    func recordSheetVisibility(_ isVisible: Bool) {
+        isRootSheetVisible = isVisible
+        let fulfilled = sheetVisibilityWaiters.filter { $0.0 == isVisible }
+        sheetVisibilityWaiters.removeAll { waiter in fulfilled.contains { $0.1 === waiter.1 } }
+        fulfilled.forEach { $0.1.fulfill() }
+    }
+
+    func recordPokemonFilterVisibility(_ isVisible: Bool) {
+        isPokemonFilterVisible = isVisible
+        let fulfilled = pokemonFilterVisibilityWaiters.filter { $0.0 == isVisible }
+        pokemonFilterVisibilityWaiters.removeAll { waiter in fulfilled.contains { $0.1 === waiter.1 } }
+        fulfilled.forEach { $0.1.fulfill() }
+    }
+
+    func recordTeamMemberEditorVisibility(_ isVisible: Bool) {
+        isTeamMemberEditorVisible = isVisible
+        let fulfilled = teamMemberEditorVisibilityWaiters.filter { $0.0 == isVisible }
+        teamMemberEditorVisibilityWaiters.removeAll { waiter in fulfilled.contains { $0.1 === waiter.1 } }
+        fulfilled.forEach { $0.1.fulfill() }
+    }
+
+    func expectRootSnapshot(
+        generation: Int,
+        sizeClass: UserInterfaceSizeClass,
+        pathCount: Int,
+        sheet: ContentViewSheet?,
+        selectedGame: Game? = nil
+    ) -> XCTestExpectation {
+        let result = XCTestExpectation(description: "ContentView state at transition \(generation)")
+        let isSatisfied = rootSnapshots.contains {
+            $0.generation == generation
+            && $0.horizontalSizeClass == sizeClass
+            && $0.navigationPathCount == pathCount
+            && $0.presentedSheet == sheet
+            && (selectedGame == nil || selectedGame == $0.selectedGame)
+        }
+        if isSatisfied {
+            result.fulfill()
+        } else {
+            rootWaiters.append(.init(
+                generation: generation,
+                sizeClass: sizeClass,
+                pathCount: pathCount,
+                sheet: sheet,
+                selectedGame: selectedGame,
+                expectation: result
+            ))
+        }
+        return result
+    }
+
+    func expectPokemonListSnapshot(
+        generation: Int,
+        sizeClass: UserInterfaceSizeClass,
+        query: String? = nil,
+        selectedTab: PokemonListContinuityTab? = nil,
+        filterGame: Game? = nil,
+        filterPokedex: Pokedex? = nil,
+        sortBy: PokemonFilter.SortBy? = nil,
+        sortOrder: PokedexCore.SortOrder? = nil,
+        isFilterPresented: Bool? = nil
+    ) -> XCTestExpectation {
+        let result = XCTestExpectation(description: "Pokémon list state at transition \(generation)")
+        let isSatisfied = pokemonListSnapshots.contains {
+            $0.generation == generation
+            && $0.horizontalSizeClass == sizeClass
+            && (query == nil || query == $0.query)
+            && (selectedTab == nil || selectedTab == $0.selectedTab)
+            && (filterGame == nil || filterGame == $0.filter.game)
+            && (filterPokedex == nil || filterPokedex == $0.filter.pokedex)
+            && (sortBy == nil || sortBy == $0.filter.sortBy)
+            && (sortOrder == nil || sortOrder == $0.filter.sortOrder)
+            && (isFilterPresented == nil || isFilterPresented == $0.isFilterPresented)
+        }
+        if isSatisfied {
+            result.fulfill()
+        } else {
+            pokemonListWaiters.append(.init(
+                generation: generation,
+                sizeClass: sizeClass,
+                query: query,
+                selectedTab: selectedTab,
+                filterGame: filterGame,
+                filterPokedex: filterPokedex,
+                sortBy: sortBy,
+                sortOrder: sortOrder,
+                isFilterPresented: isFilterPresented,
+                expectation: result
+            ))
+        }
+        return result
+    }
+
+    func expectGeometry(
+        generation: Int,
+        sizeClass: UserInterfaceSizeClass,
+        size: CGSize
+    ) -> XCTestExpectation {
+        let result = XCTestExpectation(description: "ContentView geometry at transition \(generation)")
+        let isSatisfied = geometrySnapshots.contains {
+            $0.generation == generation
+            && $0.horizontalSizeClass == sizeClass
+            && abs($0.size.width - size.width) < 2
+            && abs($0.size.height - size.height) < 2
+        }
+        if isSatisfied {
+            result.fulfill()
+        } else {
+            geometryWaiters.append(.init(
+                generation: generation,
+                sizeClass: sizeClass,
+                size: size,
+                expectation: result
+            ))
+        }
+        return result
+    }
+
+    func expectPokemonFilterGeometry(
+        generation: Int,
+        sizeClass: UserInterfaceSizeClass
+    ) -> XCTestExpectation {
+        let result = XCTestExpectation(description: "Mounted Pokémon filter geometry at transition \(generation)")
+        let isSatisfied = pokemonFilterGeometrySnapshots.contains {
+            $0.generation == generation
+            && $0.horizontalSizeClass == sizeClass
+        }
+        if isSatisfied {
+            result.fulfill()
+        } else {
+            pokemonFilterGeometryWaiters.append(.init(
+                generation: generation,
+                sizeClass: sizeClass,
+                expectation: result
+            ))
+        }
+        return result
+    }
+
+    func expectTeamListSnapshot(
+        generation: Int,
+        sizeClass: UserInterfaceSizeClass,
+        game: Game,
+        teamID: UUID
+    ) -> XCTestExpectation {
+        let result = XCTestExpectation(description: "Team list destination at transition \(generation)")
+        let isSatisfied = teamListSnapshots.contains {
+            $0.generation == generation
+            && $0.horizontalSizeClass == sizeClass
+            && $0.game == game
+            && $0.teamIDs.contains(teamID)
+        }
+        if isSatisfied {
+            result.fulfill()
+        } else {
+            teamListWaiters.append(.init(
+                generation: generation,
+                sizeClass: sizeClass,
+                game: game,
+                teamID: teamID,
+                expectation: result
+            ))
+        }
+        return result
+    }
+
+    func expectTeamViewSnapshot(
+        generation: Int,
+        sizeClass: UserInterfaceSizeClass,
+        game: Game,
+        teamID: UUID,
+        memberID: UUID
+    ) -> XCTestExpectation {
+        let result = XCTestExpectation(description: "Team destination at transition \(generation)")
+        let isSatisfied = teamViewSnapshots.contains {
+            $0.generation == generation
+            && $0.horizontalSizeClass == sizeClass
+            && $0.game == game
+            && $0.teamID == teamID
+            && $0.memberIDs.contains(memberID)
+        }
+        if isSatisfied {
+            result.fulfill()
+        } else {
+            teamViewWaiters.append(.init(
+                generation: generation,
+                sizeClass: sizeClass,
+                game: game,
+                teamID: teamID,
+                memberID: memberID,
+                expectation: result
+            ))
+        }
+        return result
+    }
+
+    func expectTeamMemberEditorSnapshot(
+        generation: Int,
+        sizeClass: UserInterfaceSizeClass,
+        memberID: UUID,
+        game: Game,
+        nickname: String,
+        level: Double
+    ) -> XCTestExpectation {
+        let result = XCTestExpectation(description: "Mounted team editor values at transition \(generation)")
+        let isSatisfied = teamMemberEditorSnapshots.contains {
+            $0.generation == generation
+            && $0.horizontalSizeClass == sizeClass
+            && $0.memberID == memberID
+            && $0.game == game
+            && $0.nickname == nickname
+            && $0.level == level
+        }
+        if isSatisfied {
+            result.fulfill()
+        } else {
+            teamMemberEditorWaiters.append(.init(
+                generation: generation,
+                sizeClass: sizeClass,
+                memberID: memberID,
+                game: game,
+                nickname: nickname,
+                level: level,
+                expectation: result
+            ))
+        }
+        return result
+    }
+
+    func expectTeamListCellGeometry(
+        generation: Int,
+        sizeClass: UserInterfaceSizeClass,
+        teamID: UUID
+    ) -> XCTestExpectation {
+        let result = XCTestExpectation(description: "Rendered team link geometry at transition \(generation)")
+        let isSatisfied = teamListCellGeometrySnapshots.contains {
+            $0.generation == generation
+            && $0.horizontalSizeClass == sizeClass
+            && $0.teamID == teamID
+            && $0.size.width > 0
+            && $0.size.height > 0
+        }
+        if isSatisfied {
+            result.fulfill()
+        } else {
+            teamListCellGeometryWaiters.append(.init(
+                generation: generation,
+                sizeClass: sizeClass,
+                teamID: teamID,
+                expectation: result
+            ))
+        }
+        return result
+    }
+
+    func expectTeamViewCellGeometry(
+        generation: Int,
+        sizeClass: UserInterfaceSizeClass,
+        memberID: UUID
+    ) -> XCTestExpectation {
+        let result = XCTestExpectation(description: "Rendered member link geometry at transition \(generation)")
+        let isSatisfied = teamViewCellGeometrySnapshots.contains {
+            $0.generation == generation
+            && $0.horizontalSizeClass == sizeClass
+            && $0.memberID == memberID
+            && $0.size.width > 0
+            && $0.size.height > 0
+        }
+        if isSatisfied {
+            result.fulfill()
+        } else {
+            teamViewCellGeometryWaiters.append(.init(
+                generation: generation,
+                sizeClass: sizeClass,
+                memberID: memberID,
+                expectation: result
+            ))
+        }
+        return result
+    }
+
+    func expectTeamMemberSnapshot(
+        generation: Int,
+        sizeClass: UserInterfaceSizeClass,
+        memberID: UUID,
+        game: Game,
+        nickname: String,
+        level: Double,
+        isEditorPresented: Bool
+    ) -> XCTestExpectation {
+        let result = XCTestExpectation(description: "Team-member editor state at transition \(generation)")
+        let isSatisfied = teamMemberSnapshots.contains {
+            $0.generation == generation
+            && $0.horizontalSizeClass == sizeClass
+            && $0.memberID == memberID
+            && $0.game == game
+            && $0.nickname == nickname
+            && $0.level == level
+            && $0.isEditorPresented == isEditorPresented
+        }
+        if isSatisfied {
+            result.fulfill()
+        } else {
+            teamMemberWaiters.append(.init(
+                generation: generation,
+                sizeClass: sizeClass,
+                memberID: memberID,
+                game: game,
+                nickname: nickname,
+                level: level,
+                isEditorPresented: isEditorPresented,
+                expectation: result
+            ))
+        }
+        return result
+    }
+
+    func expectTeamMemberEditorVisibility(_ isVisible: Bool) -> XCTestExpectation {
+        let result = XCTestExpectation(description: "Team-member editor visibility is \(isVisible)")
+        if isTeamMemberEditorVisible == isVisible {
+            result.fulfill()
+        } else {
+            teamMemberEditorVisibilityWaiters.append((isVisible, result))
+        }
+        return result
+    }
+
+    func expectDualTypeSnapshot(
+        generation: Int,
+        sizeClass: UserInterfaceSizeClass,
+        firstType: PokemonType,
+        secondType: PokemonType
+    ) -> XCTestExpectation {
+        let result = XCTestExpectation(description: "Dual-type selections at transition \(generation)")
+        dualTypeWaiters.append(.init(
+            generation: generation,
+            sizeClass: sizeClass,
+            firstType: firstType,
+            secondType: secondType,
+            expectation: result
+        ))
+        return result
+    }
+
+    func expectBattleAssistantSnapshot(
+        generation: Int,
+        sizeClass: UserInterfaceSizeClass,
+        game: Game,
+        level: Double,
+        pokemonName: String,
+        formIndex: Int
+    ) -> XCTestExpectation {
+        let result = XCTestExpectation(description: "Battle Assistant state at transition \(generation)")
+        battleAssistantWaiters.append(.init(
+            generation: generation,
+            sizeClass: sizeClass,
+            game: game,
+            level: level,
+            pokemonName: pokemonName,
+            formIndex: formIndex,
+            expectation: result
+        ))
+        return result
+    }
+
+    func expectSheetVisibility(_ isVisible: Bool) -> XCTestExpectation {
+        let result = XCTestExpectation(description: "Root sheet visibility is \(isVisible)")
+        if isRootSheetVisible == isVisible {
+            result.fulfill()
+        } else {
+            sheetVisibilityWaiters.append((isVisible, result))
+        }
+        return result
+    }
+
+    func expectPokemonFilterVisibility(_ isVisible: Bool) -> XCTestExpectation {
+        let result = XCTestExpectation(description: "Mounted Pokémon filter visibility is \(isVisible)")
+        if isPokemonFilterVisible == isVisible {
+            result.fulfill()
+        } else {
+            pokemonFilterVisibilityWaiters.append((isVisible, result))
+        }
+        return result
+    }
+
+    func latestRootSnapshot(for generation: Int) -> ContentViewRootSnapshot? {
+        rootSnapshots.last { $0.generation == generation }
+    }
+
+    func latestPokemonListSnapshot(for generation: Int) -> PokemonListContinuitySnapshot? {
+        pokemonListSnapshots.last { $0.generation == generation }
+    }
+
+    func latestGeometry(for generation: Int) -> ContentViewGeometrySnapshot? {
+        geometrySnapshots.last { $0.generation == generation }
+    }
+
+    func latestPokemonFilterGeometry(for generation: Int) -> PokemonFilterGeometrySnapshot? {
+        pokemonFilterGeometrySnapshots.last { $0.generation == generation }
+    }
+
+    func latestTeamListSnapshot(for generation: Int) -> TeamListContinuitySnapshot? {
+        teamListSnapshots.last { $0.generation == generation }
+    }
+
+    func latestTeamViewSnapshot(for generation: Int) -> TeamViewContinuitySnapshot? {
+        teamViewSnapshots.last { $0.generation == generation }
+    }
+
+    func latestTeamMemberEditorSnapshot(for generation: Int) -> TeamMemberEditorContinuitySnapshot? {
+        teamMemberEditorSnapshots.last { $0.generation == generation }
+    }
+
+    func latestTeamListCellGeometry(for generation: Int, teamID: UUID) -> TeamListCellGeometrySnapshot? {
+        teamListCellGeometrySnapshots.last { $0.generation == generation && $0.teamID == teamID }
+    }
+
+    func latestTeamViewCellGeometry(for generation: Int, memberID: UUID) -> TeamViewCellGeometrySnapshot? {
+        teamViewCellGeometrySnapshots.last { $0.generation == generation && $0.memberID == memberID }
+    }
+
+    func latestTeamMemberSnapshot(for generation: Int) -> TeamMemberContinuitySnapshot? {
+        teamMemberSnapshots.last { $0.generation == generation }
+    }
+
+    func latestDualTypeSnapshot(for generation: Int) -> DualTypeContinuitySnapshot? {
+        dualTypeSnapshots.last { $0.generation == generation }
+    }
+
+    func latestBattleAssistantSnapshot(for generation: Int) -> BattleAssistantContinuitySnapshot? {
+        battleAssistantSnapshots.last { $0.generation == generation }
+    }
+}
+
+private func makeTeamMember(
+    form: PokemonDetailForm,
+    id: UUID,
+    nickname: String,
+    level: Int
+) -> TeamMember {
+    TeamMember(
+        pokemon: form.pokemonName,
+        formName: form.name,
+        nickname: nickname,
+        level: level,
+        hp: .init(baseValue: form.baseStats.hp, ev: 0, iv: 0, isCalculated: true, value: 0),
+        attack: .init(baseValue: form.baseStats.attack, ev: 0, iv: 0, isCalculated: true, value: 0),
+        defense: .init(baseValue: form.baseStats.defense, ev: 0, iv: 0, isCalculated: true, value: 0),
+        specialAttack: .init(baseValue: form.baseStats.specialAttack, ev: 0, iv: 0, isCalculated: true, value: 0),
+        specialDefense: .init(baseValue: form.baseStats.specialDefense, ev: 0, iv: 0, isCalculated: true, value: 0),
+        speed: .init(baseValue: form.baseStats.speed, ev: 0, iv: 0, isCalculated: true, value: 0),
+        move1: nil,
+        move2: nil,
+        move3: nil,
+        move4: nil,
+        nature: nil,
+        ability: nil,
+        heldItem: nil,
+        game: form.game,
+        internalID: id
+    )
+}
+
+@MainActor
+private func attachHostedScreenshot(_ view: UIView, named name: String, to testCase: XCTestCase) {
+    let image = UIGraphicsImageRenderer(bounds: view.bounds).image { _ in
+        view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
+    }
+    let attachment = XCTAttachment(image: image)
+    attachment.name = name
+    attachment.lifetime = .keepAlways
+    testCase.add(attachment)
+}
+
+@MainActor
+/// Returns matching labels when they are visible and fully inside each clipping ancestor.
+private func visibleRenderedTextFrames(
+    matching text: String,
+    in root: UIView,
+    coordinateSpace: UIView
+) -> [CGRect] {
+    var frames: [CGRect] = []
+
+    func visibleFrame(for label: UILabel) -> CGRect? {
+        guard !label.bounds.isEmpty,
+              (label.textColor?.cgColor.alpha ?? 1) > 0.01
+        else {
+            return nil
+        }
+
+        let frame = label.convert(label.bounds, to: coordinateSpace)
+        var effectiveAlpha: CGFloat = 1
+        var ancestor: UIView? = label
+
+        while let view = ancestor {
+            guard !view.isHidden else { return nil }
+            effectiveAlpha *= view.alpha
+            guard effectiveAlpha > 0.01 else { return nil }
+
+            if view.clipsToBounds || view.layer.masksToBounds {
+                let labelBounds = label.convert(label.bounds, to: view)
+                guard view.bounds.contains(labelBounds) else { return nil }
+            }
+
+            if view === coordinateSpace {
+                let labelBounds = label.convert(label.bounds, to: view)
+                return view.bounds.contains(labelBounds) ? frame : nil
+            }
+
+            ancestor = view.superview
+        }
+
+        return nil
+    }
+
+    func collect(_ view: UIView) {
+        if let label = view as? UILabel,
+           (label.text == text || label.attributedText?.string == text),
+           let frame = visibleFrame(for: label) {
+            frames.append(frame)
+        }
+
+        view.subviews.forEach(collect)
+    }
+
+    collect(root)
+    return frames
+}
+
+@MainActor
+private func attachHostedLayoutEvidence(_ value: String, named name: String, to testCase: XCTestCase) {
+    let attachment = XCTAttachment(string: value)
+    attachment.name = name
+    attachment.lifetime = .keepAlways
+    testCase.add(attachment)
+}
+
+private final class IsolatedUserDefaults {
+
+    let suiteName = "com.danielbyon.pokedex.tests.layout-continuity.\(UUID().uuidString)"
+    let defaults: UserDefaults
+
+    init() {
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            fatalError("Unable to create isolated layout-continuity defaults")
+        }
+        defaults.removePersistentDomain(forName: suiteName)
+        self.defaults = defaults
+    }
+
+    func cleanUp() {
+        defaults.removePersistentDomain(forName: suiteName)
+    }
+}
+
+@MainActor
+private func waitForHostedAnimationsToSettle(
+    in view: UIView,
+    timeout: TimeInterval = 3
+) async -> Bool {
+    func containsAnimations(in layer: CALayer) -> Bool {
+        if !(layer.animationKeys() ?? []).isEmpty {
+            return true
+        }
+        for sublayer in layer.sublayers ?? [] where containsAnimations(in: sublayer) {
+            return true
+        }
+        return false
+    }
+
+    let deadline = CACurrentMediaTime() + timeout
+    var settledIntervals = 0
+    while CACurrentMediaTime() < deadline {
+        if containsAnimations(in: view.layer) {
+            settledIntervals = 0
+        } else {
+            settledIntervals += 1
+            if settledIntervals == 5 {
+                return true
+            }
+        }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    return !containsAnimations(in: view.layer)
+}
+
+/// Keeps one SwiftUI root mounted across test resizes and clears presentations before teardown.
+@MainActor
+private final class HostedContentView<Root: View> {
+
+    let hostingController: UIHostingController<Root>
+    let container: UIViewController
+    let widthConstraint: NSLayoutConstraint
+    let heightConstraint: NSLayoutConstraint
+    let window: UIWindow
+
+    init(rootView: Root, size: CGSize) throws {
+        let hostingController = UIHostingController(rootView: rootView)
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let windowScene = try XCTUnwrap(
+            scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first,
+            "The hosted continuity test requires an active app window scene."
+        )
+        let window = UIWindow(windowScene: windowScene)
+        let container = UIViewController()
+        container.loadViewIfNeeded()
+        container.view.backgroundColor = .systemBackground
+        container.addChild(hostingController)
+        hostingController.view.translatesAutoresizingMaskIntoConstraints = false
+        container.view.addSubview(hostingController.view)
+        let widthConstraint = hostingController.view.widthAnchor.constraint(equalToConstant: size.width)
+        let heightConstraint = hostingController.view.heightAnchor.constraint(equalToConstant: size.height)
+        NSLayoutConstraint.activate([
+            widthConstraint,
+            heightConstraint,
+            hostingController.view.centerXAnchor.constraint(equalTo: container.view.centerXAnchor),
+            hostingController.view.centerYAnchor.constraint(equalTo: container.view.centerYAnchor)
+        ])
+        hostingController.didMove(toParent: container)
+        window.rootViewController = container
+        window.makeKeyAndVisible()
+
+        self.hostingController = hostingController
+        self.container = container
+        self.widthConstraint = widthConstraint
+        self.heightConstraint = heightConstraint
+        self.window = window
+    }
+
+    func remove() {
+        hostingController.dismiss(animated: false)
+        hostingController.willMove(toParent: nil)
+        hostingController.view.removeFromSuperview()
+        hostingController.removeFromParent()
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+}
+
+@MainActor
+private func mountedContentSize(in hostingController: UIViewController) -> CGSize {
+    hostingController.view.layoutIfNeeded()
+    return hostingController.view.safeAreaLayoutGuide.layoutFrame.size
+}
+
+@MainActor
+private func assertMountedContentGeometry(
+    _ snapshot: ContentViewGeometrySnapshot,
+    in hostingController: UIViewController,
+    expectedSizeClass: UserInterfaceSizeClass,
+    file: StaticString = #filePath,
+    line: UInt = #line
+) {
+    let hostView = hostingController.view!
+    hostView.layoutIfNeeded()
+    let currentContentFrame = hostView.safeAreaLayoutGuide.layoutFrame
+    let expectedTraitSizeClass: UIUserInterfaceSizeClass
+    switch expectedSizeClass {
+    case .compact:
+        expectedTraitSizeClass = .compact
+    case .regular:
+        expectedTraitSizeClass = .regular
+    @unknown default:
+        expectedTraitSizeClass = .unspecified
+    }
+
+    XCTAssertEqual(snapshot.size.width, currentContentFrame.width, accuracy: 1, file: file, line: line)
+    XCTAssertEqual(snapshot.size.height, currentContentFrame.height, accuracy: 1, file: file, line: line)
+    XCTAssertEqual(snapshot.frame.size, snapshot.size, file: file, line: line)
+    XCTAssertEqual(snapshot.horizontalSizeClass, expectedSizeClass, file: file, line: line)
+    XCTAssertEqual(
+        hostingController.traitCollection.horizontalSizeClass,
+        expectedTraitSizeClass,
+        file: file,
+        line: line
+    )
+}
+
+@MainActor
+private func resize(
+    _ hostingController: UIViewController,
+    container: UIViewController,
+    widthConstraint: NSLayoutConstraint,
+    heightConstraint: NSLayoutConstraint,
+    to size: CGSize,
+    sizeClass: UserInterfaceSizeClass
+) {
+    let traitSizeClass: UIUserInterfaceSizeClass
+    switch sizeClass {
+    case .compact:
+        traitSizeClass = .compact
+    case .regular:
+        traitSizeClass = .regular
+    @unknown default:
+        traitSizeClass = .unspecified
+    }
+    hostingController.traitOverrides.horizontalSizeClass = traitSizeClass
+    widthConstraint.constant = size.width
+    heightConstraint.constant = size.height
+    hostingController.view.setNeedsLayout()
+    hostingController.view.layoutIfNeeded()
+    container.view.setNeedsLayout()
+    container.view.layoutIfNeeded()
 }
 
 @MainActor

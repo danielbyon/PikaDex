@@ -34,6 +34,29 @@ public final class AppSettings: ObservableObject {
         }
     }
 
+    convenience init() {
+        self.init(userDefaults: .appGroup)
+    }
+
+    /// Creates a settings owner backed by the supplied defaults suite.
+    init(userDefaults: UserDefaults) {
+        _currentGame = AppGroupStorage(
+            key: "com.danielbyon.pokedex.currentGame",
+            defaultValue: .sword,
+            store: userDefaults
+        )
+        _shouldUseMetersForHeight = AppGroupStorage(
+            key: "shouldUseMetersForHeight",
+            defaultValue: true,
+            store: userDefaults
+        )
+        _shouldUseKilogramsForWeight = AppGroupStorage(
+            key: "shouldUseKilogramsForWeight",
+            defaultValue: true,
+            store: userDefaults
+        )
+    }
+
 }
 
 private enum AppSettingsKey: DependencyKey {

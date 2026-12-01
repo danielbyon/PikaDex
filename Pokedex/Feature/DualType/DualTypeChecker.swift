@@ -11,10 +11,12 @@ import SwiftUI
 public struct DualTypeChecker: View {
 
     let game: Game
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @Query private var pokemonForms: QueryResults<PokemonDetailForm>
     @State private var firstType: PokemonType = .fire
     @State private var secondType: PokemonType = .flying
+    var continuity: ContentViewContinuityProbe? = nil
 
     private var types: [PokemonType] { PokemonType.allCases.sorted() }
 
@@ -59,13 +61,36 @@ public struct DualTypeChecker: View {
                 secondType: secondType,
                 game: game
             )
+            reportContinuity()
+            continuity?.onDualTypeActionsReady?(
+                DualTypeContinuityActions(
+                    setFirstType: { firstType = $0 },
+                    setSecondType: { secondType = $0 }
+                )
+            )
         }
         .onChange(of: firstType) { _, newType in
             updateFilter(forType: newType)
+            reportContinuity()
         }
         .onChange(of: secondType) { _, newType in
             updateFilter(forType: newType)
+            reportContinuity()
         }
+        .onChange(of: horizontalSizeClass) { _, _ in
+            reportContinuity()
+        }
+    }
+
+    private func reportContinuity() {
+        continuity?.onDualTypeSnapshot?(
+            DualTypeContinuitySnapshot(
+                generation: continuity?.transitionGeneration() ?? 0,
+                horizontalSizeClass: horizontalSizeClass,
+                firstType: firstType,
+                secondType: secondType
+            )
+        )
     }
 
     private func updateFilter(forType type: PokemonType) {
@@ -76,6 +101,18 @@ public struct DualTypeChecker: View {
         )
     }
 
+}
+
+struct DualTypeContinuitySnapshot {
+    let generation: Int
+    let horizontalSizeClass: UserInterfaceSizeClass?
+    let firstType: PokemonType
+    let secondType: PokemonType
+}
+
+struct DualTypeContinuityActions {
+    let setFirstType: (PokemonType) -> Void
+    let setSecondType: (PokemonType) -> Void
 }
 
 struct DualTypeChecker_Previews: PreviewProvider {

@@ -13,11 +13,16 @@ public struct HomeButton: View {
 
     public var body: some View {
         Button {
-            withAnimation {
-                navigationStore.clear()
-            }
+            Self.clearNavigation(in: navigationStore)
         } label: {
             Image(systemName: "house")
+                .accessibilityLabel("Home")
+        }
+    }
+
+    static func clearNavigation(in navigationStore: NavigationStore) {
+        withAnimation {
+            navigationStore.clear()
         }
     }
 

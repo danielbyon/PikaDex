@@ -9,14 +9,26 @@
 import Dependencies
 import SwiftUI
 
+enum ContentViewSheet: Hashable {
+    case selectGame
+    case settings
+    case store
+}
+
 struct ContentView: View {
 
+    /// Leaves room for the grid's horizontal padding in a 320-point compact viewport.
+    static let accessibilityHomeGridMinimumWidth: CGFloat = 288
+
     @Environment(\.appDependencyContext) private var appDependencyContext
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Dependency(\.appSettings) var settings
     @SceneStorage("navigationPath") private var navigationData: Data?
     @State private var columnVisibility: NavigationSplitViewVisibility = .doubleColumn
     @StateObject private var navigationStore = NavigationStore()
     @StateObject private var sheetState = SheetState<ContentViewSheet>()
+    let continuity: ContentViewContinuityProbe?
 
     private var spacing: CGFloat { 16.0 }
     private var largeButtonHeight: CGFloat { 150.0 }
@@ -37,18 +49,21 @@ struct ContentView: View {
         guard !titleComponents.isEmpty else { return "Machines" }
         return titleComponents.joined(separator: " / ")
     }
-    private var numberOfColumns: Int { 2 }
+    private var homeGridColumns: [GridItem] {
+        [GridItem(.adaptive(
+            minimum: dynamicTypeSize.isAccessibilitySize ? Self.accessibilityHomeGridMinimumWidth : 148,
+            maximum: dynamicTypeSize.isAccessibilitySize ? 450 : 280
+        ), spacing: spacing)]
+    }
 
-    private enum ContentViewSheet {
-        case selectGame
-        case settings
-        case store
+    init(continuity: ContentViewContinuityProbe? = nil) {
+        self.continuity = continuity
     }
 
     var body: some View {
         NavigationStack(path: $navigationStore.path) {
             ScrollView {
-                LazyVGrid(columns: Array(repeating: .init(spacing: spacing), count: numberOfColumns), spacing: spacing) {
+                LazyVGrid(columns: homeGridColumns, spacing: spacing) {
                     Section {
                         contentButtons()
                     } header: {
@@ -61,6 +76,20 @@ struct ContentView: View {
                         settingsButtons()
                     } header: {
                         gameSelectorButton()
+                    }
+                }
+                .background {
+                    if continuity?.onHomeGridGeometry != nil {
+                        GeometryReader { geometry in
+                            Color.clear
+                                // Measure the grid before its outer padding.
+                                .onAppear {
+                                    reportHomeGridGeometry(geometry.size)
+                                }
+                                .onChange(of: geometry.size) { _, size in
+                                    reportHomeGridGeometry(size)
+                                }
+                        }
                     }
                 }
                 .padding()
@@ -79,11 +108,95 @@ struct ContentView: View {
             .onOpenURL(perform: handleURL)
         }
         .navigationStore(navigationStore)
+        .background {
+            if continuity != nil {
+                GeometryReader { geometry in
+                    Color.clear
+                        .onAppear {
+                            reportGeometry(geometry.size, frame: geometry.frame(in: .global))
+                        }
+                        .onChange(of: geometry.size) { _, size in
+                            reportGeometry(size, frame: geometry.frame(in: .global))
+                            reportRootState()
+                        }
+                        .onChange(of: horizontalSizeClass) { _, _ in
+                            reportGeometry(geometry.size, frame: geometry.frame(in: .global))
+                        }
+                }
+            }
+        }
+        .onAppear {
+            reportRootState()
+            continuity?.onRootActionsReady?(
+                ContentViewRootActions(
+                    navigationOwner: navigationStore,
+                    sheetOwner: sheetState,
+                    setNavigationPath: { routes in
+                        navigationStore.path = NavigationPath(routes)
+                    },
+                    presentSheet: { sheet in
+                        sheetState.state = sheet
+                    },
+                    dismissSheet: {
+                        sheetState.state = nil
+                    }
+                )
+            )
+        }
+        .onChange(of: navigationStore.path.count) { _, _ in
+            reportRootState()
+        }
+        .onChange(of: sheetState.state) { _, _ in
+            reportRootState()
+        }
+        .onChange(of: horizontalSizeClass) { _, _ in
+            reportRootState()
+        }
+    }
+
+    private func reportRootState() {
+        continuity?.onRootSnapshot?(
+            ContentViewRootSnapshot(
+                generation: continuity?.transitionGeneration() ?? 0,
+                horizontalSizeClass: horizontalSizeClass,
+                navigationStoreID: ObjectIdentifier(navigationStore),
+                navigationPathCount: navigationStore.path.count,
+                sheetStateID: ObjectIdentifier(sheetState),
+                presentedSheet: sheetState.state,
+                isSheetPresented: sheetState.isShowing,
+                selectedGame: settings.currentGame
+            )
+        )
+    }
+
+    /// Records the measured bounds and horizontal size class of the mounted root.
+    private func reportGeometry(_ size: CGSize, frame: CGRect) {
+        continuity?.onGeometry?(
+            ContentViewGeometrySnapshot(
+                generation: continuity?.transitionGeneration() ?? 0,
+                size: size,
+                frame: frame,
+                horizontalSizeClass: horizontalSizeClass
+            )
+        )
+    }
+
+    /// Reports the home grid's rendered bounds and Dynamic Type size.
+    private func reportHomeGridGeometry(_ size: CGSize) {
+        continuity?.onHomeGridGeometry?(
+            ContentViewGridGeometrySnapshot(
+                generation: continuity?.transitionGeneration() ?? 0,
+                horizontalSizeClass: horizontalSizeClass,
+                dynamicTypeSize: dynamicTypeSize,
+                size: size
+            )
+        )
     }
 
     @ViewBuilder
     private func destination(for route: Route) -> some View {
-        switch route {
+        Group {
+            switch route {
         case .battleAssistant(let battleAssistant):
             switch battleAssistant {
             case .selectPokemon(let game, let onSelect):
@@ -120,9 +233,9 @@ struct ContentView: View {
             case .pokemonLocations(let pokemonDetailForm):
                 PokemonLocations(pokemonForm: pokemonDetailForm)
             case .team(_, _, let team):
-                TeamView(viewModel: team)
+                TeamView(viewModel: team, continuity: continuity)
             case .teamMember(_, _, _, let teamMember):
-                TeamMemberView(viewModel: teamMember)
+                TeamMemberView(viewModel: teamMember, continuity: continuity)
             case .type(let type, let game):
                 TypeView(type: type, game: game)
             }
@@ -131,9 +244,13 @@ struct ContentView: View {
             case .abilities:
                 AbilityList(game: settings.currentGame)
             case .battleAssistant:
-                BattleAssistant(game: settings.currentGame)
+                BattleAssistant(
+                    game: settings.currentGame,
+                    userDefaults: continuity?.battleAssistantUserDefaults ?? .appGroup,
+                    continuity: continuity
+                )
             case .dualType:
-                DualTypeChecker(game: settings.currentGame)
+                DualTypeChecker(game: settings.currentGame, continuity: continuity)
             case .moves:
                 MoveList(game: settings.currentGame)
             case .items:
@@ -145,15 +262,46 @@ struct ContentView: View {
             case .natures:
                 NatureList()
             case .pokemon:
-                PokemonList(game: settings.currentGame)
+                PokemonList(
+                    game: settings.currentGame,
+                    userDefaults: continuity?.pokemonListUserDefaults ?? .standard,
+                    continuity: continuity
+                )
             case .teams:
-                TeamList(game: settings.currentGame, dependencyContext: dependencyContext)
+                TeamList(
+                    game: settings.currentGame,
+                    dependencyContext: dependencyContext,
+                    continuity: continuity
+                )
             case .types:
                 TypeList(game: settings.currentGame)
             }
         case .url(let url):
             SafariView(url: url)
+            }
         }
+        .background {
+            if continuity != nil {
+                GeometryReader { geometry in
+                    Color.clear
+                        .onAppear {
+                            reportNavigationDestination(route)
+                        }
+                        // Track the displayed route when its width changes within one size class.
+                        .onChange(of: geometry.size) { _, _ in
+                            reportNavigationDestination(route)
+                        }
+                }
+            }
+        }
+        .onChange(of: horizontalSizeClass) { _, _ in
+            reportNavigationDestination(route)
+        }
+    }
+
+    /// Reports the mounted destination when it appears or its available bounds change.
+    private func reportNavigationDestination(_ route: Route) {
+        continuity?.onNavigationDestination?(ContentViewRouteIdentity(route))
     }
 
     @ViewBuilder
@@ -251,23 +399,30 @@ struct ContentView: View {
         return appDependencyContext
     }
 
-    @ViewBuilder
     private func sheetDestination() -> some View {
-        switch sheetState.state {
-        case .selectGame:
-            NavigationStack {
-                dependencyContext.withValues { GameSelector() }
+        Group {
+            switch sheetState.state {
+            case .selectGame:
+                NavigationStack {
+                    dependencyContext.withValues { GameSelector() }
+                }
+            case .settings:
+                NavigationStack {
+                    dependencyContext.withValues { Settings() }
+                }
+            case .store:
+                NavigationStack {
+                    Store(dependencyContext: dependencyContext)
+                }
+            case .none:
+                EmptyView()
             }
-        case .settings:
-            NavigationStack {
-                dependencyContext.withValues { Settings() }
-            }
-        case .store:
-            NavigationStack {
-                Store(dependencyContext: dependencyContext)
-            }
-        case .none:
-            EmptyView()
+        }
+        .onAppear {
+            continuity?.onRootSheetVisibility?(true)
+        }
+        .onDisappear {
+            continuity?.onRootSheetVisibility?(false)
         }
     }
 
@@ -292,6 +447,159 @@ struct ContentView: View {
         }
     }
 
+}
+
+/// Reports root state while leaving its navigation and presentation models owned by SwiftUI.
+struct ContentViewContinuityProbe {
+    let transitionGeneration: () -> Int
+    let onGeometry: ((ContentViewGeometrySnapshot) -> Void)?
+    let onHomeGridGeometry: ((ContentViewGridGeometrySnapshot) -> Void)?
+    let onRootSnapshot: ((ContentViewRootSnapshot) -> Void)?
+    let onRootActionsReady: ((ContentViewRootActions) -> Void)?
+    let onNavigationDestination: ((ContentViewRouteIdentity) -> Void)?
+    let onRootSheetVisibility: ((Bool) -> Void)?
+    let onPokemonListSnapshot: ((PokemonListContinuitySnapshot) -> Void)?
+    let onPokemonListActionsReady: ((PokemonListContinuityActions) -> Void)?
+    let onPokemonFilterVisibility: ((Bool) -> Void)?
+    let onPokemonFilterGeometry: ((PokemonFilterGeometrySnapshot) -> Void)?
+    let onBattleAssistantSnapshot: ((BattleAssistantContinuitySnapshot) -> Void)?
+    let onBattleAssistantActionsReady: ((BattleAssistantContinuityActions) -> Void)?
+    let onDualTypeSnapshot: ((DualTypeContinuitySnapshot) -> Void)?
+    let onDualTypeActionsReady: ((DualTypeContinuityActions) -> Void)?
+    let onTeamListSnapshot: ((TeamListContinuitySnapshot) -> Void)?
+    let onTeamListActionsReady: ((TeamListContinuityActions) -> Void)?
+    let onTeamListCellGeometry: ((TeamListCellGeometrySnapshot) -> Void)?
+    let onTeamViewSnapshot: ((TeamViewContinuitySnapshot) -> Void)?
+    let onTeamViewActionsReady: ((TeamViewContinuityActions) -> Void)?
+    let onTeamViewCellGeometry: ((TeamViewCellGeometrySnapshot) -> Void)?
+    let onTeamMemberSnapshot: ((TeamMemberContinuitySnapshot) -> Void)?
+    let onTeamMemberActionsReady: ((TeamMemberContinuityActions) -> Void)?
+    let onTeamMemberEditorVisibility: ((Bool) -> Void)?
+    let onTeamMemberEditorSnapshot: ((TeamMemberEditorContinuitySnapshot) -> Void)?
+    let onTeamMemberEditorActionsReady: ((TeamMemberEditorContinuityActions) -> Void)?
+    let pokemonListUserDefaults: UserDefaults?
+    let battleAssistantUserDefaults: UserDefaults?
+
+    init(
+        transitionGeneration: @escaping () -> Int = { 0 },
+        onGeometry: ((ContentViewGeometrySnapshot) -> Void)? = nil,
+        onHomeGridGeometry: ((ContentViewGridGeometrySnapshot) -> Void)? = nil,
+        onRootSnapshot: ((ContentViewRootSnapshot) -> Void)? = nil,
+        onRootActionsReady: ((ContentViewRootActions) -> Void)? = nil,
+        onNavigationDestination: ((ContentViewRouteIdentity) -> Void)? = nil,
+        onRootSheetVisibility: ((Bool) -> Void)? = nil,
+        onPokemonListSnapshot: ((PokemonListContinuitySnapshot) -> Void)? = nil,
+        onPokemonListActionsReady: ((PokemonListContinuityActions) -> Void)? = nil,
+        onPokemonFilterVisibility: ((Bool) -> Void)? = nil,
+        onPokemonFilterGeometry: ((PokemonFilterGeometrySnapshot) -> Void)? = nil,
+        onBattleAssistantSnapshot: ((BattleAssistantContinuitySnapshot) -> Void)? = nil,
+        onBattleAssistantActionsReady: ((BattleAssistantContinuityActions) -> Void)? = nil,
+        onDualTypeSnapshot: ((DualTypeContinuitySnapshot) -> Void)? = nil,
+        onDualTypeActionsReady: ((DualTypeContinuityActions) -> Void)? = nil,
+        onTeamListSnapshot: ((TeamListContinuitySnapshot) -> Void)? = nil,
+        onTeamListActionsReady: ((TeamListContinuityActions) -> Void)? = nil,
+        onTeamListCellGeometry: ((TeamListCellGeometrySnapshot) -> Void)? = nil,
+        onTeamViewSnapshot: ((TeamViewContinuitySnapshot) -> Void)? = nil,
+        onTeamViewActionsReady: ((TeamViewContinuityActions) -> Void)? = nil,
+        onTeamViewCellGeometry: ((TeamViewCellGeometrySnapshot) -> Void)? = nil,
+        onTeamMemberSnapshot: ((TeamMemberContinuitySnapshot) -> Void)? = nil,
+        onTeamMemberActionsReady: ((TeamMemberContinuityActions) -> Void)? = nil,
+        onTeamMemberEditorVisibility: ((Bool) -> Void)? = nil,
+        onTeamMemberEditorSnapshot: ((TeamMemberEditorContinuitySnapshot) -> Void)? = nil,
+        onTeamMemberEditorActionsReady: ((TeamMemberEditorContinuityActions) -> Void)? = nil,
+        pokemonListUserDefaults: UserDefaults? = nil,
+        battleAssistantUserDefaults: UserDefaults? = nil
+    ) {
+        self.transitionGeneration = transitionGeneration
+        self.onGeometry = onGeometry
+        self.onHomeGridGeometry = onHomeGridGeometry
+        self.onRootSnapshot = onRootSnapshot
+        self.onRootActionsReady = onRootActionsReady
+        self.onNavigationDestination = onNavigationDestination
+        self.onRootSheetVisibility = onRootSheetVisibility
+        self.onPokemonListSnapshot = onPokemonListSnapshot
+        self.onPokemonListActionsReady = onPokemonListActionsReady
+        self.onPokemonFilterVisibility = onPokemonFilterVisibility
+        self.onPokemonFilterGeometry = onPokemonFilterGeometry
+        self.onBattleAssistantSnapshot = onBattleAssistantSnapshot
+        self.onBattleAssistantActionsReady = onBattleAssistantActionsReady
+        self.onDualTypeSnapshot = onDualTypeSnapshot
+        self.onDualTypeActionsReady = onDualTypeActionsReady
+        self.onTeamListSnapshot = onTeamListSnapshot
+        self.onTeamListActionsReady = onTeamListActionsReady
+        self.onTeamListCellGeometry = onTeamListCellGeometry
+        self.onTeamViewSnapshot = onTeamViewSnapshot
+        self.onTeamViewActionsReady = onTeamViewActionsReady
+        self.onTeamViewCellGeometry = onTeamViewCellGeometry
+        self.onTeamMemberSnapshot = onTeamMemberSnapshot
+        self.onTeamMemberActionsReady = onTeamMemberActionsReady
+        self.onTeamMemberEditorVisibility = onTeamMemberEditorVisibility
+        self.onTeamMemberEditorSnapshot = onTeamMemberEditorSnapshot
+        self.onTeamMemberEditorActionsReady = onTeamMemberEditorActionsReady
+        self.pokemonListUserDefaults = pokemonListUserDefaults
+        self.battleAssistantUserDefaults = battleAssistantUserDefaults
+    }
+}
+
+/// A value-only report of the root view's current presentation and owner identities.
+struct ContentViewRootSnapshot {
+    let generation: Int
+    let horizontalSizeClass: UserInterfaceSizeClass?
+    let navigationStoreID: ObjectIdentifier
+    let navigationPathCount: Int
+    let sheetStateID: ObjectIdentifier
+    let presentedSheet: ContentViewSheet?
+    let isSheetPresented: Bool
+    let selectedGame: Game
+}
+
+enum ContentViewRouteIdentity: Hashable {
+    case tab(Tab)
+    case team(game: Game, teamID: UUID, viewModelID: ObjectIdentifier)
+    case teamMember(game: Game, teamID: UUID, memberID: UUID, viewModelID: ObjectIdentifier)
+    case other
+
+    init(_ route: Route) {
+        switch route {
+        case .tab(let tab):
+            self = .tab(tab)
+        case .content(.team(let game, let teamID, let viewModel)):
+            self = .team(game: game, teamID: teamID, viewModelID: ObjectIdentifier(viewModel))
+        case .content(.teamMember(let game, let teamID, let memberID, let viewModel)):
+            self = .teamMember(
+                game: game,
+                teamID: teamID,
+                memberID: memberID,
+                viewModelID: ObjectIdentifier(viewModel)
+            )
+        default:
+            self = .other
+        }
+    }
+}
+
+struct ContentViewGeometrySnapshot {
+    let generation: Int
+    let size: CGSize
+    let frame: CGRect
+    let horizontalSizeClass: UserInterfaceSizeClass?
+}
+
+/// A measured snapshot of the home grid at its current Dynamic Type size.
+struct ContentViewGridGeometrySnapshot {
+    let generation: Int
+    let horizontalSizeClass: UserInterfaceSizeClass?
+    let dynamicTypeSize: DynamicTypeSize
+    let size: CGSize
+}
+
+/// Provides short-lived operations on the root view's current state.
+struct ContentViewRootActions {
+    let navigationOwner: AnyObject
+    let sheetOwner: AnyObject
+    let setNavigationPath: ([Route]) -> Void
+    let presentSheet: (ContentViewSheet) -> Void
+    let dismissSheet: () -> Void
 }
 
 #if DEBUG
