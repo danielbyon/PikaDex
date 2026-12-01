@@ -256,6 +256,14 @@ struct TeamMemberEditor: View {
                     level: Binding(
                         get: { viewModel.level },
                         set: { viewModel.level = $0 }
+                    ),
+                    ability: Binding(
+                        get: { viewModel.ability },
+                        set: { viewModel.ability = $0 }
+                    ),
+                    move1: Binding(
+                        get: { viewModel.move1 },
+                        set: { viewModel.move1 = $0 }
                     )
                 )
             )
@@ -354,6 +362,8 @@ struct TeamMemberEditorContinuityActions {
     let viewModel: TeamMemberViewModel
     let nickname: Binding<String>
     let level: Binding<Double>
+    let ability: Binding<Ability?>
+    let move1: Binding<Move?>
 }
 
 /// Captures edited values from the mounted editor and its current model owner.

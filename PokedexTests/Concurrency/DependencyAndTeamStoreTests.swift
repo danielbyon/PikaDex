@@ -181,11 +181,6 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             sortBy: .name,
             sortOrder: .descending
         )
-        let initialGeometry = recorder.expectGeometry(
-            generation: 0,
-            sizeClass: .compact,
-            size: compactSize
-        )
         let initialSheet = recorder.expectSheetVisibility(true)
         resize(
             hostingController,
@@ -195,7 +190,17 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             to: compactSize,
             sizeClass: .compact
         )
+        let initialGeometry = recorder.expectGeometry(
+            generation: 0,
+            sizeClass: .compact,
+            size: mountedContentSize(in: hostingController)
+        )
         await fulfillment(of: [initialRoot, initialList, initialGeometry, initialSheet], timeout: 5)
+        assertMountedContentGeometry(
+            try XCTUnwrap(recorder.latestGeometry(for: 0)),
+            in: hostingController,
+            expectedSizeClass: .compact
+        )
 
         let initialNavigationStore = try XCTUnwrap(recorder.navigationStore)
         let initialSheetState = try XCTUnwrap(recorder.sheetState)
@@ -226,11 +231,6 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                 sortBy: .name,
                 sortOrder: .descending
             )
-            let geometryChanged = recorder.expectGeometry(
-                generation: generation,
-                sizeClass: sizeClass,
-                size: size
-            )
             resize(
                 hostingController,
                 container: container,
@@ -239,7 +239,17 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                 to: size,
                 sizeClass: sizeClass
             )
+            let geometryChanged = recorder.expectGeometry(
+                generation: generation,
+                sizeClass: sizeClass,
+                size: mountedContentSize(in: hostingController)
+            )
             await fulfillment(of: [rootChanged, listChanged, geometryChanged], timeout: 5)
+            assertMountedContentGeometry(
+                try XCTUnwrap(recorder.latestGeometry(for: generation)),
+                in: hostingController,
+                expectedSizeClass: sizeClass
+            )
 
             let rootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: generation))
             let listSnapshot = try XCTUnwrap(recorder.latestPokemonListSnapshot(for: generation))
@@ -306,6 +316,29 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         )
     }
 
+    func testGeometryWaiterRejectsSnapshotWithStaleHeight() async {
+        let recorder = AdaptiveContinuityRecorder()
+        let expectedSize = CGSize(width: 320, height: 778)
+        let staleSize = CGSize(width: 320, height: 700)
+        let waiter = recorder.expectGeometry(
+            generation: 2,
+            sizeClass: .compact,
+            size: expectedSize
+        )
+        waiter.isInverted = true
+
+        recorder.record(
+            ContentViewGeometrySnapshot(
+                generation: 2,
+                size: staleSize,
+                frame: CGRect(origin: .zero, size: staleSize),
+                horizontalSizeClass: .compact
+            )
+        )
+
+        await fulfillment(of: [waiter], timeout: 0.05)
+    }
+
     func testContentViewPreservesTeamMemberEditorValuesAcrossResizing() async throws {
         let isolatedDefaults = IsolatedUserDefaults()
         defer { isolatedDefaults.cleanUp() }
@@ -328,6 +361,14 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         XCTAssertEqual(pikachuForm.pokemonName, "Pikachu")
         XCTAssertEqual(pikachuForm.name, "Pikachu")
         XCTAssertEqual(pikachuForm.game, .sword)
+        let editedAbility = try XCTUnwrap(pikachuForm.primaryAbility)
+        let editedMove = try XCTUnwrap(
+            try persistenceStores.pokedex.fetch(
+                Move.self,
+                filter: MoveFilter(game: .sword, query: .exact("Thunder Shock"))
+            ).first,
+            "The bundled catalog must contain the Pikachu move selected in the mounted editor."
+        )
 
         let teamID = UUID(uuidString: "00000000-0000-0000-0000-000000000024")!
         let memberID = UUID(uuidString: "00000000-0000-0000-0000-000000000241")!
@@ -377,18 +418,22 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         var dismissEditorAction: (() -> Void)?
         var editorNicknameBinding: Binding<String>?
         var editorLevelBinding: Binding<Double>?
+        var editorAbilityBinding: Binding<Ability?>?
+        var editorMoveBinding: Binding<Move?>?
         var didCaptureTeamListOwner = false
         var didCaptureTeamViewOwner = false
         var didCaptureMemberOwner = false
         var didCaptureEditorOwner = false
         var didFulfillSavedEditedMember = false
-        let savedEditedMember = expectation(description: "Editor bindings publish changes to the isolated team store")
+        let savedEditedMember = expectation(description: "Mounted editor selections publish to the isolated team store")
         let teamStoreObservation = teamStore.teams.sink { teams in
             let savedMember = teams[.sword]?
                 .first(where: { $0.internalID == teamID })?
                 .members.first(where: { $0.internalID == memberID })
             if savedMember?.nickname == editedNickname
                 && savedMember?.level == Int(editedLevel)
+                && savedMember?.ability == editedAbility.name
+                && savedMember?.move1 == editedMove.name
                 && !didFulfillSavedEditedMember {
                 didFulfillSavedEditedMember = true
                 savedEditedMember.fulfill()
@@ -453,6 +498,8 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                 guard allowEditorBindingCapture, editorNicknameBinding == nil else { return }
                 editorNicknameBinding = actions.nickname
                 editorLevelBinding = actions.level
+                editorAbilityBinding = actions.ability
+                editorMoveBinding = actions.move1
             }
         )
         let rootView = dependencyScope.rootView(
@@ -490,11 +537,6 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             sizeClass: .compact,
             teamID: teamID
         )
-        let initialGeometryObservation = recorder.expectGeometry(
-            generation: 0,
-            sizeClass: .compact,
-            size: compactSize
-        )
         resize(
             hostingController,
             container: container,
@@ -503,9 +545,19 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             to: compactSize,
             sizeClass: .compact
         )
+        let initialGeometryObservation = recorder.expectGeometry(
+            generation: 0,
+            sizeClass: .compact,
+            size: mountedContentSize(in: hostingController)
+        )
         await fulfillment(
             of: [teamListRoot, visibleTeamList, visibleTeamCell, initialGeometryObservation],
             timeout: 10
+        )
+        assertMountedContentGeometry(
+            try XCTUnwrap(recorder.latestGeometry(for: 0)),
+            in: hostingController,
+            expectedSizeClass: .compact
         )
         guard await waitForHostedAnimationsToSettle(in: hostingController.view) else {
             XCTFail("The TeamList push did not settle before its compact geometry was captured.")
@@ -671,12 +723,18 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         do {
             let nicknameBinding = try XCTUnwrap(editorNicknameBinding)
             let levelBinding = try XCTUnwrap(editorLevelBinding)
+            let abilityBinding = try XCTUnwrap(editorAbilityBinding)
+            let moveBinding = try XCTUnwrap(editorMoveBinding)
             allowEditorBindingCapture = false
             nicknameBinding.wrappedValue = editedNickname
             levelBinding.wrappedValue = editedLevel
+            abilityBinding.wrappedValue = editedAbility
+            moveBinding.wrappedValue = editedMove
         }
         editorNicknameBinding = nil
         editorLevelBinding = nil
+        editorAbilityBinding = nil
+        editorMoveBinding = nil
 
         let editedMember = recorder.expectTeamMemberSnapshot(
             generation: 0,
@@ -696,6 +754,11 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             level: editedLevel
         )
         await fulfillment(of: [editedMember, editedEditor, savedEditedMember], timeout: 10)
+        XCTAssertEqual(
+            (recorder.teamMemberViewModel as? TeamMemberViewModel)?.ability?.name,
+            editedAbility.name
+        )
+        XCTAssertEqual((recorder.teamMemberViewModel as? TeamMemberViewModel)?.move1?.name, editedMove.name)
 
         let editorDismissedBeforeResize = recorder.expectTeamMemberEditorVisibility(false)
         let memberAfterEditorBack = recorder.expectTeamMemberSnapshot(
@@ -738,6 +801,8 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         dismissEditorAction = nil
         editorNicknameBinding = nil
         editorLevelBinding = nil
+        editorAbilityBinding = nil
+        editorMoveBinding = nil
 
         let initialRoot = recorder.expectRootSnapshot(
             generation: 0,
@@ -776,11 +841,6 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             nickname: editedNickname,
             level: editedLevel
         )
-        let initialGeometry = recorder.expectGeometry(
-            generation: 0,
-            sizeClass: .compact,
-            size: compactSize
-        )
         let initialTeamCell = recorder.expectTeamListCellGeometry(
             generation: 0,
             sizeClass: .compact,
@@ -800,6 +860,11 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             to: compactSize,
             sizeClass: .compact
         )
+        let initialGeometry = recorder.expectGeometry(
+            generation: 0,
+            sizeClass: .compact,
+            size: mountedContentSize(in: hostingController)
+        )
         await fulfillment(
             of: [
                 initialRoot,
@@ -813,6 +878,11 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                 editorVisible
             ],
             timeout: 10
+        )
+        assertMountedContentGeometry(
+            try XCTUnwrap(recorder.latestGeometry(for: 0)),
+            in: hostingController,
+            expectedSizeClass: .compact
         )
 
         let initialRootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 0))
@@ -903,11 +973,6 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                 nickname: editedNickname,
                 level: editedLevel
             )
-            let geometryChanged = recorder.expectGeometry(
-                generation: generation,
-                sizeClass: sizeClass,
-                size: size
-            )
             resize(
                 hostingController,
                 container: container,
@@ -916,9 +981,19 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                 to: size,
                 sizeClass: sizeClass
             )
+            let geometryChanged = recorder.expectGeometry(
+                generation: generation,
+                sizeClass: sizeClass,
+                size: mountedContentSize(in: hostingController)
+            )
             await fulfillment(
                 of: [rootChanged, memberChanged, editorChanged, geometryChanged, memberRouteIdentityChanged],
                 timeout: 10
+            )
+            assertMountedContentGeometry(
+                try XCTUnwrap(recorder.latestGeometry(for: generation)),
+                in: hostingController,
+                expectedSizeClass: sizeClass
             )
             XCTAssertNil(openTeamAction)
             XCTAssertNil(openMemberAction)
@@ -929,6 +1004,8 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             )
             XCTAssertNil(editorNicknameBinding)
             XCTAssertNil(editorLevelBinding)
+            XCTAssertNil(editorAbilityBinding)
+            XCTAssertNil(editorMoveBinding)
 
             let rootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: generation))
             let memberSnapshot = try XCTUnwrap(recorder.latestTeamMemberSnapshot(for: generation))
@@ -947,6 +1024,14 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             XCTAssertEqual(memberSnapshot.nickname, editedNickname)
             XCTAssertEqual(memberSnapshot.level, editedLevel)
             XCTAssertTrue(memberSnapshot.isEditorPresented)
+            XCTAssertEqual(
+                (recorder.teamMemberViewModel as? TeamMemberViewModel)?.ability?.name,
+                editedAbility.name
+            )
+            XCTAssertEqual(
+                (recorder.teamMemberViewModel as? TeamMemberViewModel)?.move1?.name,
+                editedMove.name
+            )
             XCTAssertEqual(editorSnapshot.viewModelID, initialViewModelID)
             XCTAssertEqual(editorSnapshot.memberID, memberID)
             XCTAssertEqual(editorSnapshot.nickname, editedNickname)
@@ -1141,11 +1226,6 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             sortOrder: .descending,
             isFilterPresented: false
         )
-        let initialGeometry = recorder.expectGeometry(
-            generation: 0,
-            sizeClass: .compact,
-            size: compactSize
-        )
         resize(
             hostingController,
             container: container,
@@ -1154,9 +1234,19 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             to: compactSize,
             sizeClass: .compact
         )
+        let initialGeometry = recorder.expectGeometry(
+            generation: 0,
+            sizeClass: .compact,
+            size: mountedContentSize(in: hostingController)
+        )
         await fulfillment(
             of: [initialRoot, initialList, initialGeometry],
             timeout: 10
+        )
+        assertMountedContentGeometry(
+            try XCTUnwrap(recorder.latestGeometry(for: 0)),
+            in: hostingController,
+            expectedSizeClass: .compact
         )
 
         let initialRootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 0))
@@ -1264,11 +1354,6 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                 sortOrder: .descending,
                 isFilterPresented: true
             )
-            let geometryChanged = recorder.expectGeometry(
-                generation: generation,
-                sizeClass: sizeClass,
-                size: size
-            )
             let filterGeometryChanged = recorder.expectPokemonFilterGeometry(
                 generation: generation,
                 sizeClass: sizeClass
@@ -1281,9 +1366,19 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                 to: size,
                 sizeClass: sizeClass
             )
+            let geometryChanged = recorder.expectGeometry(
+                generation: generation,
+                sizeClass: sizeClass,
+                size: mountedContentSize(in: hostingController)
+            )
             await fulfillment(
                 of: [rootChanged, listChanged, geometryChanged, filterGeometryChanged],
                 timeout: 10
+            )
+            assertMountedContentGeometry(
+                try XCTUnwrap(recorder.latestGeometry(for: generation)),
+                in: hostingController,
+                expectedSizeClass: sizeClass
             )
 
             let rootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: generation))
@@ -1394,11 +1489,6 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             pathCount: 1,
             sheet: nil
         )
-        let initialGeometry = recorder.expectGeometry(
-            generation: 0,
-            sizeClass: .compact,
-            size: compactSize
-        )
         resize(
             hostingController,
             container: container,
@@ -1407,7 +1497,17 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             to: compactSize,
             sizeClass: .compact
         )
+        let initialGeometry = recorder.expectGeometry(
+            generation: 0,
+            sizeClass: .compact,
+            size: mountedContentSize(in: hostingController)
+        )
         await fulfillment(of: [initialRoot, initialGeometry], timeout: 5)
+        assertMountedContentGeometry(
+            try XCTUnwrap(recorder.latestGeometry(for: 0)),
+            in: hostingController,
+            expectedSizeClass: .compact
+        )
 
         let originalNavigationID = try XCTUnwrap(recorder.latestRootSnapshot(for: 0)).navigationStoreID
         XCTAssertNotNil(recorder.navigationStore)
@@ -1418,11 +1518,6 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             sizeClass: .compact,
             pathCount: 0,
             sheet: nil
-        )
-        let remountedGeometry = recorder.expectGeometry(
-            generation: 1,
-            sizeClass: .compact,
-            size: compactSize
         )
         hostingController.rootView = dependencyScope.rootView(
             appSettings: settings,
@@ -1440,7 +1535,17 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             to: compactSize,
             sizeClass: .compact
         )
+        let remountedGeometry = recorder.expectGeometry(
+            generation: 1,
+            sizeClass: .compact,
+            size: mountedContentSize(in: hostingController)
+        )
         await fulfillment(of: [remountedRoot, remountedGeometry], timeout: 5)
+        assertMountedContentGeometry(
+            try XCTUnwrap(recorder.latestGeometry(for: 1)),
+            in: hostingController,
+            expectedSizeClass: .compact
+        )
 
         let remountedSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 1))
         XCTAssertEqual(remountedSnapshot.navigationPathCount, 0)
@@ -1521,11 +1626,6 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             firstType: .water,
             secondType: .ground
         )
-        let initialGeometry = recorder.expectGeometry(
-            generation: 0,
-            sizeClass: .compact,
-            size: compactSize
-        )
         resize(
             hostingController,
             container: container,
@@ -1534,7 +1634,17 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             to: compactSize,
             sizeClass: .compact
         )
+        let initialGeometry = recorder.expectGeometry(
+            generation: 0,
+            sizeClass: .compact,
+            size: mountedContentSize(in: hostingController)
+        )
         await fulfillment(of: [initialRoot, initialTypes, initialGeometry], timeout: 5)
+        assertMountedContentGeometry(
+            try XCTUnwrap(recorder.latestGeometry(for: 0)),
+            in: hostingController,
+            expectedSizeClass: .compact
+        )
 
         let initialRootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 0))
         let initialTypeSnapshot = try XCTUnwrap(recorder.latestDualTypeSnapshot(for: 0))
@@ -1559,11 +1669,6 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                 firstType: .water,
                 secondType: .ground
             )
-            let geometryChanged = recorder.expectGeometry(
-                generation: generation,
-                sizeClass: sizeClass,
-                size: size
-            )
             resize(
                 hostingController,
                 container: container,
@@ -1572,7 +1677,17 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                 to: size,
                 sizeClass: sizeClass
             )
+            let geometryChanged = recorder.expectGeometry(
+                generation: generation,
+                sizeClass: sizeClass,
+                size: mountedContentSize(in: hostingController)
+            )
             await fulfillment(of: [rootChanged, typesChanged, geometryChanged], timeout: 5)
+            assertMountedContentGeometry(
+                try XCTUnwrap(recorder.latestGeometry(for: generation)),
+                in: hostingController,
+                expectedSizeClass: sizeClass
+            )
 
             let rootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: generation))
             let typeSnapshot = try XCTUnwrap(recorder.latestDualTypeSnapshot(for: generation))
@@ -1676,11 +1791,6 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             pokemonName: "Pikachu",
             formIndex: 0
         )
-        let initialGeometry = recorder.expectGeometry(
-            generation: 0,
-            sizeClass: .compact,
-            size: compactSize
-        )
         resize(
             hostingController,
             container: container,
@@ -1689,7 +1799,17 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             to: compactSize,
             sizeClass: .compact
         )
+        let initialGeometry = recorder.expectGeometry(
+            generation: 0,
+            sizeClass: .compact,
+            size: mountedContentSize(in: hostingController)
+        )
         await fulfillment(of: [initialRoot, initialAssistant, initialGeometry], timeout: 5)
+        assertMountedContentGeometry(
+            try XCTUnwrap(recorder.latestGeometry(for: 0)),
+            in: hostingController,
+            expectedSizeClass: .compact
+        )
 
         let initialRootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 0))
         let initialAssistantSnapshot = try XCTUnwrap(recorder.latestBattleAssistantSnapshot(for: 0))
@@ -1716,11 +1836,6 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                 pokemonName: "Pikachu",
                 formIndex: 0
             )
-            let geometryChanged = recorder.expectGeometry(
-                generation: generation,
-                sizeClass: sizeClass,
-                size: size
-            )
             resize(
                 hostingController,
                 container: container,
@@ -1729,7 +1844,17 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                 to: size,
                 sizeClass: sizeClass
             )
+            let geometryChanged = recorder.expectGeometry(
+                generation: generation,
+                sizeClass: sizeClass,
+                size: mountedContentSize(in: hostingController)
+            )
             await fulfillment(of: [rootChanged, assistantChanged, geometryChanged], timeout: 5)
+            assertMountedContentGeometry(
+                try XCTUnwrap(recorder.latestGeometry(for: generation)),
+                in: hostingController,
+                expectedSizeClass: sizeClass
+            )
 
             let rootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: generation))
             let assistantSnapshot = try XCTUnwrap(recorder.latestBattleAssistantSnapshot(for: generation))
@@ -2517,7 +2642,7 @@ private final class AdaptiveContinuityRecorder {
             $0.generation == snapshot.generation
             && $0.sizeClass == snapshot.horizontalSizeClass
             && abs($0.size.width - snapshot.size.width) < 2
-            && snapshot.size.height > 0
+            && abs($0.size.height - snapshot.size.height) < 2
         }
         geometryWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
         fulfilled.forEach { $0.expectation.fulfill() }
@@ -2745,7 +2870,7 @@ private final class AdaptiveContinuityRecorder {
             $0.generation == generation
             && $0.horizontalSizeClass == sizeClass
             && abs($0.size.width - size.width) < 2
-            && $0.size.height > 0
+            && abs($0.size.height - size.height) < 2
         }
         if isSatisfied {
             result.fulfill()
@@ -3179,58 +3304,6 @@ private func attachHostedLayoutEvidence(_ value: String, named name: String, to 
     testCase.add(attachment)
 }
 
-@MainActor
-private enum HostedAccessibilityElement {
-    case view(UIView)
-    case element(UIAccessibilityElement)
-
-    var accessibilityLabel: String? {
-        switch self {
-        case .view(let view): view.accessibilityLabel
-        case .element(let element): element.accessibilityLabel
-        }
-    }
-
-    func activate() -> Bool {
-        switch self {
-        case .view(let view): view.accessibilityActivate()
-        case .element(let element): element.accessibilityActivate()
-        }
-    }
-}
-
-@MainActor
-private func activateAccessibilityElement(matching label: String, in root: UIView) -> Bool {
-    func find(in view: UIView) -> HostedAccessibilityElement? {
-        if view.isAccessibilityElement, view.accessibilityLabel == label {
-            return .view(view)
-        }
-
-        for element in view.accessibilityElements ?? [] {
-            if let childView = element as? UIView {
-                if childView.isAccessibilityElement, childView.accessibilityLabel == label {
-                    return .view(childView)
-                }
-                if let match = find(in: childView) {
-                    return match
-                }
-            } else if let accessibilityElement = element as? UIAccessibilityElement,
-                      accessibilityElement.accessibilityLabel == label {
-                return .element(accessibilityElement)
-            }
-        }
-
-        for child in view.subviews {
-            if let match = find(in: child) {
-                return match
-            }
-        }
-        return nil
-    }
-
-    return find(in: root)?.activate() ?? false
-}
-
 private final class IsolatedUserDefaults {
 
     let suiteName = "com.danielbyon.pokedex.tests.layout-continuity.\(UUID().uuidString)"
@@ -3331,6 +3404,45 @@ private final class HostedContentView<Root: View> {
         window.isHidden = true
         window.rootViewController = nil
     }
+}
+
+@MainActor
+private func mountedContentSize(in hostingController: UIViewController) -> CGSize {
+    hostingController.view.layoutIfNeeded()
+    return hostingController.view.safeAreaLayoutGuide.layoutFrame.size
+}
+
+@MainActor
+private func assertMountedContentGeometry(
+    _ snapshot: ContentViewGeometrySnapshot,
+    in hostingController: UIViewController,
+    expectedSizeClass: UserInterfaceSizeClass,
+    file: StaticString = #filePath,
+    line: UInt = #line
+) {
+    let hostView = hostingController.view!
+    hostView.layoutIfNeeded()
+    let currentContentFrame = hostView.safeAreaLayoutGuide.layoutFrame
+    let expectedTraitSizeClass: UIUserInterfaceSizeClass
+    switch expectedSizeClass {
+    case .compact:
+        expectedTraitSizeClass = .compact
+    case .regular:
+        expectedTraitSizeClass = .regular
+    @unknown default:
+        expectedTraitSizeClass = .unspecified
+    }
+
+    XCTAssertEqual(snapshot.size.width, currentContentFrame.width, accuracy: 1, file: file, line: line)
+    XCTAssertEqual(snapshot.size.height, currentContentFrame.height, accuracy: 1, file: file, line: line)
+    XCTAssertEqual(snapshot.frame.size, snapshot.size, file: file, line: line)
+    XCTAssertEqual(snapshot.horizontalSizeClass, expectedSizeClass, file: file, line: line)
+    XCTAssertEqual(
+        hostingController.traitCollection.horizontalSizeClass,
+        expectedTraitSizeClass,
+        file: file,
+        line: line
+    )
 }
 
 @MainActor
