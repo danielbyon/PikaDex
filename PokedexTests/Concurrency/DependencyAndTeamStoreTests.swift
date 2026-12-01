@@ -427,6 +427,21 @@ final class DependencyAndTeamStoreTests: XCTestCase {
     }
 
     func testContentViewPreservesTeamMemberEditorValuesAcrossResizing() async throws {
+        func assertPaddedCellFitsViewport(
+            frame: CGRect,
+            size: CGSize,
+            viewportFrame: CGRect,
+            viewportWidth: CGFloat,
+            name: String
+        ) {
+            XCTAssertEqual(size.width, viewportWidth - 32, accuracy: 1, "\(name) should keep 16-point side padding.")
+            XCTAssertGreaterThanOrEqual(frame.minX, viewportFrame.minX, "\(name) should start inside the viewport.")
+            XCTAssertLessThanOrEqual(frame.maxX, viewportFrame.maxX, "\(name) should end inside the viewport.")
+            XCTAssertGreaterThanOrEqual(frame.minX - viewportFrame.minX, 15, "\(name) should keep its leading inset.")
+            XCTAssertGreaterThanOrEqual(viewportFrame.maxX - frame.maxX, 15, "\(name) should keep its trailing inset.")
+            XCTAssertGreaterThanOrEqual(size.height, 44, "\(name) should retain a 44-point hit target.")
+        }
+
         let isolatedDefaults = IsolatedUserDefaults()
         defer { isolatedDefaults.cleanUp() }
         let settings = AppSettings(userDefaults: isolatedDefaults.defaults)
@@ -499,6 +514,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         var didConfigureRoot = false
         var allowNavigationActions = true
         var allowEditorBindingCapture = true
+        var editorBackActionExpectation: XCTestExpectation?
         var openTeamAction: ((UUID) -> Void)?
         var openMemberAction: ((UUID) -> Void)?
         var presentEditorAction: (() -> Void)?
@@ -573,6 +589,13 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                 if allowNavigationActions {
                     presentEditorAction = actions.presentEditor
                     dismissEditorAction = actions.dismissEditor
+                } else if let backActionExpectation = editorBackActionExpectation,
+                          let currentSnapshot = recorder.latestTeamMemberSnapshot(for: recorder.generation),
+                          currentSnapshot.horizontalSizeClass == .compact,
+                          currentSnapshot.viewModelID == ObjectIdentifier(actions.viewModel) {
+                    dismissEditorAction = actions.dismissEditor
+                    backActionExpectation.fulfill()
+                    editorBackActionExpectation = nil
                 }
             },
             onTeamMemberEditorVisibility: recorder.recordTeamMemberEditorVisibility,
@@ -652,18 +675,22 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         }
         let narrowTeamCell = try XCTUnwrap(recorder.latestTeamListCellGeometry(for: 0, teamID: teamID))
         let narrowRootGeometry = try XCTUnwrap(recorder.latestGeometry(for: 0))
+        let initialMountedRootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 0))
+        let initialNavigationStoreID = initialMountedRootSnapshot.navigationStoreID
+        let initialSheetStateID = initialMountedRootSnapshot.sheetStateID
         XCTAssertEqual(narrowRootGeometry.size.width, compactSize.width, accuracy: 1)
         XCTAssertGreaterThan(narrowRootGeometry.size.height, 0)
         XCTAssertEqual(narrowRootGeometry.frame.size, narrowRootGeometry.size)
         XCTAssertEqual(narrowRootGeometry.horizontalSizeClass, .compact)
-        XCTAssertGreaterThanOrEqual(narrowTeamCell.frame.minX, narrowRootGeometry.frame.minX)
-        XCTAssertLessThanOrEqual(narrowTeamCell.frame.maxX, narrowRootGeometry.frame.maxX)
         XCTAssertGreaterThanOrEqual(narrowTeamCell.frame.minY, narrowRootGeometry.frame.minY)
         XCTAssertLessThanOrEqual(narrowTeamCell.frame.maxY, narrowRootGeometry.frame.maxY)
-        XCTAssertEqual(narrowTeamCell.size.width, compactSize.width - 32, accuracy: 1)
-        XCTAssertGreaterThanOrEqual(narrowTeamCell.frame.minX - narrowRootGeometry.frame.minX, 15)
-        XCTAssertGreaterThanOrEqual(narrowRootGeometry.frame.maxX - narrowTeamCell.frame.maxX, 15)
-        XCTAssertGreaterThanOrEqual(narrowTeamCell.size.height, 44)
+        assertPaddedCellFitsViewport(
+            frame: narrowTeamCell.frame,
+            size: narrowTeamCell.size,
+            viewportFrame: narrowRootGeometry.frame,
+            viewportWidth: compactSize.width,
+            name: "TeamList cell at 320 points"
+        )
         let hostingView = try XCTUnwrap(hostingController.view)
         let hostingSafeAreaFrame = hostingView.safeAreaLayoutGuide.layoutFrame
         let hostingSafeAreaFrameInWindow = hostingView.convert(hostingSafeAreaFrame, to: window)
@@ -732,16 +759,15 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             .team(game: .sword, teamID: teamID, viewModelID: mountedTeamViewModelID)
         ))
         let narrowMemberCell = try XCTUnwrap(recorder.latestTeamViewCellGeometry(for: 0, memberID: memberID))
-        XCTAssertGreaterThan(narrowMemberCell.size.width, 0)
-        XCTAssertGreaterThanOrEqual(narrowMemberCell.size.height, 44)
-        XCTAssertGreaterThanOrEqual(narrowMemberCell.frame.minX, narrowRootGeometry.frame.minX)
-        XCTAssertLessThanOrEqual(narrowMemberCell.frame.maxX, narrowRootGeometry.frame.maxX)
         XCTAssertGreaterThanOrEqual(narrowMemberCell.frame.minY, narrowRootGeometry.frame.minY)
         XCTAssertLessThanOrEqual(narrowMemberCell.frame.maxY, narrowRootGeometry.frame.maxY)
-        XCTAssertEqual(narrowMemberCell.size.width, compactSize.width - 32, accuracy: 1)
-        XCTAssertGreaterThanOrEqual(narrowMemberCell.frame.minX - narrowRootGeometry.frame.minX, 15)
-        XCTAssertGreaterThanOrEqual(narrowRootGeometry.frame.maxX - narrowMemberCell.frame.maxX, 15)
-        XCTAssertGreaterThanOrEqual(narrowMemberCell.size.height, 44)
+        assertPaddedCellFitsViewport(
+            frame: narrowMemberCell.frame,
+            size: narrowMemberCell.size,
+            viewportFrame: narrowRootGeometry.frame,
+            viewportWidth: compactSize.width,
+            name: "TeamView member cell at 320 points"
+        )
         attachHostedLayoutEvidence(
             """
             host: \(compactSize)
@@ -1060,6 +1086,20 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                 nickname: editedNickname,
                 level: editedLevel
             )
+            XCTAssertNil(dismissEditorAction, "An editor action from before resizing must not be retained.")
+            var transitionExpectations = [
+                rootChanged,
+                memberChanged,
+                editorChanged,
+                memberRouteIdentityChanged
+            ]
+            if generation == 2 {
+                let freshBackAction = expectation(
+                    description: "The resized TeamMemberView publishes its current Back action"
+                )
+                editorBackActionExpectation = freshBackAction
+                transitionExpectations.append(freshBackAction)
+            }
             resize(
                 hostingController,
                 container: container,
@@ -1073,10 +1113,8 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                 sizeClass: sizeClass,
                 size: mountedContentSize(in: hostingController)
             )
-            await fulfillment(
-                of: [rootChanged, memberChanged, editorChanged, geometryChanged, memberRouteIdentityChanged],
-                timeout: 10
-            )
+            transitionExpectations.append(geometryChanged)
+            await fulfillment(of: transitionExpectations, timeout: 10)
             assertMountedContentGeometry(
                 try XCTUnwrap(recorder.latestGeometry(for: generation)),
                 in: hostingController,
@@ -1085,10 +1123,11 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             XCTAssertNil(openTeamAction)
             XCTAssertNil(openMemberAction)
             XCTAssertNil(presentEditorAction)
-            XCTAssertNil(
-                dismissEditorAction,
-                "Size-class observations must not retain a TeamMemberView action across transitions."
-            )
+            if generation == 1 {
+                XCTAssertNil(dismissEditorAction)
+            } else {
+                XCTAssertNotNil(dismissEditorAction, "The final mounted editor should publish a fresh Back action.")
+            }
             XCTAssertNil(editorNicknameBinding)
             XCTAssertNil(editorLevelBinding)
             XCTAssertNil(editorAbilityBinding)
@@ -1146,70 +1185,253 @@ final class DependencyAndTeamStoreTests: XCTestCase {
 
         recorder.generation = 3
         let editorDismissed = recorder.expectTeamMemberEditorVisibility(false)
-        let teamViewRestored = recorder.expectTeamViewSnapshot(
+        let memberAfterResizeBack = recorder.expectTeamMemberSnapshot(
             generation: 3,
+            sizeClass: .compact,
+            memberID: memberID,
+            game: .sword,
+            nickname: editedNickname,
+            level: editedLevel,
+            isEditorPresented: false
+        )
+        let dismissEditorAfterResize = try XCTUnwrap(dismissEditorAction)
+        dismissEditorAction = nil
+        dismissEditorAfterResize()
+        await fulfillment(of: [editorDismissed, memberAfterResizeBack], timeout: 5)
+        let memberAfterBackSnapshot = try XCTUnwrap(recorder.latestTeamMemberSnapshot(for: 3))
+        let mountedNavigationStore = try XCTUnwrap(recorder.navigationStore as? NavigationStore)
+        XCTAssertEqual(mountedNavigationStore.path.count, 3)
+        XCTAssertEqual(memberAfterBackSnapshot.viewModelID, initialViewModelID)
+        XCTAssertEqual(memberAfterBackSnapshot.memberID, memberID)
+        XCTAssertEqual(memberAfterBackSnapshot.nickname, editedNickname)
+        XCTAssertEqual(memberAfterBackSnapshot.level, editedLevel)
+        XCTAssertFalse(memberAfterBackSnapshot.isEditorPresented)
+        XCTAssertEqual((recorder.teamMemberViewModel as? TeamMemberViewModel)?.ability?.name, editedAbility.name)
+        XCTAssertEqual((recorder.teamMemberViewModel as? TeamMemberViewModel)?.move1?.name, editedMove.name)
+        XCTAssertTrue(recorder.navigationDestinationIdentities.contains(
+            .teamMember(
+                game: .sword,
+                teamID: teamID,
+                memberID: memberID,
+                viewModelID: initialViewModelID
+            )
+        ))
+
+        recorder.generation = 4
+        let teamViewRestored = recorder.expectTeamViewSnapshot(
+            generation: 4,
             sizeClass: .compact,
             game: .sword,
             teamID: teamID,
             memberID: memberID
         )
         let teamViewRoot = recorder.expectRootSnapshot(
-            generation: 3,
+            generation: 4,
             sizeClass: .compact,
             pathCount: 2,
             sheet: nil,
             selectedGame: .sword
         )
         let teamViewRouteIdentityChanged = recorder.expectRouteIdentity(
-            generation: 3,
+            generation: 4,
             identity: .team(game: .sword, teamID: teamID, viewModelID: initialTeamViewID)
         )
-        let mountedNavigationStore = try XCTUnwrap(recorder.navigationStore as? NavigationStore)
+        let restoredTeamViewCell = recorder.expectTeamViewCellGeometry(
+            generation: 4,
+            sizeClass: .compact,
+            memberID: memberID
+        )
         withAnimation {
             mountedNavigationStore.path.removeLast()
         }
         await fulfillment(
-            of: [editorDismissed, teamViewRestored, teamViewRoot, teamViewRouteIdentityChanged],
+            of: [teamViewRestored, teamViewRoot, teamViewRouteIdentityChanged, restoredTeamViewCell],
             timeout: 5
         )
         XCTAssertEqual(mountedNavigationStore.path.count, 2)
-        let restoredTeamView = try XCTUnwrap(recorder.latestTeamViewSnapshot(for: 3))
+        let restoredTeamView = try XCTUnwrap(recorder.latestTeamViewSnapshot(for: 4))
         XCTAssertEqual(restoredTeamView.viewModelID, initialTeamViewID)
         XCTAssertEqual(restoredTeamView.game, .sword)
         XCTAssertEqual(restoredTeamView.teamID, teamID)
         XCTAssertTrue(restoredTeamView.memberIDs.contains(memberID))
+        let restoredTeamViewCellAt320 = try XCTUnwrap(
+            recorder.latestTeamViewCellGeometry(for: 4, memberID: memberID)
+        )
+        XCTAssertEqual(restoredTeamViewCellAt320.viewModelID, initialTeamViewID)
+        assertPaddedCellFitsViewport(
+            frame: restoredTeamViewCellAt320.frame,
+            size: restoredTeamViewCellAt320.size,
+            viewportFrame: narrowRootGeometry.frame,
+            viewportWidth: compactSize.width,
+            name: "Restored TeamView member cell at 320 points"
+        )
 
-        recorder.generation = 4
+        let narrowTeamViewSize = CGSize(width: 300, height: 844)
+        recorder.generation = 5
+        let narrowTeamViewRoot = recorder.expectRootSnapshot(
+            generation: 5,
+            sizeClass: .compact,
+            pathCount: 2,
+            sheet: nil,
+            selectedGame: .sword
+        )
+        let narrowTeamViewCell = recorder.expectTeamViewCellGeometry(
+            generation: 5,
+            sizeClass: .compact,
+            memberID: memberID
+        )
+        let narrowTeamViewRoute = recorder.expectRouteIdentity(
+            generation: 5,
+            identity: .team(game: .sword, teamID: teamID, viewModelID: initialTeamViewID)
+        )
+        resize(
+            hostingController,
+            container: container,
+            widthConstraint: widthConstraint,
+            heightConstraint: heightConstraint,
+            to: narrowTeamViewSize,
+            sizeClass: .compact
+        )
+        let narrowTeamViewGeometry = recorder.expectGeometry(
+            generation: 5,
+            sizeClass: .compact,
+            size: mountedContentSize(in: hostingController)
+        )
+        await fulfillment(
+            of: [narrowTeamViewRoot, narrowTeamViewGeometry, narrowTeamViewCell, narrowTeamViewRoute],
+            timeout: 10
+        )
+        let narrowTeamViewGeometrySnapshot = try XCTUnwrap(recorder.latestGeometry(for: 5))
+        assertMountedContentGeometry(
+            narrowTeamViewGeometrySnapshot,
+            in: hostingController,
+            expectedSizeClass: .compact
+        )
+        let narrowTeamViewSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 5))
+        XCTAssertEqual(narrowTeamViewSnapshot.navigationStoreID, initialNavigationStoreID)
+        XCTAssertEqual(narrowTeamViewSnapshot.sheetStateID, initialSheetStateID)
+        XCTAssertEqual(narrowTeamViewSnapshot.navigationPathCount, 2)
+        let renderedTeamViewCellAt300 = try XCTUnwrap(
+            recorder.latestTeamViewCellGeometry(for: 5, memberID: memberID)
+        )
+        XCTAssertEqual(renderedTeamViewCellAt300.viewModelID, initialTeamViewID)
+        assertPaddedCellFitsViewport(
+            frame: renderedTeamViewCellAt300.frame,
+            size: renderedTeamViewCellAt300.size,
+            viewportFrame: narrowTeamViewGeometrySnapshot.frame,
+            viewportWidth: narrowTeamViewSize.width,
+            name: "TeamView member cell at 300 points"
+        )
+        let teamViewSafeAreaAt300 = hostingView.safeAreaLayoutGuide.layoutFrame
+        let teamViewSafeAreaInWindowAt300 = hostingView.convert(teamViewSafeAreaAt300, to: window)
+        attachHostedLayoutEvidence(
+            """
+            host: \(narrowTeamViewSize)
+            dynamicType: \(hostingView.traitCollection.preferredContentSizeCategory.rawValue)
+            root: size=\(narrowTeamViewGeometrySnapshot.size), frame=\(narrowTeamViewGeometrySnapshot.frame), horizontalSizeClass=compact
+            UIKit safe area: local=\(teamViewSafeAreaAt300), window=\(teamViewSafeAreaInWindowAt300)
+            TeamView member cell: size=\(renderedTeamViewCellAt300.size), frame=\(renderedTeamViewCellAt300.frame)
+            """,
+            named: "300-point TeamView layout measurements",
+            to: self
+        )
+        attachHostedScreenshot(hostingController.view, named: "TeamView compact 300pt", to: self)
+
+        let narrowTeamListSize = narrowTeamViewSize
+        recorder.generation = 6
         let teamListRestored = recorder.expectTeamListSnapshot(
-            generation: 4,
+            generation: 6,
             sizeClass: .compact,
             game: .sword,
             teamID: teamID
         )
         let teamListRootReturned = recorder.expectRootSnapshot(
-            generation: 4,
+            generation: 6,
             sizeClass: .compact,
             pathCount: 1,
             sheet: nil,
             selectedGame: .sword
         )
         let teamListRouteIdentityChanged = recorder.expectRouteIdentity(
-            generation: 4,
+            generation: 6,
             identity: .tab(.teams)
+        )
+        let teamListCellRestored = recorder.expectTeamListCellGeometry(
+            generation: 6,
+            sizeClass: .compact,
+            teamID: teamID
         )
         withAnimation {
             mountedNavigationStore.path.removeLast()
         }
-        await fulfillment(of: [teamListRestored, teamListRootReturned, teamListRouteIdentityChanged], timeout: 5)
-        let restoredTeamList = try XCTUnwrap(recorder.latestTeamListSnapshot(for: 4))
+        await fulfillment(
+            of: [teamListRestored, teamListRootReturned, teamListRouteIdentityChanged, teamListCellRestored],
+            timeout: 5
+        )
+        guard await waitForHostedAnimationsToSettle(in: hostingController.view) else {
+            XCTFail("The TeamList return did not settle at the narrow viewport.")
+            return
+        }
+        XCTAssertEqual(mountedNavigationStore.path.count, 1)
+        let restoredTeamList = try XCTUnwrap(recorder.latestTeamListSnapshot(for: 6))
         XCTAssertEqual(restoredTeamList.viewModelID, initialTeamListID)
         XCTAssertEqual(ObjectIdentifier(try XCTUnwrap(recorder.teamListViewModel)), initialTeamListID)
         XCTAssertEqual(restoredTeamList.game, .sword)
         XCTAssertEqual(restoredTeamList.teamIDs, initialTeamListSnapshot.teamIDs)
+        let narrowTeamListSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 6))
+        XCTAssertEqual(narrowTeamListSnapshot.navigationStoreID, initialNavigationStoreID)
+        XCTAssertEqual(narrowTeamListSnapshot.sheetStateID, initialSheetStateID)
+        XCTAssertEqual(narrowTeamListSnapshot.navigationPathCount, 1)
+        let teamListSafeAreaAt300 = hostingView.safeAreaLayoutGuide.layoutFrame
+        let teamListSafeAreaInWindowAt300 = hostingView.convert(teamListSafeAreaAt300, to: window)
+        let teamListHostBoundsAt300 = hostingView.bounds
+        XCTAssertEqual(teamListHostBoundsAt300.width, narrowTeamListSize.width, accuracy: 1)
+        XCTAssertEqual(teamListHostBoundsAt300.height, narrowTeamListSize.height, accuracy: 1)
+        XCTAssertEqual(hostingView.traitCollection.horizontalSizeClass, .compact)
+        XCTAssertEqual(teamListSafeAreaInWindowAt300.width, narrowTeamListSize.width, accuracy: 1)
+        let renderedTeamListCellAt300 = try XCTUnwrap(recorder.latestTeamListCellGeometry(for: 6, teamID: teamID))
+        XCTAssertEqual(renderedTeamListCellAt300.viewModelID, initialTeamListID)
+        assertPaddedCellFitsViewport(
+            frame: renderedTeamListCellAt300.frame,
+            size: renderedTeamListCellAt300.size,
+            viewportFrame: teamListSafeAreaInWindowAt300,
+            viewportWidth: narrowTeamListSize.width,
+            name: "TeamList cell at 300 points"
+        )
+        let teamListCellFrameInHostingViewAt300 = renderedTeamListCellAt300.frame.offsetBy(
+            dx: teamListSafeAreaAt300.minX - teamListSafeAreaInWindowAt300.minX,
+            dy: teamListSafeAreaAt300.minY - teamListSafeAreaInWindowAt300.minY
+        )
+        let teamListTitleFrameAt300 = try XCTUnwrap(
+            visibleRenderedTextFrames(
+                matching: "Teams",
+                in: hostingView,
+                coordinateSpace: hostingView
+            ).max(by: { $0.maxY < $1.maxY })
+        )
+        XCTAssertLessThanOrEqual(
+            teamListTitleFrameAt300.maxY,
+            teamListCellFrameInHostingViewAt300.minY + 1,
+            "The compact TeamList title must clear the first card at 300 points."
+        )
+        attachHostedLayoutEvidence(
+            """
+            host: \(narrowTeamListSize)
+            dynamicType: \(hostingView.traitCollection.preferredContentSizeCategory.rawValue)
+            SwiftUI root at 300 points: size=\(narrowTeamViewGeometrySnapshot.size), frame=\(narrowTeamViewGeometrySnapshot.frame), horizontalSizeClass=compact
+            Current TeamList host bounds: \(teamListHostBoundsAt300), horizontalSizeClass=\(String(describing: hostingView.traitCollection.horizontalSizeClass))
+            UIKit safe area: local=\(teamListSafeAreaAt300), window=\(teamListSafeAreaInWindowAt300)
+            TeamList cell: size=\(renderedTeamListCellAt300.size), frame=\(renderedTeamListCellAt300.frame)
+            TeamList title frame: \(teamListTitleFrameAt300)
+            """,
+            named: "300-point TeamList layout measurements",
+            to: self
+        )
+        attachHostedScreenshot(hostingController.view, named: "TeamList compact 300pt", to: self)
 
-        recorder.generation = 5
+        recorder.generation = 7
         let home = recorder.expectRootSnapshot(
-            generation: 5,
+            generation: 7,
             sizeClass: .compact,
             pathCount: 0,
             sheet: nil,
@@ -1217,8 +1439,9 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         )
         HomeButton.clearNavigation(in: mountedNavigationStore)
         await fulfillment(of: [home], timeout: 5)
-        let homeSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 5))
+        let homeSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 7))
         XCTAssertEqual(homeSnapshot.navigationPathCount, 0)
+        XCTAssertEqual(homeSnapshot.navigationStoreID, initialNavigationStoreID)
     }
 
     func testContentViewPreservesPokemonFilterPresentationAcrossResizing() async throws {
