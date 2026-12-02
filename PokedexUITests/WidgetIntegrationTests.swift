@@ -42,9 +42,8 @@ final class WidgetIntegrationTests: XCTestCase {
         XCTAssertTrue(homeButton.waitForExistence(timeout: 10), app.debugDescription)
         homeButton.tap()
         XCTAssertTrue(app.buttons["Pokémon"].waitForExistence(timeout: 10), app.debugDescription)
-        app.terminate()
-
         XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10), app.debugDescription)
         XCTAssertTrue(homeScreen.waitForExistence(timeout: 10), springboard.debugDescription)
 
         let widget = addWidget(

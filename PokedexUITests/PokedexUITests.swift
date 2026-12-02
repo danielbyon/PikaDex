@@ -172,18 +172,11 @@ final class PokedexUITests: XCTestCase {
         openHomeSection("Dual Type Checker", in: app)
 
         selectType("Water", pickerIdentifier: "dual-type.first", in: app)
-        selectType("Fire", pickerIdentifier: "dual-type.second", in: app)
+        selectType("Ground", pickerIdentifier: "dual-type.second", in: app)
 
-        let combinedEffectiveness = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label CONTAINS[c] %@", "4x")
-        ).firstMatch
+        let combinedEffectiveness = app.staticTexts["4x"].firstMatch
         XCTAssertTrue(combinedEffectiveness.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(
-            app.descendants(matching: .any).matching(
-                NSPredicate(format: "label CONTAINS[c] %@", "Electric")
-            ).firstMatch.exists,
-            app.debugDescription
-        )
+        XCTAssertTrue(app.staticTexts["GRASS"].waitForExistence(timeout: 10), app.debugDescription)
     }
 
     func testBattleAssistantSelectionShowsMoveGuidance() throws {
@@ -209,11 +202,24 @@ final class PokedexUITests: XCTestCase {
 
         XCTAssertTrue(app.navigationBars["Battle Assistant"].waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.staticTexts["Move Type Recommendations"].waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Possible Moves (based on level)"].exists, app.debugDescription)
-        XCTAssertTrue(
-            app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "Thunder")).firstMatch.exists,
-            app.debugDescription
+        XCTAssertTrue(app.staticTexts["GROUND"].waitForExistence(timeout: 10), app.debugDescription)
+
+        let levelSlider = app.sliders.firstMatch
+        XCTAssertTrue(levelSlider.waitForExistence(timeout: 10), app.debugDescription)
+        levelSlider.adjust(toNormalizedSliderPosition: 0.5)
+        let levelChanged = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value != %@", "100"),
+            object: levelSlider
         )
+        XCTAssertEqual(XCTWaiter.wait(for: [levelChanged], timeout: 10), .completed)
+
+        let possibleMoves = app.staticTexts["Possible Moves (based on level)"].firstMatch
+        bringIntoView(possibleMoves, in: app)
+        XCTAssertTrue(possibleMoves.isHittable, app.debugDescription)
+
+        let thunder = app.staticTexts["Thunder"].firstMatch
+        bringIntoView(thunder, in: app)
+        XCTAssertTrue(thunder.isHittable, app.debugDescription)
     }
 
     func testSettingsPreferencePersistsWithoutANewInitializationTokenAndStoreDismisses() throws {
@@ -222,9 +228,13 @@ final class PokedexUITests: XCTestCase {
 
         let heightPreference = app.switches["Show height in meters"]
         XCTAssertTrue(heightPreference.waitForExistence(timeout: 10), app.debugDescription)
-        if heightPreference.value as? String != "0" {
-            heightPreference.tap()
-        }
+        XCTAssertEqual(heightPreference.value as? String, "1", app.debugDescription)
+        heightPreference.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        let preferenceChanged = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", "0"),
+            object: heightPreference
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [preferenceChanged], timeout: 10), .completed)
         XCTAssertEqual(heightPreference.value as? String, "0", app.debugDescription)
 
         app.terminate()
@@ -233,7 +243,14 @@ final class PokedexUITests: XCTestCase {
         assertTestProfileActive(in: app)
         dismissFirstLaunchSheets(in: app)
         openHomeSection("Settings", in: app)
-        XCTAssertEqual(app.switches["Show height in meters"].value as? String, "0", app.debugDescription)
+        let persistedHeightPreference = app.switches["Show height in meters"]
+        XCTAssertTrue(persistedHeightPreference.waitForExistence(timeout: 10), app.debugDescription)
+        let preferenceRestored = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", "0"),
+            object: persistedHeightPreference
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [preferenceRestored], timeout: 10), .completed)
+        XCTAssertEqual(persistedHeightPreference.value as? String, "0", app.debugDescription)
 
         let done = app.buttons["Done"]
         XCTAssertTrue(done.waitForExistence(timeout: 10), app.debugDescription)
