@@ -248,7 +248,8 @@ final class PokedexUITests: XCTestCase {
 
     func testTeamDeepLinkChangesGameAndOpensTeams() throws {
         let app = try launchPokedex()
-        app.openURL(URL(string: "pikadex://teams/team-123?game=shield")!)
+        let deepLink = try XCTUnwrap(URL(string: "pikadex://teams/team-123?game=shield"))
+        app.open(deepLink)
 
         XCTAssertTrue(app.navigationBars["Teams"].waitForExistence(timeout: 10), app.debugDescription)
         app.buttons["Home"].tap()

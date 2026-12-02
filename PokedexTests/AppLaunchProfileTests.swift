@@ -65,7 +65,7 @@ final class AppLaunchProfileTests: XCTestCase {
             markerDuringReset = try self.marker()
         }
 
-        XCTAssertEqual(profile, .isolatedForTesting(simulatorID: simulatorID))
+        XCTAssertEqual(profile, .isolatedForTesting(simulatorIdentifier: simulatorID))
         XCTAssertEqual(resetCount, 1)
         XCTAssertEqual(markerDuringReset?.state, .initializing)
         XCTAssertEqual(try marker().state, .initialized)
@@ -87,7 +87,7 @@ final class AppLaunchProfileTests: XCTestCase {
             resetCount += 1
         }
 
-        XCTAssertEqual(profile, .isolatedForTesting(simulatorID: simulatorID))
+        XCTAssertEqual(profile, .isolatedForTesting(simulatorIdentifier: simulatorID))
         XCTAssertEqual(resetCount, 1)
     }
 
