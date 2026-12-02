@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "run-widget-integration-test.sh"
@@ -132,6 +133,7 @@ elif args[:1] == ["xcresulttool"]:
         simulator_create_status=0,
     ):
         environment = os.environ.copy()
+        environment.pop("PIKADEX_SIMULATOR_DESTINATION", None)
         environment["PATH"] = str(self.fake_bin) + os.pathsep + environment["PATH"]
         environment["FAKE_XCODEBUILD_ARGS"] = str(case / "xcodebuild-args.json")
         environment["FAKE_XCODEBUILD_ENV"] = str(case / "xcodebuild-env.json")
@@ -206,6 +208,19 @@ elif args[:1] == ["xcresulttool"]:
         self.assertEqual(simulator_environment["SIMULATOR_UDID"], SIMULATOR_ID)
         self.assertEqual(simulator_environment["PIKADEX_TEST_PROFILE_TOKEN"], SIMULATOR_RUN_TOKEN)
         self._assert_simulator_deleted(case)
+
+    def test_host_simulator_destination_does_not_leak_into_default_script_run(self):
+        case, evidence, _, _, database = self._case("host-destination")
+
+        with patch.dict(
+            os.environ,
+            {"PIKADEX_SIMULATOR_DESTINATION": f"platform=iOS Simulator,id={SIMULATOR_ID}"},
+        ):
+            result = self._run(case, evidence, database=database)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        create = next(call for call in self._xcrun_calls(case) if call[:2] == ["simctl", "create"])
+        self.assertEqual(create[3:], [SIMULATOR_DEVICE_TYPE, SIMULATOR_RUNTIME])
 
     def test_explicit_destination_override_selects_its_device_template(self):
         case, evidence, _, _, database = self._case("destination-override")
