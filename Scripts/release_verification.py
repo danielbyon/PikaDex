@@ -15,6 +15,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import uuid
 import xml.etree.ElementTree as ET
 
 
@@ -43,6 +44,16 @@ MANDATORY_SUITE_NAMES = {
     "PokedexConcurrencyTests",
     "DatabasePipelineTests",
 }
+REQUIRED_JOURNEY_SUITE_NAMES = {"UserJourneyUITests"}
+PYTHON_REGRESSION_TEST_MODULES = (
+    "Scripts.tests.test_release_verification_inventory",
+    "Scripts.tests.test_capture_enumeration_xcresult",
+    "Scripts.tests.test_catalog_cache",
+    "Scripts.tests.test_ci_catalog_verification",
+    "Scripts.tests.test_generated_database_selection",
+    "Scripts.tests.test_widget_integration_script",
+    "Scripts.tests.test_disposable_simulator",
+)
 
 
 class VerificationError(RuntimeError):
@@ -716,11 +727,30 @@ def _load_config(path: Path = CONFIG_PATH) -> dict:
     missing = sorted(MANDATORY_SUITE_NAMES - set(required))
     if missing:
         raise VerificationError(f"Configuration no longer requires the original suites: {missing}")
+    missing = sorted(REQUIRED_JOURNEY_SUITE_NAMES - set(required))
+    if missing:
+        raise VerificationError(f"Configuration does not require the user journey UI suite: {missing}")
     missing = sorted(set(required) - set(names))
     if missing:
         raise VerificationError(f"Required test suites are missing from configuration: {missing}")
     for suite in suites:
+        if "disposableSimulator" in suite and type(suite["disposableSimulator"]) is not bool:
+            raise VerificationError(f"Suite {suite['name']} has an invalid disposableSimulator value")
+        if suite.get("disposableSimulator") is True and suite.get("platform") != "ios-simulator":
+            raise VerificationError(f"Suite {suite['name']} requires a disposable iOS simulator")
         _suite_targets(suite)
+    journey_suite = next(
+        (suite for suite in suites if suite.get("name") == "UserJourneyUITests"),
+        None,
+    )
+    if (
+        journey_suite is None
+        or journey_suite.get("scheme") != "UserJourneyUITests"
+        or journey_suite.get("targetName") != "PokedexUITests"
+        or journey_suite.get("platform") != "ios-simulator"
+        or journey_suite.get("disposableSimulator") is not True
+    ):
+        raise VerificationError("UserJourneyUITests must use its shared scheme and disposable simulator")
     return document
 
 
@@ -913,6 +943,53 @@ def _parse_destination(value: str) -> dict[str, str]:
     return parsed
 
 
+def resolve_simulator_descriptor(destination_text: str, inventory: dict) -> dict:
+    """Return the matching simulator's name, ID, runtime, and device type."""
+    requested = _parse_destination(destination_text)
+    if requested.get("platform") != "iOS Simulator":
+        raise VerificationError("The simulator destination must use platform=iOS Simulator")
+    devices = inventory.get("devices")
+    if not isinstance(devices, dict):
+        raise VerificationError("Simulator inventory does not contain a devices map")
+    candidates = []
+    for runtime, runtime_devices in devices.items():
+        if "iOS" not in runtime or not isinstance(runtime_devices, list):
+            continue
+        for device in runtime_devices:
+            if not isinstance(device, dict) or not device.get("isAvailable", True):
+                continue
+            if requested.get("id") and device.get("udid") != requested["id"]:
+                continue
+            if requested.get("name") and device.get("name") != requested["name"]:
+                continue
+            if requested.get("OS"):
+                normalized = requested["OS"].replace(".", "-")
+                if not runtime.endswith(normalized) and runtime.split(".")[-1] != requested["OS"]:
+                    runtime_digits = runtime.rsplit("iOS-", 1)[-1].replace("-", ".")
+                    if runtime_digits != requested["OS"]:
+                        continue
+            candidates.append((runtime, device))
+    if len(candidates) != 1:
+        raise VerificationError(
+            f"Simulator destination resolved to {len(candidates)} available devices: {destination_text}"
+        )
+    runtime, device = candidates[0]
+    identifier = device.get("udid")
+    device_type = device.get("deviceTypeIdentifier")
+    if not isinstance(identifier, str) or not isinstance(device_type, str) or not device_type:
+        raise VerificationError("Resolved simulator is missing its identifier or device type")
+    try:
+        uuid.UUID(identifier)
+    except ValueError as error:
+        raise VerificationError("Resolved simulator has an invalid device identifier") from error
+    return {
+        "name": device.get("name"),
+        "identifier": identifier,
+        "runtime": runtime,
+        "deviceTypeIdentifier": device_type,
+    }
+
+
 class VerificationRunner:
     def __init__(self) -> None:
         self.root_input = Path(
@@ -933,6 +1010,10 @@ class VerificationRunner:
         )
         self.simulator_destination = ""
         self.simulator_info: dict = {}
+        self.ui_simulator_destination = ""
+        self.ui_simulator_info: dict = {}
+        self.ui_simulator_owner_token: str | None = None
+        self.ui_simulator_owner_path = self.evidence / "inventory" / "ui-simulator-ownership.json"
         self.configuration_error = None
         try:
             self.configuration = _load_config()
@@ -950,6 +1031,9 @@ class VerificationRunner:
         self.root_marker = self.root / ".pokedex-release-verification"
         self.gate_names = self._planned_gate_names()
 
+    def _requires_disposable_ui_simulator(self) -> bool:
+        return any(suite.get("disposableSimulator") is True for suite in self.configuration["suites"])
+
     def _planned_gate_names(self) -> list[str]:
         names = [
             "preflight",
@@ -961,12 +1045,16 @@ class VerificationRunner:
             "candidate_database_binding",
             "pokedex_build",
         ]
+        if self._requires_disposable_ui_simulator():
+            names.append("disposable_simulator_provision")
         for suite in self.configuration["suites"]:
             key = suite["name"]
             names.append(f"enumerate_{key}")
             if suite["platform"] == "macos":
                 names.append(f"build_for_testing_{key}")
             names.append(f"execute_{key}")
+        if self._requires_disposable_ui_simulator():
+            names.append("disposable_simulator_cleanup")
         names.extend(["source_database_integrity", "evidence_completeness"])
         return names
 
@@ -1074,6 +1162,7 @@ class VerificationRunner:
             "repository": "danielbyon/PikaDex",
             "repositoryRoot": str(REPOSITORY_ROOT),
             "configuredSimulatorDestination": self.simulator_destination_text,
+            "uiSimulatorOwnership": None,
             "requiredSuites": sorted(self.configuration["requiredSuites"]),
             "suiteConfigurationError": self.configuration_error,
             "artifactRoot": "evidence/",
@@ -1331,11 +1420,61 @@ class VerificationRunner:
             raise GateFailure(str(error), 2, "infrastructure_unavailable") from error
         for suite in self.configuration["suites"]:
             self.suite_records[suite["name"]] = verify_scheme_and_target_membership(REPOSITORY_ROOT, suite)
+        self._verify_python_regression_tests(log)
+
+    def _verify_python_regression_tests(self, log: Path) -> None:
+        workflow_identity = getattr(self, "_workflow_identity", None)
+        identity_is_complete = getattr(self, "_workflow_identity_is_complete", None)
+        if (
+            callable(workflow_identity)
+            and callable(identity_is_complete)
+            and identity_is_complete(workflow_identity())
+        ):
+            outcome = os.environ.get("PIKADEX_PYTHON_TEST_STEP_OUTCOME")
+            with log.open("a", encoding="utf-8") as output:
+                output.write(f"Hosted Python verifier test step outcome: {outcome or 'missing'}\n")
+                output.write("Modules: " + ", ".join(PYTHON_REGRESSION_TEST_MODULES) + "\n")
+            if outcome != "success":
+                raise GateFailure(
+                    "Hosted Python verifier regression tests did not report success",
+                    2,
+                    "python_test_step",
+                )
+            return
+
+        command = [sys.executable, "-m", "unittest", *PYTHON_REGRESSION_TEST_MODULES]
+        python_environment = os.environ.copy()
+        python_environment["PYTHONDONTWRITEBYTECODE"] = "1"
+        try:
+            result = subprocess.run(
+                command,
+                cwd=REPOSITORY_ROOT,
+                env=python_environment,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=900,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            with log.open("a", encoding="utf-8") as output:
+                output.write(f"$ {' '.join(command)}\n{type(error).__name__}: {error}\n")
+            raise GateFailure(
+                f"Python verifier regression tests could not complete: {type(error).__name__}: {error}",
+                2,
+                "python_test_execution",
+            ) from error
+        with log.open("a", encoding="utf-8") as output:
+            output.write(f"$ {' '.join(command)}\n")
+            output.write(result.stdout)
+            output.write(result.stderr)
+        if result.returncode:
+            raise GateFailure(
+                f"Python verifier regression tests exited with status {result.returncode}",
+                result.returncode,
+                "python_test_failure",
+            )
 
     def _resolve_simulator(self, log: Path) -> None:
-        requested = _parse_destination(self.simulator_destination_text)
-        if requested.get("platform") != "iOS Simulator":
-            raise VerificationError("The simulator destination must use platform=iOS Simulator")
         result = subprocess.run(
             ["/usr/bin/xcrun", "simctl", "list", "devices", "available", "--json"],
             capture_output=True,
@@ -1349,38 +1488,370 @@ class VerificationRunner:
             document = json.loads(result.stdout)
         except json.JSONDecodeError as error:
             raise VerificationError(f"Simulator inventory is invalid JSON: {error}") from error
-        devices = []
-        for runtime, runtime_devices in document.get("devices", {}).items():
-            if "iOS" not in runtime:
-                continue
-            for device in runtime_devices:
-                if device.get("isAvailable", True):
-                    devices.append((runtime, device))
-        candidates = []
-        for runtime, device in devices:
-            if requested.get("id") and device.get("udid") != requested["id"]:
-                continue
-            if requested.get("name") and device.get("name") != requested["name"]:
-                continue
-            if requested.get("OS"):
-                normalized = requested["OS"].replace(".", "-")
-                if not runtime.endswith(normalized) and runtime.split(".")[-1] != requested["OS"]:
-                    runtime_digits = runtime.rsplit("iOS-", 1)[-1].replace("-", ".")
-                    if runtime_digits != requested["OS"]:
-                        continue
-            candidates.append((runtime, device))
-        if len(candidates) != 1:
-            raise VerificationError(
-                f"Simulator destination resolved to {len(candidates)} available devices: {self.simulator_destination_text}"
+        self.simulator_info = resolve_simulator_descriptor(self.simulator_destination_text, document)
+        self.simulator_destination = f"platform=iOS Simulator,id={self.simulator_info['identifier']}"
+
+    def _run_simulator_command(self, arguments: list[str], log: Path, timeout: int = 180) -> str:
+        command = ["/usr/bin/xcrun", "simctl", *arguments]
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            with log.open("a", encoding="utf-8") as output:
+                output.write(f"$ {' '.join(command)}\n{type(error).__name__}: {error}\n")
+            raise GateFailure(
+                f"Simulator command could not complete: {type(error).__name__}: {error}",
+                2,
+                "infrastructure_unavailable",
+            ) from error
+        with log.open("a", encoding="utf-8") as output:
+            output.write(f"$ {' '.join(command)}\n")
+            output.write(result.stdout)
+            output.write(result.stderr)
+        if result.returncode:
+            raise GateFailure(
+                f"Simulator command exited with status {result.returncode}: {' '.join(command)}",
+                result.returncode,
+                "infrastructure_unavailable",
             )
-        runtime, device = candidates[0]
-        self.simulator_destination = f"platform=iOS Simulator,id={device['udid']}"
-        self.simulator_info = {
-            "name": device.get("name"),
-            "identifier": device.get("udid"),
-            "runtime": runtime,
-            "deviceTypeIdentifier": device.get("deviceTypeIdentifier"),
+        return result.stdout
+
+    def _write_ui_simulator_ownership(self, record: dict) -> None:
+        parent = self.ui_simulator_owner_path.parent
+        if parent.is_symlink() or self.ui_simulator_owner_path.is_symlink():
+            raise VerificationError("Disposable simulator ownership evidence cannot use symbolic links")
+        parent.mkdir(parents=True, exist_ok=True)
+        atomic_json(self.ui_simulator_owner_path, record)
+        self.manifest["uiSimulatorOwnership"] = {
+            "path": str(self.ui_simulator_owner_path.relative_to(self.evidence)),
+            "ownerToken": record.get("ownerToken"),
+            "state": record.get("state"),
+            "deviceIdentifier": record.get("deviceIdentifier"),
         }
+        self._write_manifest()
+
+    def _read_ui_simulator_ownership(self) -> dict:
+        path = self.ui_simulator_owner_path
+        if path.is_symlink() or path.parent.is_symlink():
+            raise VerificationError("Disposable simulator ownership evidence is a symbolic link")
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as error:
+            raise VerificationError(f"Disposable simulator ownership evidence is unreadable: {error}") from error
+        if not isinstance(record, dict) or record.get("schemaVersion") != 2:
+            raise VerificationError("Disposable simulator ownership evidence has an invalid schema")
+        manifest_record = self.manifest.get("uiSimulatorOwnership")
+        if (
+            not isinstance(manifest_record, dict)
+            or manifest_record.get("path") != str(path.relative_to(self.evidence))
+            or manifest_record.get("ownerToken") != record.get("ownerToken")
+            or self.ui_simulator_owner_token != record.get("ownerToken")
+            or record.get("verificationRoot") != str(self.root)
+        ):
+            raise VerificationError("Disposable simulator ownership evidence does not match this verifier run")
+        workflow_identity = getattr(self, "_workflow_identity", None)
+        if callable(workflow_identity) and record.get("workflowIdentity") != workflow_identity():
+            raise VerificationError("Disposable simulator ownership evidence belongs to another workflow attempt")
+        return record
+
+    def _simulator_inventory(self, log: Path) -> dict:
+        output = self._run_simulator_command(["list", "devices", "--json"], log)
+        try:
+            inventory = json.loads(output)
+        except json.JSONDecodeError as error:
+            raise GateFailure(f"Simulator inventory is invalid JSON: {error}", 2, "infrastructure_unavailable") from error
+        if not isinstance(inventory, dict) or not isinstance(inventory.get("devices"), dict):
+            raise GateFailure("Simulator inventory does not contain a devices map", 2, "infrastructure_unavailable")
+        return inventory
+
+    @staticmethod
+    def _devices_with_identifier(inventory: dict, identifier: str) -> list[tuple[str, dict]]:
+        matches = []
+        for runtime, devices in inventory.get("devices", {}).items():
+            if not isinstance(devices, list):
+                continue
+            matches.extend(
+                (runtime, device)
+                for device in devices
+                if isinstance(device, dict) and device.get("udid") == identifier
+            )
+        return matches
+
+    @staticmethod
+    def _simulator_inventory_identities(inventory: dict) -> list[dict]:
+        devices_by_runtime = inventory.get("devices")
+        if not isinstance(devices_by_runtime, dict):
+            raise GateFailure("Simulator inventory does not contain a devices map", 2, "infrastructure_unavailable")
+
+        identities = []
+        seen_identifiers = set()
+        for runtime, devices in devices_by_runtime.items():
+            if not isinstance(runtime, str) or not isinstance(devices, list):
+                raise GateFailure("Simulator inventory contains an invalid runtime entry", 2, "infrastructure_unavailable")
+            for device in devices:
+                if not isinstance(device, dict):
+                    raise GateFailure("Simulator inventory contains an invalid device entry", 2, "infrastructure_unavailable")
+                identifier = device.get("udid")
+                name = device.get("name")
+                device_type = device.get("deviceTypeIdentifier")
+                if not all(isinstance(value, str) and value for value in (identifier, name, device_type)):
+                    raise GateFailure("Simulator inventory contains an incomplete device identity", 2, "infrastructure_unavailable")
+                try:
+                    identifier_key = str(uuid.UUID(identifier))
+                except ValueError as error:
+                    raise GateFailure("Simulator inventory contains an invalid device identifier", 2, "infrastructure_unavailable") from error
+                if identifier_key in seen_identifiers:
+                    raise GateFailure("Simulator inventory contains duplicate device identifiers", 2, "simulator_identity")
+                seen_identifiers.add(identifier_key)
+                identities.append(
+                    {
+                        "identifier": identifier,
+                        "identifierKey": identifier_key,
+                        "name": name,
+                        "runtime": runtime,
+                        "deviceTypeIdentifier": device_type,
+                    }
+                )
+        return identities
+
+    def _recover_disposable_ui_simulator_creation(self, record: dict, log: Path) -> str:
+        device_record = record.get("device")
+        baseline = record.get("preexistingDevices")
+        if not isinstance(device_record, dict) or not isinstance(baseline, list):
+            raise GateFailure("Disposable simulator creation evidence is incomplete", 2, "simulator_ownership_incomplete")
+        expected = (
+            device_record.get("name"),
+            device_record.get("runtime"),
+            device_record.get("deviceTypeIdentifier"),
+        )
+        if not all(isinstance(value, str) and value for value in expected):
+            raise GateFailure("Disposable simulator creation intent is incomplete", 2, "simulator_ownership_incomplete")
+
+        baseline_identifiers = set()
+        for identity in baseline:
+            if not isinstance(identity, dict):
+                raise GateFailure("Disposable simulator baseline inventory is invalid", 2, "simulator_ownership_incomplete")
+            identifier = identity.get("identifier")
+            if not all(
+                isinstance(identity.get(key), str) and identity[key]
+                for key in ("identifier", "name", "runtime", "deviceTypeIdentifier")
+            ):
+                raise GateFailure("Disposable simulator baseline identity is incomplete", 2, "simulator_ownership_incomplete")
+            try:
+                identifier_key = str(uuid.UUID(identifier))
+            except ValueError as error:
+                raise GateFailure("Disposable simulator baseline identifier is invalid", 2, "simulator_ownership_incomplete") from error
+            if identifier_key in baseline_identifiers:
+                raise GateFailure("Disposable simulator baseline contains duplicate identifiers", 2, "simulator_ownership_incomplete")
+            baseline_identifiers.add(identifier_key)
+            if identity["name"] == expected[0]:
+                raise GateFailure("Disposable simulator name was already present before creation", 2, "simulator_ownership_incomplete")
+
+        identities = self._simulator_inventory_identities(self._simulator_inventory(log))
+        same_name = [identity for identity in identities if identity["name"] == expected[0]]
+        candidates = [
+            identity
+            for identity in same_name
+            if identity["runtime"] == expected[1]
+            and identity["deviceTypeIdentifier"] == expected[2]
+            and identity["identifierKey"] not in baseline_identifiers
+        ]
+        if len(same_name) != 1 or len(candidates) != 1:
+            raise GateFailure(
+                f"Disposable simulator creation resolved to {len(candidates)} exact new devices and {len(same_name)} name matches; leaving devices untouched",
+                2,
+                "simulator_ownership_incomplete",
+            )
+
+        candidate = candidates[0]
+        retained_identifier = record.get("deviceIdentifier")
+        if retained_identifier:
+            try:
+                retained_key = str(uuid.UUID(retained_identifier))
+            except (ValueError, TypeError) as error:
+                raise GateFailure("Retained disposable simulator identifier is invalid", 2, "simulator_ownership_incomplete") from error
+            if retained_key != candidate["identifierKey"]:
+                raise GateFailure("Simulator inventory does not match the retained creation identifier", 2, "simulator_ownership_incomplete")
+
+        record["deviceIdentifier"] = candidate["identifier"]
+        record["device"]["identifier"] = candidate["identifier"]
+        record["state"] = "created"
+        record["recoveredAt"] = utc_now()
+        self.ui_simulator_info = dict(record["device"])
+        self.ui_simulator_destination = f"platform=iOS Simulator,id={candidate['identifier']}"
+        self._write_ui_simulator_ownership(record)
+        return candidate["identifier"]
+
+    def _verify_owned_simulator_identity(self, record: dict, inventory: dict, require_booted: bool) -> dict:
+        identifier = record.get("deviceIdentifier")
+        device_record = record.get("device")
+        if not isinstance(identifier, str) or not isinstance(device_record, dict):
+            raise GateFailure("Disposable simulator identity is incomplete; refusing simulator operations", 2, "simulator_identity")
+        matches = self._devices_with_identifier(inventory, identifier)
+        if len(matches) != 1:
+            raise GateFailure(
+                f"Disposable simulator identifier resolved to {len(matches)} devices; refusing simulator operations",
+                2,
+                "simulator_identity",
+            )
+        runtime, device = matches[0]
+        if (
+            runtime != device_record.get("runtime")
+            or device.get("name") != device_record.get("name")
+            or device.get("deviceTypeIdentifier") != device_record.get("deviceTypeIdentifier")
+        ):
+            raise GateFailure("Disposable simulator identity no longer matches its retained creation record", 2, "simulator_identity")
+        if require_booted and device.get("state") != "Booted":
+            raise GateFailure("Disposable simulator is not booted", 2, "infrastructure_unavailable")
+        return device
+
+    def _provision_disposable_ui_simulator(self, log: Path) -> None:
+        if not self._requires_disposable_ui_simulator():
+            return
+        if self.ui_simulator_owner_path.exists() or self.ui_simulator_owner_path.is_symlink():
+            raise GateFailure("Disposable simulator ownership evidence already exists", 2, "simulator_identity")
+        template = self.simulator_info
+        if not all(isinstance(template.get(key), str) and template[key] for key in (
+            "identifier", "name", "runtime", "deviceTypeIdentifier"
+        )):
+            raise GateFailure("Resolved catalog simulator is missing the runtime or device type", 2, "simulator_identity")
+
+        name = f"PikaDex Widget Integration Disposable {uuid.uuid4()}"
+        preexisting_devices = self._simulator_inventory_identities(self._simulator_inventory(log))
+        if any(identity["name"] == name for identity in preexisting_devices):
+            raise GateFailure("Disposable simulator name already exists before creation", 2, "simulator_identity")
+
+        owner_token = str(uuid.uuid4())
+        self.ui_simulator_owner_token = owner_token
+        workflow_identity = getattr(self, "_workflow_identity", None)
+        record = {
+            "schemaVersion": 2,
+            "verificationRoot": str(self.root),
+            "ownerToken": owner_token,
+            "workflowIdentity": workflow_identity() if callable(workflow_identity) else None,
+            "task": self.manifest.get("task"),
+            "templateSimulator": dict(template),
+            "device": {
+                "name": name,
+                "identifier": None,
+                "runtime": template["runtime"],
+                "deviceTypeIdentifier": template["deviceTypeIdentifier"],
+            },
+            "deviceIdentifier": None,
+            "preexistingDevices": preexisting_devices,
+            "state": "creating",
+            "createdAt": utc_now(),
+        }
+        self._write_ui_simulator_ownership(record)
+
+        try:
+            output = self._run_simulator_command(
+                ["create", name, template["deviceTypeIdentifier"], template["runtime"]],
+                log,
+                timeout=300,
+            )
+            identifiers = [line.strip() for line in output.splitlines() if line.strip()]
+            if len(identifiers) != 1:
+                raise GateFailure("Simulator creation did not return exactly one device identifier", 2, "simulator_identity")
+            try:
+                reported_identifier = str(uuid.UUID(identifiers[0]))
+            except ValueError as error:
+                raise GateFailure("Simulator creation returned an invalid device identifier", 2, "simulator_identity") from error
+            identifier = self._recover_disposable_ui_simulator_creation(record, log)
+            if str(uuid.UUID(identifier)) != reported_identifier:
+                raise GateFailure("Simulator creation output does not match the created device identity", 2, "simulator_identity")
+        except GateFailure as creation_error:
+            if record.get("state") == "creating":
+                try:
+                    self._recover_disposable_ui_simulator_creation(record, log)
+                except GateFailure as recovery_error:
+                    raise GateFailure(
+                        f"{creation_error}; simulator ownership recovery failed: {recovery_error}",
+                        2,
+                        "simulator_creation_unresolved",
+                    ) from creation_error
+            raise
+
+        self._run_simulator_command(["boot", identifier], log)
+        self._run_simulator_command(["bootstatus", identifier, "-b"], log, timeout=600)
+        self._verify_owned_simulator_identity(record, self._simulator_inventory(log), require_booted=True)
+        for key, value in (
+            ("PIKADEX_TEST_PROFILE", "isolated"),
+            ("PIKADEX_TEST_PROFILE_TOKEN", owner_token),
+            ("SIMULATOR_UDID", identifier),
+            ("SIMULATOR_DEVICE_NAME", name),
+            ("PIKADEX_TEST_SIMULATOR_UDID", identifier),
+            ("PIKADEX_TEST_SIMULATOR_NAME", name),
+            ("PIKADEX_WIDGET_TEST_SIMULATOR_UDID", identifier),
+            ("PIKADEX_WIDGET_TEST_SIMULATOR_NAME", name),
+        ):
+            self._run_simulator_command(["spawn", identifier, "launchctl", "setenv", key, value], log)
+            observed = self._run_simulator_command(["spawn", identifier, "launchctl", "getenv", key], log).strip()
+            if observed != value:
+                raise GateFailure(f"Simulator did not retain {key}", 2, "simulator_identity")
+        record["state"] = "booted"
+        self._write_ui_simulator_ownership(record)
+
+    def _cleanup_disposable_ui_simulator(self, log: Path) -> None:
+        if not self._requires_disposable_ui_simulator():
+            return
+        owner_path = self.ui_simulator_owner_path
+        ownership_pointer = self.manifest.get("uiSimulatorOwnership")
+        provision_status = self.gates.get("disposable_simulator_provision", {}).get("status")
+        if not owner_path.exists() and not owner_path.is_symlink():
+            if provision_status in {"running", "passed"} or ownership_pointer is not None:
+                raise GateFailure(
+                    "Disposable simulator creation was started but retained ownership proof is missing; simulator was left untouched",
+                    2,
+                    "simulator_ownership_missing",
+                )
+            return
+
+        record = self._read_ui_simulator_ownership()
+        state = record.get("state")
+        if state not in {"creating", "created", "booted", "deleting", "deleted"}:
+            raise GateFailure(
+                "Disposable simulator ownership state is invalid; simulator was left untouched",
+                2,
+                "simulator_ownership_invalid",
+            )
+        if state == "creating":
+            self._recover_disposable_ui_simulator_creation(record, log)
+            state = record.get("state")
+        if not record.get("deviceIdentifier"):
+            raise GateFailure(
+                "Disposable simulator creation outcome is incomplete; simulator was left untouched",
+                2,
+                "simulator_ownership_incomplete",
+            )
+        if state == "deleted":
+            remaining = self._devices_with_identifier(self._simulator_inventory(log), record["deviceIdentifier"])
+            if remaining:
+                raise GateFailure(
+                    "Ownership evidence marks the disposable simulator deleted, but it is still present",
+                    2,
+                    "simulator_identity",
+                )
+            return
+
+        inventory = self._simulator_inventory(log)
+        identifier = record["deviceIdentifier"]
+        matches = self._devices_with_identifier(inventory, identifier)
+        if not matches and state == "deleting":
+            record["state"] = "deleted"
+            record["deletedAt"] = utc_now()
+            self._write_ui_simulator_ownership(record)
+            return
+        self._verify_owned_simulator_identity(record, inventory, require_booted=False)
+        record["state"] = "deleting"
+        record["deleteStartedAt"] = utc_now()
+        self._write_ui_simulator_ownership(record)
+        self._run_simulator_command(["delete", identifier], log, timeout=300)
+        remaining = self._devices_with_identifier(self._simulator_inventory(log), identifier)
+        if remaining:
+            raise GateFailure("Disposable simulator remains after deletion; retained ownership proof is preserved", 2, "simulator_cleanup")
+        record["state"] = "deleted"
+        record["deletedAt"] = utc_now()
+        self._write_ui_simulator_ownership(record)
 
     def _provision_crawler(self, log: Path) -> None:
         pin = json.loads(CRAWLER_PIN.read_text(encoding="utf-8"))
@@ -1718,9 +2189,17 @@ class VerificationRunner:
     def _enumerate_suite(self, suite: dict, log: Path) -> None:
         name = suite["name"]
         if suite["platform"] == "ios-simulator":
-            destination = self.simulator_destination
+            if suite.get("disposableSimulator") is True:
+                destination = self.ui_simulator_destination
+                simulator = self.ui_simulator_info
+                if not destination or not simulator:
+                    raise GateFailure("Disposable UI simulator was not provisioned before test enumeration", 2, "simulator_identity")
+            else:
+                destination = self.simulator_destination
+                simulator = self.simulator_info
         else:
             destination = "platform=macOS,arch=arm64"
+            simulator = None
         output_path = self.evidence / "inventory" / f"{name}-enumeration.json"
         output_path.parent.mkdir(parents=True, exist_ok=True)
         args = self._xcode_build_args(suite["scheme"], destination, "test") + [
@@ -1753,7 +2232,7 @@ class VerificationRunner:
             "targetName": suite["targetName"],
             "targetIdentifier": suite["targetIdentifier"],
             "platform": suite["platform"],
-            "simulator": self.simulator_info if suite["platform"] == "ios-simulator" else None,
+            "simulator": simulator,
             "targets": targets,
             "sourceFiles": self.suite_records[name].get("sourceFiles", []),
             "sourceTests": declared,
@@ -1785,15 +2264,50 @@ class VerificationRunner:
         )
         self._verify_packaged_candidate(log, suite["platform"])
 
+    def _disposable_ui_test_environment(self) -> dict:
+        token = self.ui_simulator_owner_token
+        simulator = self.ui_simulator_info
+        if not isinstance(token, str) or not token:
+            raise GateFailure("Disposable UI simulator has no valid profile token", 2, "simulator_identity")
+        try:
+            uuid.UUID(token)
+        except ValueError as error:
+            raise GateFailure("Disposable UI simulator has no valid profile token", 2, "simulator_identity") from error
+        if not isinstance(simulator, dict) or not all(
+            isinstance(simulator.get(key), str) and simulator[key]
+            for key in ("identifier", "name")
+        ):
+            raise GateFailure("Disposable UI simulator identity is incomplete", 2, "simulator_identity")
+
+        test_environment = os.environ.copy()
+        test_environment.update(
+            {
+                "PIKADEX_TEST_PROFILE": "isolated",
+                "PIKADEX_TEST_PROFILE_TOKEN": token,
+                "PIKADEX_TEST_SIMULATOR_UDID": simulator["identifier"],
+                "PIKADEX_TEST_SIMULATOR_NAME": simulator["name"],
+                "PIKADEX_WIDGET_TEST_SIMULATOR_UDID": simulator["identifier"],
+                "PIKADEX_WIDGET_TEST_SIMULATOR_NAME": simulator["name"],
+            }
+        )
+        return test_environment
+
     def _execute_suite(self, suite: dict, log: Path) -> None:
         """Run one suite and retain structured results, including partial failures."""
         name = suite["name"]
         inventory = self.suite_records[name]
         expected = inventory.get("compiledExecutableTests", [])
         if suite["platform"] == "ios-simulator":
+            destination = (
+                self.ui_simulator_destination
+                if suite.get("disposableSimulator") is True
+                else self.simulator_destination
+            )
+            if not destination:
+                raise GateFailure("Required iOS simulator destination is unavailable", 2, "simulator_identity")
             result_bundle = self.evidence / "results" / f"{name}.xcresult"
             result_bundle.parent.mkdir(parents=True, exist_ok=True)
-            args = self._xcode_build_args(suite["scheme"], self.simulator_destination, "test") + [
+            args = self._xcode_build_args(suite["scheme"], destination, "test") + [
                 "-resultBundlePath",
                 str(result_bundle),
                 "-collect-test-diagnostics",
@@ -1801,7 +2315,10 @@ class VerificationRunner:
             ]
             inventory["executionStarted"] = True
             self._write_manifest()
-            code = self._run_process(args, log)
+            test_environment = None
+            if suite.get("disposableSimulator") is True:
+                test_environment = self._disposable_ui_test_environment()
+            code = self._run_process(args, log, env=test_environment)
             log_text = log.read_text(encoding="utf-8", errors="replace")
             bundle_available = result_bundle.is_dir()
             tests_json = self._export_xcresult(result_bundle, "tests", name, log)
@@ -2096,6 +2613,8 @@ class VerificationRunner:
             ("pokedex_build", self._app_build),
         ]
         for suite in self.configuration["suites"]:
+            if suite.get("disposableSimulator") is True:
+                plan.append(("disposable_simulator_provision", self._provision_disposable_ui_simulator))
             plan.append((f"enumerate_{suite['name']}", lambda log, suite=suite: self._enumerate_suite(suite, log)))
             if suite["platform"] == "macos":
                 plan.append((f"build_for_testing_{suite['name']}", lambda log, suite=suite: self._build_for_testing(suite, log)))
@@ -2200,6 +2719,8 @@ class VerificationRunner:
                         "failureKind": "runner_error",
                         "message": f"{type(error).__name__}: {error}",
                     }
+        if "disposable_simulator_cleanup" in self.gates:
+            self._gate("disposable_simulator_cleanup", self._cleanup_disposable_ui_simulator)
         # Integrity and evidence finalization run even after a gate failure.
         for name, action in (
             ("source_database_integrity", self._source_database_integrity),

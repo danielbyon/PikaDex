@@ -29,6 +29,7 @@ struct ContentView: View {
     @StateObject private var navigationStore = NavigationStore()
     @StateObject private var sheetState = SheetState<ContentViewSheet>()
     let continuity: ContentViewContinuityProbe?
+    let isTestProfileActive: Bool
 
     private var spacing: CGFloat { 16.0 }
     private var largeButtonHeight: CGFloat { 150.0 }
@@ -56,8 +57,12 @@ struct ContentView: View {
         ), spacing: spacing)]
     }
 
-    init(continuity: ContentViewContinuityProbe? = nil) {
+    init(
+        continuity: ContentViewContinuityProbe? = nil,
+        isTestProfileActive: Bool = false
+    ) {
         self.continuity = continuity
+        self.isTestProfileActive = isTestProfileActive
     }
 
     var body: some View {
@@ -106,6 +111,15 @@ struct ContentView: View {
                     .colorSchemeModifier()
             }
             .onOpenURL(perform: handleURL)
+        }
+        .overlay(alignment: .topLeading) {
+            if isTestProfileActive {
+                Text("Isolated test profile active")
+                    .font(.system(size: 1))
+                    .accessibilityIdentifier("pokedex.appLaunchProfile.active")
+                    .opacity(0.01)
+                    .allowsHitTesting(false)
+            }
         }
         .navigationStore(navigationStore)
         .background {

@@ -338,6 +338,27 @@ final class PersistenceBootstrapTests: XCTestCase {
         )
     }
 
+    func testBundledCatalogTestingFactoryUsesCallerOwnedUserDataDatabase() throws {
+        let directory = try makeTemporaryDirectory()
+        let stores = try PersistenceBootstrap.makeBundledCatalogForTesting(
+            userDataDirectoryURL: directory
+        )
+        let catalogDescription = try XCTUnwrap(stores.pokedexContainer.persistentStoreDescriptions.first)
+        let userDataDescription = try XCTUnwrap(stores.userDataContainer.persistentStoreDescriptions.first)
+
+        XCTAssertTrue(catalogDescription.isReadOnly)
+        XCTAssertFalse(userDataDescription.isReadOnly)
+        XCTAssertEqual(
+            userDataDescription.url?.standardizedFileURL,
+            directory.appendingPathComponent("UserData.sqlite").standardizedFileURL
+        )
+        XCTAssertEqual(
+            try stores.pokedex.fetch(Pokemon.self, filter: .default(for: .national)).first?.name,
+            "Bulbasaur"
+        )
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("Pokedex.sqlite").path))
+    }
+
     func testInvalidPresentSidecarProducesStructuredError() throws {
         let directory = try makeTemporaryDirectory()
         let resolver = PersistenceBootstrap.ResourceResolver.bundle(.pokedexCore)

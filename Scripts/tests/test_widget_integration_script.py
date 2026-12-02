@@ -8,7 +8,11 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "run-widget-integration-test.sh"
 SIMULATOR_ID = "A2CFE618-12AB-4937-B260-5CE009AC93E3"
-SIMULATOR_NAME = "PikaDex Widget Integration Disposable fixture-run"
+TEMPLATE_SIMULATOR_ID = "79D23E2C-8A63-4A8F-B0C3-37E3548A3993"
+SIMULATOR_RUN_TOKEN = "C4E5003D-9B74-4D90-80E4-48F0C3E110A7"
+SIMULATOR_NAME = f"PikaDex Widget Integration Disposable {SIMULATOR_RUN_TOKEN}"
+SIMULATOR_DEVICE_TYPE = "com.apple.CoreSimulator.SimDeviceType.iPhone-17"
+SIMULATOR_RUNTIME = "com.apple.CoreSimulator.SimRuntime.iOS-27-0"
 
 
 class WidgetIntegrationScriptTests(unittest.TestCase):
@@ -19,7 +23,7 @@ class WidgetIntegrationScriptTests(unittest.TestCase):
         self.root = Path(self.temporary_directory.name)
         self.fake_bin = self.root / "bin"
         self.fake_bin.mkdir()
-        self._install_fake("uuidgen", 'print("fixture-run")\n')
+        self._install_fake("uuidgen", f'print("{SIMULATOR_RUN_TOKEN}")\n')
         self._install_fake(
             "xcodebuild",
             """
@@ -29,6 +33,12 @@ import sys
 
 with open(os.environ["FAKE_XCODEBUILD_ARGS"], "w", encoding="utf-8") as output:
     json.dump(sys.argv[1:], output)
+with open(os.environ["FAKE_XCODEBUILD_ENV"], "w", encoding="utf-8") as output:
+    json.dump({key: os.environ.get(key) for key in (
+        "PIKADEX_TEST_PROFILE", "PIKADEX_TEST_PROFILE_TOKEN",
+        "PIKADEX_TEST_SIMULATOR_NAME", "PIKADEX_TEST_SIMULATOR_UDID",
+        "PIKADEX_WIDGET_TEST_SIMULATOR_NAME", "PIKADEX_WIDGET_TEST_SIMULATOR_UDID"
+    )}, output)
 sys.exit(int(os.environ.get("FAKE_XCODEBUILD_STATUS", "0")))
 """,
         )
@@ -50,11 +60,32 @@ try:
 except FileNotFoundError:
     state = {{}}
 
-if args[:2] == ["simctl", "create"]:
+if args[:5] == ["simctl", "list", "devices", "available", "--json"]:
+    devices = [{{
+        "name": "iPhone 17",
+        "udid": "{TEMPLATE_SIMULATOR_ID}",
+        "deviceTypeIdentifier": "{SIMULATOR_DEVICE_TYPE}",
+        "isAvailable": True
+    }}]
+    if state.get("createdName"):
+        devices.append({{
+            "name": state["createdName"],
+            "udid": "{SIMULATOR_ID}",
+            "deviceTypeIdentifier": state["deviceType"],
+            "isAvailable": True
+        }})
+    print(json.dumps({{"devices": {{"{SIMULATOR_RUNTIME}": devices}}}}))
+elif args[:2] == ["simctl", "create"]:
+    state["createdName"] = args[2]
+    state["deviceType"] = args[3]
+    state["runtime"] = args[4]
+    with open(state_path, "w", encoding="utf-8") as output:
+        json.dump(state, output)
     print("{SIMULATOR_ID}")
+    sys.exit(int(os.environ.get("FAKE_CREATE_STATUS", "0")))
 elif args[:2] == ["simctl", "getenv"]:
     if args[-1] == "SIMULATOR_DEVICE_NAME":
-        print(os.environ["FAKE_SIMULATOR_NAME"])
+        print(state["createdName"])
     elif args[-1] == "SIMULATOR_UDID":
         print("{SIMULATOR_ID}")
 elif args[:2] == ["simctl", "spawn"]:
@@ -90,14 +121,27 @@ elif args[:1] == ["xcresulttool"]:
         database.write_bytes(b"candidate database fixture")
         return case, evidence, derived_data, cloned_packages, database
 
-    def _run(self, case, evidence, *extra_arguments, database=None, xcodebuild_status=0):
+    def _run(
+        self,
+        case,
+        evidence,
+        *extra_arguments,
+        database=None,
+        xcodebuild_status=0,
+        simulator_destination=None,
+        simulator_create_status=0,
+    ):
         environment = os.environ.copy()
         environment["PATH"] = str(self.fake_bin) + os.pathsep + environment["PATH"]
         environment["FAKE_XCODEBUILD_ARGS"] = str(case / "xcodebuild-args.json")
+        environment["FAKE_XCODEBUILD_ENV"] = str(case / "xcodebuild-env.json")
         environment["FAKE_XCODEBUILD_STATUS"] = str(xcodebuild_status)
+        environment["FAKE_CREATE_STATUS"] = str(simulator_create_status)
         environment["FAKE_XCRUN_LOG"] = str(case / "xcrun.jsonl")
         environment["FAKE_XCRUN_STATE"] = str(case / "xcrun-state.json")
         environment["FAKE_SIMULATOR_NAME"] = SIMULATOR_NAME
+        if simulator_destination is not None:
+            environment["PIKADEX_SIMULATOR_DESTINATION"] = simulator_destination
         if database is None:
             environment.pop("PIKADEX_GENERATED_DATABASE_PATH", None)
         else:
@@ -148,7 +192,34 @@ elif args[:1] == ["xcresulttool"]:
             arguments[arguments.index("-derivedDataPath") + 1],
             str((evidence / "DerivedData").resolve()),
         )
+        self.assertEqual(arguments[arguments.index("-scheme") + 1], "UserJourneyUITests")
+        create = next(call for call in self._xcrun_calls(case) if call[:2] == ["simctl", "create"])
+        self.assertEqual(create[2:], [SIMULATOR_NAME, SIMULATOR_DEVICE_TYPE, SIMULATOR_RUNTIME])
+        propagated = json.loads((case / "xcodebuild-env.json").read_text(encoding="utf-8"))
+        self.assertEqual(propagated["PIKADEX_TEST_PROFILE"], "isolated")
+        self.assertEqual(propagated["PIKADEX_TEST_PROFILE_TOKEN"], SIMULATOR_RUN_TOKEN)
+        self.assertEqual(propagated["PIKADEX_TEST_SIMULATOR_NAME"], SIMULATOR_NAME)
+        self.assertEqual(propagated["PIKADEX_TEST_SIMULATOR_UDID"], SIMULATOR_ID)
+        self.assertEqual(propagated["PIKADEX_WIDGET_TEST_SIMULATOR_UDID"], SIMULATOR_ID)
+        simulator_environment = json.loads((case / "xcrun-state.json").read_text(encoding="utf-8"))
+        self.assertEqual(simulator_environment["SIMULATOR_DEVICE_NAME"], SIMULATOR_NAME)
+        self.assertEqual(simulator_environment["SIMULATOR_UDID"], SIMULATOR_ID)
+        self.assertEqual(simulator_environment["PIKADEX_TEST_PROFILE_TOKEN"], SIMULATOR_RUN_TOKEN)
         self._assert_simulator_deleted(case)
+
+    def test_explicit_destination_override_selects_its_device_template(self):
+        case, evidence, _, _, database = self._case("destination-override")
+
+        result = self._run(
+            case,
+            evidence,
+            database=database,
+            simulator_destination=f"platform=iOS Simulator,id={TEMPLATE_SIMULATOR_ID}",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        create = next(call for call in self._xcrun_calls(case) if call[:2] == ["simctl", "create"])
+        self.assertEqual(create[3:], [SIMULATOR_DEVICE_TYPE, SIMULATOR_RUNTIME])
 
     def test_explicit_inputs_bind_database_and_pinned_package_checkout(self):
         case, evidence, derived_data, cloned_packages, database = self._case("explicit")
@@ -260,6 +331,16 @@ elif args[:1] == ["xcresulttool"]:
         )
 
         self.assertEqual(result.returncode, 42, result.stderr)
+        self._assert_simulator_deleted(case)
+
+    def test_simulator_creation_failure_removes_a_returned_device_identity(self):
+        case, evidence, _, _, database = self._case("simulator-create-failure")
+
+        result = self._run(case, evidence, database=database, simulator_create_status=42)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Could not create the disposable simulator", result.stderr)
+        self.assertEqual(self._xcodebuild_arguments(case), [])
         self._assert_simulator_deleted(case)
 
 

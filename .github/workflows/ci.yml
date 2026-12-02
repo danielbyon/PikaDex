@@ -95,18 +95,22 @@ jobs:
 
       - name: Run release verifier Python tests
         id: python_tests
-        run: |
-          python3 -m unittest \
-            Scripts.tests.test_release_verification_inventory \
-            Scripts.tests.test_capture_enumeration_xcresult \
-            Scripts.tests.test_catalog_cache \
-            Scripts.tests.test_ci_catalog_verification
+        run: >-
+          python3 -m unittest
+          Scripts.tests.test_release_verification_inventory
+          Scripts.tests.test_capture_enumeration_xcresult
+          Scripts.tests.test_catalog_cache
+          Scripts.tests.test_ci_catalog_verification
+          Scripts.tests.test_generated_database_selection
+          Scripts.tests.test_widget_integration_script
+          Scripts.tests.test_disposable_simulator
 
       - name: Prepare catalog cache fingerprint
         id: cache_fingerprint
         env:
           PIKADEX_RELEASE_BUILD_ROOT: ${{ runner.temp }}/PikaDex-A2
           PIKADEX_SIMULATOR_DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.0
+          PIKADEX_PYTHON_TEST_STEP_OUTCOME: ${{ steps.python_tests.outcome }}
         run: python3 Scripts/ci_catalog_verification.py prepare
 
       - name: Restore catalog cache

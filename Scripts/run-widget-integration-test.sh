@@ -120,16 +120,35 @@ mkdir -p "$(dirname "$evidence_root")"
 mkdir "$evidence_root"
 cd "$repo_root"
 
+simulator_destination=${PIKADEX_SIMULATOR_DESTINATION:-platform=iOS Simulator,name=iPhone 17,OS=27.0}
+simulator_inventory=$(xcrun simctl list devices available --json)
+simulator_template=$(printf '%s' "$simulator_inventory" | python3 -c '
+import json
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import release_verification
+
+descriptor = release_verification.resolve_simulator_descriptor(sys.argv[2], json.load(sys.stdin))
+print(descriptor["deviceTypeIdentifier"])
+print(descriptor["runtime"])
+' "$script_dir" "$simulator_destination")
+simulator_device_type=${simulator_template%%$'\n'*}
+simulator_runtime=${simulator_template#*$'\n'}
+if [[ -z "$simulator_device_type" || -z "$simulator_runtime" ]]; then
+    echo "Resolved simulator destination did not provide a device type and runtime." >&2
+    exit 1
+fi
+
+profile_token=$(uuidgen)
 simulator_name="PikaDex Widget Integration Disposable $(uuidgen)"
-simulator_id=$(xcrun simctl create \
-    "$simulator_name" \
-    com.apple.CoreSimulator.SimDeviceType.iPhone-17 \
-    com.apple.CoreSimulator.SimRuntime.iOS-27-2)
+simulator_id=
+simulator_created=0
 
 cleanup_simulator() {
     local exit_status=$?
     trap - EXIT
-    if [[ "$simulator_id" =~ ^[A-F0-9-]{36}$ ]]; then
+    if [[ "$simulator_created" -eq 1 && "$simulator_id" =~ ^[A-F0-9-]{36}$ ]]; then
         if ! xcrun simctl delete "$simulator_id"; then
             echo "Could not remove disposable simulator $simulator_id." >&2
             if [[ "$exit_status" -eq 0 ]]; then
@@ -140,6 +159,19 @@ cleanup_simulator() {
     exit "$exit_status"
 }
 trap cleanup_simulator EXIT
+
+if simulator_id=$(xcrun simctl create \
+    "$simulator_name" \
+    "$simulator_device_type" \
+    "$simulator_runtime"); then
+    simulator_created=1
+else
+    if [[ "$simulator_id" =~ ^[A-F0-9-]{36}$ ]]; then
+        simulator_created=1
+    fi
+    echo "Could not create the disposable simulator." >&2
+    exit 1
+fi
 
 if [[ ! "$simulator_id" =~ ^[A-F0-9-]{36}$ ]]; then
     echo "Simulator creation returned an invalid device identifier." >&2
@@ -155,21 +187,69 @@ if [[ "$actual_name" != "$simulator_name" || "$actual_id" != "$simulator_id" ]];
     echo "Created simulator identity did not match the requested identity." >&2
     exit 1
 fi
+xcrun simctl list devices available --json | python3 -c '
+import json
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import release_verification
+
+descriptor = release_verification.resolve_simulator_descriptor(
+    "platform=iOS Simulator,id=" + sys.argv[2], json.load(sys.stdin)
+)
+expected = (sys.argv[3], sys.argv[4], sys.argv[5])
+observed = (
+    descriptor["name"], descriptor["deviceTypeIdentifier"], descriptor["runtime"]
+)
+if observed != expected:
+    raise SystemExit(f"Created simulator identity mismatch: {observed!r}")
+' "$script_dir" "$simulator_id" "$simulator_name" "$simulator_device_type" "$simulator_runtime"
 
 xcrun simctl spawn "$simulator_id" launchctl setenv \
     PIKADEX_WIDGET_TEST_SIMULATOR_NAME "$simulator_name"
 xcrun simctl spawn "$simulator_id" launchctl setenv \
     PIKADEX_WIDGET_TEST_SIMULATOR_UDID "$simulator_id"
+xcrun simctl spawn "$simulator_id" launchctl setenv \
+    PIKADEX_TEST_PROFILE isolated
+xcrun simctl spawn "$simulator_id" launchctl setenv \
+    PIKADEX_TEST_PROFILE_TOKEN "$profile_token"
+xcrun simctl spawn "$simulator_id" launchctl setenv \
+    SIMULATOR_DEVICE_NAME "$simulator_name"
+xcrun simctl spawn "$simulator_id" launchctl setenv \
+    SIMULATOR_UDID "$simulator_id"
+xcrun simctl spawn "$simulator_id" launchctl setenv \
+    PIKADEX_TEST_SIMULATOR_NAME "$simulator_name"
+xcrun simctl spawn "$simulator_id" launchctl setenv \
+    PIKADEX_TEST_SIMULATOR_UDID "$simulator_id"
 
 test "$(xcrun simctl spawn "$simulator_id" launchctl getenv PIKADEX_WIDGET_TEST_SIMULATOR_NAME)" \
     = "$simulator_name"
 test "$(xcrun simctl spawn "$simulator_id" launchctl getenv PIKADEX_WIDGET_TEST_SIMULATOR_UDID)" \
     = "$simulator_id"
+test "$(xcrun simctl spawn "$simulator_id" launchctl getenv PIKADEX_TEST_PROFILE)" \
+    = "isolated"
+test "$(xcrun simctl spawn "$simulator_id" launchctl getenv PIKADEX_TEST_PROFILE_TOKEN)" \
+    = "$profile_token"
+test "$(xcrun simctl spawn "$simulator_id" launchctl getenv SIMULATOR_DEVICE_NAME)" \
+    = "$simulator_name"
+test "$(xcrun simctl spawn "$simulator_id" launchctl getenv SIMULATOR_UDID)" \
+    = "$simulator_id"
+test "$(xcrun simctl spawn "$simulator_id" launchctl getenv PIKADEX_TEST_SIMULATOR_NAME)" \
+    = "$simulator_name"
+test "$(xcrun simctl spawn "$simulator_id" launchctl getenv PIKADEX_TEST_SIMULATOR_UDID)" \
+    = "$simulator_id"
+
+export PIKADEX_TEST_PROFILE=isolated
+export PIKADEX_TEST_PROFILE_TOKEN="$profile_token"
+export PIKADEX_TEST_SIMULATOR_NAME="$simulator_name"
+export PIKADEX_TEST_SIMULATOR_UDID="$simulator_id"
+export PIKADEX_WIDGET_TEST_SIMULATOR_NAME="$simulator_name"
+export PIKADEX_WIDGET_TEST_SIMULATOR_UDID="$simulator_id"
 
 xcodebuild_args=(
     test
     -project Pokedex.xcodeproj
-    -scheme Pokedex
+    -scheme UserJourneyUITests
     -destination "platform=iOS Simulator,id=$simulator_id"
     -only-testing:PokedexUITests/WidgetIntegrationTests/testWidgetRendersSelectedTeamAndOpensTeamsSection \
     -parallel-testing-enabled NO \

@@ -23,22 +23,54 @@ struct PokedexApp: App {
     @StateObject private var appSettings: AppSettings
     @StateObject private var purchasedProductState: PurchasedProductState
     @UIApplicationDelegateAdaptor var appDelegate: AppDelegate
+    private let appLaunchProfile: AppLaunchProfile
     private let persistenceStores: PersistenceStores
     private let teamStore: DefaultTeamStore
     private let appDependencyScope: AppDependencyScope
     private let storeClientRequestLifetime: StoreClientRequestLifetime
 
     init() {
-        let appSettings = AppSettings()
-        let purchasedProductState = PurchasedProductState.applicationDefault()
+        let appGroupDefaults = UserDefaults.appGroup
+        let testProfileDataDirectory = Self.testProfileDataDirectoryURL
+        let appLaunchProfile: AppLaunchProfile
+        do {
+            appLaunchProfile = try AppLaunchProfile.initialize(
+                environment: ProcessInfo.processInfo.environment,
+                appGroupDefaults: appGroupDefaults
+            ) {
+                guard let standardDomain = Bundle.main.bundleIdentifier else {
+                    throw AppLaunchProfileError.unsafeResetLocation
+                }
+                try AppLaunchProfile.resetApplicationState(
+                    appGroupDefaults: appGroupDefaults,
+                    standardDefaults: .standard,
+                    standardDomain: standardDomain,
+                    userDataDirectoryURL: testProfileDataDirectory
+                )
+            }
+        } catch {
+            fatalError("PikaDex could not initialize its app profile: \(error.localizedDescription)")
+        }
+        self.appLaunchProfile = appLaunchProfile
+
+        let appSettings = AppSettings(userDefaults: appGroupDefaults)
+        let purchasedProductState = appLaunchProfile.isIsolatedForTesting
+            ? PurchasedProductState.makeIsolatedForTesting(appGroupDefaults: appGroupDefaults)
+            : PurchasedProductState.applicationDefault()
         _appSettings = StateObject(wrappedValue: appSettings)
         _purchasedProductState = StateObject(wrappedValue: purchasedProductState)
 
         do {
-            let persistenceStores = try PersistenceBootstrap.production()
+            let persistenceStores = try appLaunchProfile.isIsolatedForTesting
+                ? PersistenceBootstrap.makeBundledCatalogForTesting(
+                    userDataDirectoryURL: testProfileDataDirectory
+                )
+                : PersistenceBootstrap.production()
             self.persistenceStores = persistenceStores
             teamStore = DefaultTeamStore(storage: DependencyValues().teamStorage)
-            let storeClient = StoreClient(productIdentifiers: PokepediaProduct.allProducts)
+            let storeClient = appLaunchProfile.isIsolatedForTesting
+                ? StoreClient.makeIsolatedForTesting(productIdentifiers: PokepediaProduct.allProducts)
+                : StoreClient(productIdentifiers: PokepediaProduct.allProducts)
             appDependencyScope = AppDependencyScope(
                 storeClientReference: StoreClientReference(storeClient)
             )
@@ -54,6 +86,11 @@ struct PokedexApp: App {
             debugPrint(message)
             fatalError(message)
         }
+    }
+
+    private static var testProfileDataDirectoryURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("PikaDex Test Profile Data", isDirectory: true)
     }
 
     private var hasDisplayedUpdateMessage: Bool {
@@ -80,7 +117,7 @@ struct PokedexApp: App {
                 teamStore: teamStore,
                 persistenceStores: persistenceStores
             ) {
-                ContentView()
+                ContentView(isTestProfileActive: appLaunchProfile.isIsolatedForTesting)
                     .colorSchemeModifier()
                     .sheet(isPresented: $isShowingUpdateMessage) {
                         hasDisplayedUpdateMessage = true

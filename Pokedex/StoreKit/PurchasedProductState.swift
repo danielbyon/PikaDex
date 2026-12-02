@@ -48,7 +48,7 @@ private final class UbiquitousPurchaseStateCloudStore: PurchaseStateCloudStore {
 }
 
 @MainActor
-private final class IsolatedTestHostPurchaseStateCloudStore: PurchaseStateCloudStore {
+private final class IsolatedPurchaseStateCloudStore: PurchaseStateCloudStore {
     let notificationObject: AnyObject = NSObject()
 
     func longLong(forKey key: String) -> Int64 { 0 }
@@ -101,11 +101,19 @@ final class PurchasedProductState: ObservableObject {
             defaults.removePersistentDomain(forName: suiteName)
             return PurchasedProductState(
                 appGroupDefaults: defaults,
-                cloudStore: IsolatedTestHostPurchaseStateCloudStore(),
+                cloudStore: IsolatedPurchaseStateCloudStore(),
                 notificationCenter: NotificationCenter()
             )
         }
         return PurchasedProductState()
+    }
+
+    static func makeIsolatedForTesting(appGroupDefaults: UserDefaults) -> PurchasedProductState {
+        PurchasedProductState(
+            appGroupDefaults: appGroupDefaults,
+            cloudStore: IsolatedPurchaseStateCloudStore(),
+            notificationCenter: NotificationCenter()
+        )
     }
 
     // MARK: Public Methods
