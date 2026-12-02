@@ -171,7 +171,8 @@ class DisposableSimulatorLifecycleTests(unittest.TestCase):
         elif args[:2] == ["spawn", DISPOSABLE_IDENTIFIER]:
             operation = args[2:4]
             if operation == ["launchctl", "setenv"]:
-                self.simulator_state["launchEnvironment"][args[4]] = args[5]
+                if args[4] not in self.simulator_state.get("unretainedLaunchEnvironmentKeys", set()):
+                    self.simulator_state["launchEnvironment"][args[4]] = args[5]
             elif operation == ["launchctl", "getenv"]:
                 value = self.simulator_state["launchEnvironment"].get(args[4], "")
                 return SimpleNamespace(returncode=0, stdout=value + "\n", stderr="")
@@ -199,11 +200,8 @@ class DisposableSimulatorLifecycleTests(unittest.TestCase):
             self.simulator_state["launchEnvironment"]["PIKADEX_TEST_PROFILE_TOKEN"],
             self.runner.ui_simulator_owner_token,
         )
-        self.assertEqual(self.simulator_state["launchEnvironment"]["SIMULATOR_UDID"], DISPOSABLE_IDENTIFIER)
-        self.assertEqual(
-            self.simulator_state["launchEnvironment"]["SIMULATOR_DEVICE_NAME"],
-            self.runner.ui_simulator_info["name"],
-        )
+        self.assertNotIn("SIMULATOR_UDID", self.simulator_state["launchEnvironment"])
+        self.assertNotIn("SIMULATOR_DEVICE_NAME", self.simulator_state["launchEnvironment"])
         self.assertEqual(
             self.simulator_state["launchEnvironment"]["PIKADEX_TEST_SIMULATOR_UDID"],
             DISPOSABLE_IDENTIFIER,
@@ -211,6 +209,21 @@ class DisposableSimulatorLifecycleTests(unittest.TestCase):
         ownership = json.loads(self.runner.ui_simulator_owner_path.read_text(encoding="utf-8"))
         self.assertEqual(ownership["state"], "booted")
         self.assertEqual(ownership["deviceIdentifier"], DISPOSABLE_IDENTIFIER)
+
+    def test_provision_does_not_require_simulator_udid_in_launchd(self):
+        self.simulator_state["unretainedLaunchEnvironmentKeys"] = {"SIMULATOR_UDID"}
+
+        self._provision()
+
+        self.assertEqual(
+            self.runner.ui_simulator_destination,
+            f"platform=iOS Simulator,id={DISPOSABLE_IDENTIFIER}",
+        )
+        self.assertNotIn("SIMULATOR_UDID", self.simulator_state["launchEnvironment"])
+        self.assertEqual(
+            self.simulator_state["launchEnvironment"]["PIKADEX_TEST_SIMULATOR_UDID"],
+            DISPOSABLE_IDENTIFIER,
+        )
 
     def test_xctest_and_simulator_receive_the_same_run_bound_profile_token(self):
         self._provision()

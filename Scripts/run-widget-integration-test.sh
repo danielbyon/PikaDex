@@ -181,12 +181,6 @@ fi
 xcrun simctl boot "$simulator_id"
 xcrun simctl bootstatus "$simulator_id" -b
 
-actual_name=$(xcrun simctl getenv "$simulator_id" SIMULATOR_DEVICE_NAME)
-actual_id=$(xcrun simctl getenv "$simulator_id" SIMULATOR_UDID)
-if [[ "$actual_name" != "$simulator_name" || "$actual_id" != "$simulator_id" ]]; then
-    echo "Created simulator identity did not match the requested identity." >&2
-    exit 1
-fi
 xcrun simctl list devices available --json | python3 -c '
 import json
 import sys
@@ -214,10 +208,6 @@ xcrun simctl spawn "$simulator_id" launchctl setenv \
 xcrun simctl spawn "$simulator_id" launchctl setenv \
     PIKADEX_TEST_PROFILE_TOKEN "$profile_token"
 xcrun simctl spawn "$simulator_id" launchctl setenv \
-    SIMULATOR_DEVICE_NAME "$simulator_name"
-xcrun simctl spawn "$simulator_id" launchctl setenv \
-    SIMULATOR_UDID "$simulator_id"
-xcrun simctl spawn "$simulator_id" launchctl setenv \
     PIKADEX_TEST_SIMULATOR_NAME "$simulator_name"
 xcrun simctl spawn "$simulator_id" launchctl setenv \
     PIKADEX_TEST_SIMULATOR_UDID "$simulator_id"
@@ -230,10 +220,6 @@ test "$(xcrun simctl spawn "$simulator_id" launchctl getenv PIKADEX_TEST_PROFILE
     = "isolated"
 test "$(xcrun simctl spawn "$simulator_id" launchctl getenv PIKADEX_TEST_PROFILE_TOKEN)" \
     = "$profile_token"
-test "$(xcrun simctl spawn "$simulator_id" launchctl getenv SIMULATOR_DEVICE_NAME)" \
-    = "$simulator_name"
-test "$(xcrun simctl spawn "$simulator_id" launchctl getenv SIMULATOR_UDID)" \
-    = "$simulator_id"
 test "$(xcrun simctl spawn "$simulator_id" launchctl getenv PIKADEX_TEST_SIMULATOR_NAME)" \
     = "$simulator_name"
 test "$(xcrun simctl spawn "$simulator_id" launchctl getenv PIKADEX_TEST_SIMULATOR_UDID)" \

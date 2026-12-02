@@ -85,16 +85,15 @@ elif args[:2] == ["simctl", "create"]:
     print("{SIMULATOR_ID}")
     sys.exit(int(os.environ.get("FAKE_CREATE_STATUS", "0")))
 elif args[:2] == ["simctl", "getenv"]:
-    if args[-1] == "SIMULATOR_DEVICE_NAME":
-        print(state["createdName"])
-    elif args[-1] == "SIMULATOR_UDID":
-        print("{SIMULATOR_ID}")
+    if args[-1] in ("SIMULATOR_DEVICE_NAME", "SIMULATOR_UDID"):
+        print("")
 elif args[:2] == ["simctl", "spawn"]:
     operation = args[3:5]
     if operation == ["launchctl", "setenv"]:
-        state[args[5]] = args[6]
-        with open(state_path, "w", encoding="utf-8") as output:
-            json.dump(state, output)
+        if args[5] not in ("SIMULATOR_DEVICE_NAME", "SIMULATOR_UDID"):
+            state[args[5]] = args[6]
+            with open(state_path, "w", encoding="utf-8") as output:
+                json.dump(state, output)
     elif operation == ["launchctl", "getenv"]:
         print(state.get(args[5], ""))
 elif args[:2] == ["simctl", "delete"]:
@@ -204,10 +203,23 @@ elif args[:1] == ["xcresulttool"]:
         self.assertEqual(propagated["PIKADEX_TEST_SIMULATOR_UDID"], SIMULATOR_ID)
         self.assertEqual(propagated["PIKADEX_WIDGET_TEST_SIMULATOR_UDID"], SIMULATOR_ID)
         simulator_environment = json.loads((case / "xcrun-state.json").read_text(encoding="utf-8"))
-        self.assertEqual(simulator_environment["SIMULATOR_DEVICE_NAME"], SIMULATOR_NAME)
-        self.assertEqual(simulator_environment["SIMULATOR_UDID"], SIMULATOR_ID)
+        self.assertNotIn("SIMULATOR_DEVICE_NAME", simulator_environment)
+        self.assertNotIn("SIMULATOR_UDID", simulator_environment)
         self.assertEqual(simulator_environment["PIKADEX_TEST_PROFILE_TOKEN"], SIMULATOR_RUN_TOKEN)
         self._assert_simulator_deleted(case)
+
+    def test_widget_test_uses_inventory_identity_when_simulator_environment_is_unavailable(self):
+        case, evidence, _, _, database = self._case("inventory-identity")
+
+        result = self._run(case, evidence, database=database)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self._xcrun_calls(case)
+        self.assertFalse(any(call[:2] == ["simctl", "getenv"] for call in calls))
+        simulator_environment = json.loads((case / "xcrun-state.json").read_text(encoding="utf-8"))
+        self.assertNotIn("SIMULATOR_DEVICE_NAME", simulator_environment)
+        self.assertNotIn("SIMULATOR_UDID", simulator_environment)
+        self.assertEqual(simulator_environment["PIKADEX_TEST_SIMULATOR_UDID"], SIMULATOR_ID)
 
     def test_host_simulator_destination_does_not_leak_into_default_script_run(self):
         case, evidence, _, _, database = self._case("host-destination")

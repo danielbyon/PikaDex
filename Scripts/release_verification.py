@@ -1774,11 +1774,10 @@ class VerificationRunner:
         self._run_simulator_command(["boot", identifier], log)
         self._run_simulator_command(["bootstatus", identifier, "-b"], log, timeout=600)
         self._verify_owned_simulator_identity(record, self._simulator_inventory(log), require_booted=True)
+        # CoreSimulator inventory verifies this device; launchd does not retain SIMULATOR_UDID.
         for key, value in (
             ("PIKADEX_TEST_PROFILE", "isolated"),
             ("PIKADEX_TEST_PROFILE_TOKEN", owner_token),
-            ("SIMULATOR_UDID", identifier),
-            ("SIMULATOR_DEVICE_NAME", name),
             ("PIKADEX_TEST_SIMULATOR_UDID", identifier),
             ("PIKADEX_TEST_SIMULATOR_NAME", name),
             ("PIKADEX_WIDGET_TEST_SIMULATOR_UDID", identifier),
