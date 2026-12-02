@@ -7,7 +7,6 @@ final class AppLaunchProfileTests: XCTestCase {
 
     private let appGroupSuite = "AppLaunchProfileTests.\(UUID().uuidString)"
     private let standardSuite = "AppLaunchProfileStandard.\(UUID().uuidString)"
-    private let standardDomain = "com.danielbyon.PikaDex.AppLaunchProfileTests.\(UUID().uuidString)"
     private let simulatorID = UUID(uuidString: "A2B5A0A1-7A4C-4D63-9F45-143B81A9EC22")!
     private let token = UUID(uuidString: "2E32DC29-89DE-4A3C-BC57-89B045A7CB8D")!
     private let simulatorName = "PikaDex UI Journey Disposable 2E32DC29"
@@ -246,7 +245,7 @@ final class AppLaunchProfileTests: XCTestCase {
         try AppLaunchProfile.resetApplicationState(
             appGroupDefaults: appGroupDefaults,
             standardDefaults: standardDefaults,
-            standardDomain: standardDomain,
+            standardDomain: standardSuite,
             userDataDirectoryURL: databaseDirectory
         )
 
