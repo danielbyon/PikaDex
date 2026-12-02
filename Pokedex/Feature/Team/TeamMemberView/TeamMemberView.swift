@@ -147,11 +147,13 @@ struct TeamMemberContinuityActions {
 #if DEBUG
 struct TeamMemberView_Previews: PreviewProvider {
     static var previews: some View {
-        PreviewDependencyRoot {
-            TeamMemberView(
+        PreviewDependencyRoot { context in
+            let team = Team.stub1
+            context.teamStore.saveTeam(team, forGame: .sword)
+            return TeamMemberView(
                 viewModel: .init(
-                    teamMember: Team.stub1.members[0],
-                    team: .stub1
+                    teamMember: team.members[0],
+                    team: team
                 )
             )
         }

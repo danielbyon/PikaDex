@@ -5,7 +5,6 @@
 //  Created by Daniel Byon on 10/30/22.
 //
 
-import Combine
 import Dependencies
 import PokedexUI
 import SwiftUI
@@ -14,7 +13,7 @@ import SwiftUI
 @MainActor
 public final class TeamMemberViewModel: ObservableObject {
 
-    @Published var teamMember: TeamMember
+    @Published private(set) var teamMember: TeamMember
 
     private var pokemonFormFilter: PokemonDetailFormFilter {
         PokemonDetailFormFilter(
@@ -41,7 +40,7 @@ public final class TeamMemberViewModel: ObservableObject {
                 query: .exact(abilityName)
             )).first
         }
-        set { teamMember.ability = newValue?.name }
+        set { updateMember(\.ability, to: newValue?.name) }
     }
 
     var game: Game { teamMember.game }
@@ -54,7 +53,7 @@ public final class TeamMemberViewModel: ObservableObject {
                 query: .exact(itemName)
             )).first
         }
-        set { teamMember.heldItem = newValue?.name }
+        set { updateMember(\.heldItem, to: newValue?.name) }
     }
 
     var ivRange: Range<Int> {
@@ -67,26 +66,26 @@ public final class TeamMemberViewModel: ObservableObject {
 
     var level: Double {
         get { Double(teamMember.level) }
-        set { teamMember.level = Int(newValue) }
+        set { updateMember(\.level, to: Int(newValue)) }
     }
 
     var moves: [Move] { [move1, move2, move3, move4].compactMap { $0 } }
 
     var move1: Move? {
         get { fetchMove(forName: teamMember.move1) }
-        set { teamMember.move1 = newValue?.name }
+        set { updateMember(\.move1, to: newValue?.name) }
     }
     var move2: Move? {
         get { fetchMove(forName: teamMember.move2) }
-        set { teamMember.move2 = newValue?.name }
+        set { updateMember(\.move2, to: newValue?.name) }
     }
     var move3: Move? {
         get { fetchMove(forName: teamMember.move3) }
-        set { teamMember.move3 = newValue?.name }
+        set { updateMember(\.move3, to: newValue?.name) }
     }
     var move4: Move? {
         get { fetchMove(forName: teamMember.move4) }
-        set { teamMember.move4 = newValue?.name }
+        set { updateMember(\.move4, to: newValue?.name) }
     }
 
     var nature: Nature {
@@ -95,39 +94,48 @@ public final class TeamMemberViewModel: ObservableObject {
             return Nature[rawValue] ?? .calm
         }
         set {
-            teamMember.nature = newValue.name
+            updateMember(\.nature, to: newValue.name)
         }
     }
 
-    private let team: Team
+    private let initialTeam: Team
+    private let teamGame: Game
     @Dependency(\.pokedexDataStore) private var dataStore
-    @Dependency(\.teamStore) var teamStore
+    @Dependency(\.teamStore) private var teamStore
 
-    private var cancellables: Set<AnyCancellable> = []
-
-    private enum CodingKeys: String, CodingKey {
-        case teamMember
-        case team
+    /// Creates an editor for a member of a saved team in the member's game.
+    public convenience init(teamMember: TeamMember, team: Team) {
+        self.init(teamMember: teamMember, team: team, game: teamMember.game)
     }
 
-    public init(
-        teamMember: TeamMember,
-        team: Team
-    ) {
+    init(teamMember: TeamMember, team: Team, game: Game) {
         self.teamMember = teamMember
-        self.team = team
+        self.initialTeam = team
+        self.teamGame = game
+    }
 
-        $teamMember
-            .dropFirst()
-            .receive(on: DispatchQueue.main)
-            .sink { [unowned self] updatedTeamMember in
-                debugPrint("Saving team member: \(updatedTeamMember.internalID)")
-                var team = self.team
-                guard let index = team.members.firstIndex(where: { $0.internalID == updatedTeamMember.internalID }) else { return }
-                team.members[index] = updatedTeamMember
-                self.teamStore.saveTeam(team, forGame: updatedTeamMember.game)
-            }
-            .store(in: &cancellables)
+    /// Writes one editor field through to the latest saved member.
+    func binding<Value>(for field: WritableKeyPath<TeamMember, Value>) -> Binding<Value> {
+        Binding {
+            self.teamMember[keyPath: field]
+        } set: { value in
+            self.updateMember(field, to: value)
+        }
+    }
+
+    func refresh(from member: TeamMember) {
+        if teamMember != member {
+            teamMember = member
+        }
+    }
+
+    private func updateMember<Value>(_ field: WritableKeyPath<TeamMember, Value>, to value: Value) {
+        guard var team = teamStore.getTeams(forGame: teamGame).first(where: { $0.internalID == initialTeam.internalID }),
+              let index = team.members.firstIndex(where: { $0.internalID == teamMember.internalID }) else { return }
+
+        team.members[index][keyPath: field] = value
+        teamStore.saveTeam(team, forGame: teamGame)
+        refresh(from: team.members[index])
     }
 
     func remainingEVRange(forStatType statType: StatType) -> Range<Int> {
@@ -182,7 +190,7 @@ extension TeamMemberViewModel: @MainActor Equatable {
 
     public static func == (lhs: TeamMemberViewModel, rhs: TeamMemberViewModel) -> Bool {
         lhs.teamMember == rhs.teamMember
-        && lhs.team == rhs.team
+        && lhs.initialTeam == rhs.initialTeam
     }
 
 }
@@ -191,7 +199,7 @@ extension TeamMemberViewModel: @MainActor Hashable {
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(teamMember.internalID)
-        hasher.combine(team.internalID)
+        hasher.combine(initialTeam.internalID)
     }
 
 }

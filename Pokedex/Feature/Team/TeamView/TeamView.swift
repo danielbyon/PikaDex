@@ -34,6 +34,7 @@ public struct TeamView: View {
                 }
             }
             .onAppear {
+                viewModel.refreshFromStore()
                 reportContinuity()
             }
             .onChange(of: horizontalSizeClass) { _, _ in
@@ -227,9 +228,11 @@ struct TeamViewCellGeometrySnapshot {
 #if DEBUG
 struct TeamView_Previews: PreviewProvider {
     static var previews: some View {
-        PreviewDependencyRoot {
-            TeamView(
-                viewModel: .init(team: .stub1, game: .sword)
+        PreviewDependencyRoot { context in
+            let team = Team.stub1
+            context.teamStore.saveTeam(team, forGame: .sword)
+            return TeamView(
+                viewModel: .init(team: team, game: .sword)
             )
         }
     }

@@ -16,10 +16,9 @@ final class TeamNavigationRouteIdentityTests: XCTestCase {
         withDependencies {
             $0.teamStore = teamStore
         } operation: {
-            let originalViewModel = TeamViewModel(
-                team: Team(name: "Original", internalID: teamID),
-                game: .sword
-            )
+            let team = Team(name: "Original", internalID: teamID)
+            teamStore.setTeams([team], forGame: .sword)
+            let originalViewModel = TeamViewModel(team: team, game: .sword)
             let originalRoute = Route.content(.team(
                 game: .sword,
                 teamID: teamID,
@@ -52,14 +51,8 @@ final class TeamNavigationRouteIdentityTests: XCTestCase {
             XCTAssertEqual(originalRoute.hashValue, recreatedRoute.hashValue)
             XCTAssertTrue(routes.contains(recreatedRoute))
 
-            originalViewModel.team.name = "Edited after navigation"
-            originalViewModel.team.members.append(
-                makeTeamMember(
-                    id: UUID(uuidString: "00000000-0000-0000-0000-000000000004")!,
-                    game: .sword,
-                    nickname: "Added after navigation"
-                )
-            )
+            originalViewModel.name.wrappedValue = "Edited after navigation"
+            originalViewModel.addMember(.charizard)
 
             XCTAssertEqual(originalRoute.hashValue, originalHash)
             XCTAssertEqual(originalRoute, recreatedRoute)
@@ -121,6 +114,7 @@ final class TeamNavigationRouteIdentityTests: XCTestCase {
         } operation: {
             let originalMember = makeTeamMember(id: memberID, game: .sword, nickname: "Original")
             let team = Team(name: "Party", members: [originalMember], internalID: teamID)
+            teamStore.setTeams([team], forGame: .sword)
             let originalViewModel = TeamMemberViewModel(
                 teamMember: originalMember,
                 team: team
@@ -149,7 +143,7 @@ final class TeamNavigationRouteIdentityTests: XCTestCase {
             XCTAssertEqual(originalRoute.hashValue, recreatedRoute.hashValue)
             XCTAssertTrue(routes.contains(recreatedRoute))
 
-            originalViewModel.teamMember.nickname = editedNickname
+            originalViewModel.binding(for: \.nickname).wrappedValue = editedNickname
             await fulfillment(of: [memberEditSaved], timeout: 2)
 
             XCTAssertEqual(originalRoute.hashValue, originalHash)

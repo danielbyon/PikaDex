@@ -11,7 +11,7 @@ import SwiftUI
 
 struct PokemonContentView: View {
 
-    @AppStorage(.shouldUseMetersForHeight, store: .appGroup) private var shouldUseMetersForHeight = false
+    @Environment(\.appDependencyContext) private var appDependencyContext
     @AppStorage(.pokemonDetailOrdering, store: .appGroup) private var storedOrdering: Data?
     @Binding var currentFormIndex: Int
     @Dependency(\.userDataDataStore) var dataStore
@@ -213,7 +213,7 @@ struct PokemonContentView: View {
             .padding(.vertical, verticalPadding)
         case .basicInfo:
             Section {
-                PokemonBasicInfo(pokemon: pokemon, pokemonForm: currentForm)
+                PokemonBasicInfo(pokemon: pokemon, pokemonForm: currentForm, appSettings: appSettings)
             } header: {
                 SectionHeader("Basic Info")
             }
@@ -227,6 +227,13 @@ struct PokemonContentView: View {
                 ExternalLinksDisclaimer()
             }
         }
+    }
+
+    private var appSettings: AppSettings {
+        guard let appDependencyContext else {
+            preconditionFailure("Pokémon details require the app dependency context.")
+        }
+        return appDependencyContext.appSettings
     }
 
     private func makeCaughtPokemonButton() -> some View {

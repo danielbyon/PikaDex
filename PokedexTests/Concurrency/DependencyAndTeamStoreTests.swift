@@ -3,6 +3,7 @@ import Foundation
 import Dependencies
 @testable import PokedexCore
 import StoreKit
+import Synchronization
 import SwiftUI
 import UIKit
 import XCTest
@@ -1241,6 +1242,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             sizeClass: .compact,
             memberID: memberID
         )
+        allowNavigationActions = true
         withAnimation {
             mountedNavigationStore.path.removeLast()
         }
@@ -1269,6 +1271,56 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             viewportWidth: compactSize.width,
             name: "Restored TeamView member cell at 320 points"
         )
+
+        func verifyReopenedMemberEditor(generation: Int) async throws {
+            recorder.generation = generation
+            let reopenedMember = recorder.expectTeamMemberSnapshot(
+                generation: generation,
+                sizeClass: .compact,
+                memberID: memberID,
+                game: .sword,
+                nickname: editedNickname,
+                level: editedLevel,
+                isEditorPresented: false
+            )
+            let open = try XCTUnwrap(openMemberAction)
+            openMemberAction = nil
+            open(memberID)
+            await fulfillment(of: [reopenedMember], timeout: 5)
+
+            let editorVisible = recorder.expectTeamMemberEditorVisibility(true)
+            let editorValues = recorder.expectTeamMemberEditorSnapshot(
+                generation: generation,
+                sizeClass: .compact,
+                memberID: memberID,
+                game: .sword,
+                nickname: editedNickname,
+                level: editedLevel
+            )
+            let present = try XCTUnwrap(presentEditorAction)
+            presentEditorAction = nil
+            present()
+            await fulfillment(of: [editorVisible, editorValues], timeout: 5)
+
+            let editorHidden = recorder.expectTeamMemberEditorVisibility(false)
+            let dismiss = try XCTUnwrap(dismissEditorAction)
+            dismissEditorAction = nil
+            dismiss()
+            await fulfillment(of: [editorHidden], timeout: 5)
+        }
+
+        let retainedTeamModel = try XCTUnwrap(recorder.teamViewModel as? TeamViewModel)
+        let retainedMember = try XCTUnwrap(retainedTeamModel.members.first { $0.teamMember.internalID == memberID })
+        XCTAssertEqual(ObjectIdentifier(retainedMember), initialViewModelID)
+        XCTAssertEqual(retainedMember.teamMember.nickname, editedNickname)
+        XCTAssertEqual(retainedMember.level, editedLevel)
+        try await verifyReopenedMemberEditor(generation: 8)
+        let retainedTeam = recorder.expectTeamViewSnapshot(
+            generation: 9, sizeClass: .compact, game: .sword, teamID: teamID, memberID: memberID
+        )
+        recorder.generation = 9
+        mountedNavigationStore.path.removeLast()
+        await fulfillment(of: [retainedTeam], timeout: 5)
 
         let narrowTeamViewSize = CGSize(width: 300, height: 844)
         recorder.generation = 5
@@ -1452,6 +1504,16 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             to: self
         )
         attachHostedScreenshot(hostingController.view, named: "TeamList compact 300pt", to: self)
+
+        let reopenedTeam = recorder.expectTeamViewSnapshot(
+            generation: 10, sizeClass: .compact, game: .sword, teamID: teamID, memberID: memberID
+        )
+        recorder.generation = 10
+        let reopenTeam = try XCTUnwrap(openTeamAction)
+        openTeamAction = nil
+        reopenTeam(teamID)
+        await fulfillment(of: [reopenedTeam], timeout: 5)
+        try await verifyReopenedMemberEditor(generation: 11)
 
         recorder.generation = 7
         let home = recorder.expectRootSnapshot(
@@ -2546,16 +2608,136 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         await fulfillment(of: [changed], timeout: 2)
     }
 
+    func testLegacyAppSettingsRestoreSelectedGameAndDisplayUnits() throws {
+        let isolated = IsolatedUserDefaults()
+        defer { isolated.cleanUp() }
+        let defaults = isolated.defaults
+        let heightKey = "shouldUseMetersForHeight"
+        let weightKey = "shouldUseKilogramsForWeight"
+        let gameKey = "com.danielbyon.pokedex.currentGame"
+        let form = PokemonDetailForm.charizard
+        let metricHeight = LengthFormatter.height.string(fromValue: 1.7, unit: .meter)
+        let imperialHeight = LengthFormatter.height.string(fromValue: 5.5774278215, unit: .foot)
+        let metricWeight = MassFormatter.weight.string(fromValue: 90.5, unit: .kilogram)
+        let imperialWeight = MassFormatter.weight.string(fromValue: 199.518347, unit: .pound)
+        XCTAssertNotEqual(metricHeight, imperialHeight)
+        XCTAssertNotEqual(metricWeight, imperialWeight)
+
+        for (height, weight) in [(false, true), (true, false), (false, false), (true, true)] {
+            let heightData = Data((height ? "true" : "false").utf8)
+            let weightData = Data((weight ? "true" : "false").utf8)
+            defaults.set(Data(#""scarlet""#.utf8), forKey: gameKey)
+            defaults.set(heightData, forKey: heightKey)
+            defaults.set(weightData, forKey: weightKey)
+            XCTAssertEqual(defaults.data(forKey: heightKey), heightData)
+            XCTAssertEqual(defaults.data(forKey: weightKey), weightData)
+            let restored = AppSettings(userDefaults: defaults)
+            XCTAssertEqual(restored.currentGame, .scarlet)
+            XCTAssertEqual(restored.shouldUseMetersForHeight, height)
+            XCTAssertEqual(restored.shouldUseKilogramsForWeight, weight)
+            let view = PokemonBasicInfo(pokemon: .charizard, pokemonForm: form, appSettings: restored)
+            XCTAssertEqual(view.heightString, height ? metricHeight : imperialHeight, "Height from historical JSON (\(height), \(weight))")
+            XCTAssertEqual(view.weightString, weight ? metricWeight : imperialWeight, "Weight from historical JSON (\(height), \(weight))")
+        }
+
+        let settings = AppSettings(userDefaults: defaults)
+        var preferenceChanges = 0
+        let observation = settings.objectWillChange.sink { _ in
+            preferenceChanges += 1
+        }
+        defer { observation.cancel() }
+        let view = PokemonBasicInfo(pokemon: .charizard, pokemonForm: form, appSettings: settings)
+        settings.shouldUseMetersForHeight = false
+        XCTAssertEqual(view.heightString, imperialHeight)
+        XCTAssertEqual(view.weightString, metricWeight)
+        settings.shouldUseKilogramsForWeight = false
+        XCTAssertEqual(view.heightString, imperialHeight)
+        XCTAssertEqual(view.weightString, imperialWeight)
+        XCTAssertEqual(preferenceChanges, 2)
+
+        let indeterminateForm = PokemonDetailForm(
+            name: form.name, pokemonName: form.pokemonName,
+            baseExperienceYield: form.baseExperienceYield, baseFriendship: form.baseFriendship,
+            color: form.color, familyName: form.familyName, formIndex: form.formIndex, game: form.game,
+            heightInMeters: -1.7, index: form.index, pokedexEntry: form.pokedexEntry,
+            primaryType: form.primaryType, secondaryType: form.secondaryType, species: form.species,
+            weightInKilograms: -1, spriteName: "006-menusprite", baseStats: form.baseStats,
+            evolutions: form.evolutions, evYield: form.evYield, hiddenAbility: form.hiddenAbility,
+            primaryAbility: form.primaryAbility, secondaryAbility: form.secondaryAbility,
+            pokedexNumbers: form.pokedexNumbers
+        )
+        let special = PokemonBasicInfo(pokemon: .charizard, pokemonForm: indeterminateForm, appSettings: settings)
+        XCTAssertEqual(special.heightString, imperialHeight + "+")
+        XCTAssertEqual(special.weightString, "???")
+        settings.shouldUseMetersForHeight = true
+        settings.shouldUseKilogramsForWeight = true
+        XCTAssertEqual(special.heightString, metricHeight + "+")
+        XCTAssertEqual(special.weightString, "???")
+    }
+
+    func testLegacyPurchaseMaskRestoresPaidAccess() throws {
+        let isolated = IsolatedUserDefaults()
+        defer { isolated.cleanUp() }
+        let key = "PurchasedProductState.purchasedKey"
+        let historicalMask: Int64 = 137_170_518_016
+        let data = Data("137170518016".utf8)
+        isolated.defaults.set(data, forKey: key)
+        let cloud = InMemoryPurchaseStateCloudStore(value: 0)
+        let state = PurchasedProductState(
+            appGroupDefaults: isolated.defaults,
+            cloudStore: cloud,
+            notificationCenter: NotificationCenter()
+        )
+
+        XCTAssertEqual(state.purchaseState, historicalMask)
+        XCTAssertEqual(PokepediaProduct.allSwitchGames.productIdentifier, "com.danielbyon.pokepedia.iap.allswitchgames")
+        XCTAssertTrue(state.hasPurchasedProduct(.allSwitchGames))
+        XCTAssertTrue(PurchasedProductState.gameAccessAllowed(game: .scarlet, purchaseState: state.purchaseState))
+        XCTAssertFalse(PurchasedProductState.gameAccessAllowed(game: .red, purchaseState: state.purchaseState))
+        XCTAssertEqual(isolated.defaults.data(forKey: key), data)
+        XCTAssertTrue(cloud.writtenKeys.isEmpty)
+    }
+
     func testExplicitFlushPersistsLatestSnapshotSynchronously() {
-        let storage = RecordingTeamStorage()
-        let store = DefaultTeamStore(storage: storage, debounceInterval: 60)
-        store.setTeams([Team(name: "Old")], forGame: .sword)
-        store.setTeams([Team(name: "Latest")], forGame: .sword)
+        let member = makeTeamMember(form: .charizard, id: UUID(), nickname: "Before", level: 12)
+        let seed = Team(name: "Saved", members: [member])
+        let other = Team(name: "Other game")
+        let storage = RecordingTeamStorage(teamsByGame: [.sword: [seed], .shield: [other]])
+        let center = NotificationCenter()
+        let store = DefaultTeamStore(storage: storage, notificationCenter: center, debounceInterval: 3_600)
+        let notifications = TeamWriteNotifications()
+        let observer = center.addObserver(forName: .teamsUpdated, object: nil, queue: nil) { _ in
+            notifications.record(writeCount: storage.saveCount)
+        }
+        defer { center.removeObserver(observer) }
+        var published: [[Game: [Team]]] = []
+        let observation = store.teams.dropFirst().sink { published.append($0) }
+        defer { observation.cancel() }
+
+        var earlier = seed
+        earlier.members[0].nickname = "Replaced"
+        var latest = earlier
+        latest.members[0].nickname = "Latest"
+        for (index, submitted) in [earlier, latest].enumerated() {
+            store.setTeams([submitted], forGame: .sword)
+            XCTAssertEqual(published.count, index + 1)
+            XCTAssertEqual(published.last, [.sword: [submitted], .shield: [other]])
+            XCTAssertEqual(storage.savedTeams(for: .sword), [seed])
+            XCTAssertEqual(storage.savedTeams(for: .shield), [other])
+            XCTAssertEqual(storage.saveCount, 0)
+            XCTAssertEqual(notifications.writeCounts, [])
+        }
 
         store.flushPendingWrites()
+        XCTAssertEqual(storage.savedTeams(for: .sword), [latest])
+        XCTAssertEqual(storage.savedTeams(for: .shield), [other])
+        XCTAssertEqual(storage.writesByGame, [.sword: 1, .shield: 1])
+        XCTAssertEqual(notifications.writeCounts, [2])
 
-        XCTAssertEqual(storage.savedTeams(for: .sword)?.map(\.name), ["Latest"])
-        XCTAssertEqual(storage.saveCount, 1)
+        store.flushPendingWrites()
+        XCTAssertEqual(storage.writesByGame, [.sword: 1, .shield: 1])
+        XCTAssertEqual(notifications.writeCounts, [2])
+        XCTAssertEqual(published.count, 2)
     }
 
     func testSubmittedSnapshotIsIndependentOfLaterCallerMutation() {
@@ -3607,7 +3789,7 @@ private final class AdaptiveContinuityRecorder {
     }
 }
 
-private func makeTeamMember(
+func makeTeamMember(
     form: PokemonDetailForm,
     id: UUID,
     nickname: String,
@@ -3931,14 +4113,38 @@ private struct AppGroupPreferenceObservationView: View {
     }
 }
 
-private final class RecordingTeamStorage: TeamStorage, @unchecked Sendable {
+final class TeamWriteNotifications: Sendable {
+    private let counts = Mutex<[Int]>([])
+
+    var writeCounts: [Int] {
+        counts.withLock { $0 }
+    }
+
+    @discardableResult
+    func record(writeCount: Int) -> Int {
+        counts.withLock {
+            $0.append(writeCount)
+            return $0.count
+        }
+    }
+}
+
+final class RecordingTeamStorage: TeamStorage, @unchecked Sendable {
     // The lock protects every access to the recorded teams and save count.
     private let lock = NSLock()
-    private var teamsByGame: [Game: [Team]] = [:]
-    private var saves = 0
+    private var teamsByGame: [Game: [Team]]
+    private var savesByGame: [Game: Int] = [:]
+
+    init(teamsByGame: [Game: [Team]] = [:]) {
+        self.teamsByGame = teamsByGame
+    }
 
     var saveCount: Int {
-        lock.withLock { saves }
+        lock.withLock { savesByGame.values.reduce(0, +) }
+    }
+
+    var writesByGame: [Game: Int] {
+        lock.withLock { savesByGame }
     }
 
     func loadTeams(forGame game: Game) -> [Team]? {
@@ -3948,7 +4154,7 @@ private final class RecordingTeamStorage: TeamStorage, @unchecked Sendable {
     func saveTeams(_ teams: [Team], forGame game: Game) {
         lock.withLock {
             teamsByGame[game] = teams
-            saves += 1
+            savesByGame[game, default: 0] += 1
         }
     }
 

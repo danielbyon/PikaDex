@@ -13,27 +13,26 @@ struct PokemonBasicInfo: View {
     let pokemon: PokemonDetail
     let pokemonForm: PokemonDetailForm
 
-    @AppStorage(.shouldUseMetersForHeight, store: .appGroup) private var shouldUseMetersForHeight = true
-    @AppStorage(.shouldUseKilogramsForWeight, store: .appGroup) private var shouldUseKilogramsForWeight = true
+    @ObservedObject var appSettings: AppSettings
 
     private var generationIntroducedString: String { pokemon.generationIntroduced.title }
     private var catchRateString: String { "\(pokemon.catchRate)" }
     private var levelingRateString: String { pokemon.levelingRate.title }
     private var baseFriendshipString: String { "\(pokemonForm.baseFriendship)" }
-    private var heightString: String {
-        let height = shouldUseMetersForHeight ? pokemonForm.heightInMeters : Measurement(value: pokemonForm.heightInMeters, unit: UnitLength.meters).converted(to: .feet).value
+    var heightString: String {
+        let height = appSettings.shouldUseMetersForHeight ? pokemonForm.heightInMeters : Measurement(value: pokemonForm.heightInMeters, unit: UnitLength.meters).converted(to: .feet).value
         let isPlusHeight = height < 0
-        let heightUnit = shouldUseMetersForHeight ? LengthFormatter.Unit.meter : .foot
+        let heightUnit = appSettings.shouldUseMetersForHeight ? LengthFormatter.Unit.meter : .foot
         var heightString = LengthFormatter.height.string(fromValue: abs(height), unit: heightUnit)
         if isPlusHeight {
             heightString += "+" // Display "<number>+" when height < 0
         }
         return heightString
     }
-    private var weightString: String {
-        let weight = shouldUseKilogramsForWeight ? pokemonForm.weightInKilograms : Measurement(value: pokemonForm.weightInKilograms, unit: UnitMass.kilograms).converted(to: .pounds).value
+    var weightString: String {
+        let weight = appSettings.shouldUseKilogramsForWeight ? pokemonForm.weightInKilograms : Measurement(value: pokemonForm.weightInKilograms, unit: UnitMass.kilograms).converted(to: .pounds).value
         let isIndeterminateWeight = weight < 0
-        let weightUnit = shouldUseKilogramsForWeight ? MassFormatter.Unit.kilogram : .pound
+        let weightUnit = appSettings.shouldUseKilogramsForWeight ? MassFormatter.Unit.kilogram : .pound
         let weightString: String
         if isIndeterminateWeight {
             // Display "???" when weight == -1
@@ -59,8 +58,12 @@ struct PokemonBasicInfo: View {
 
 }
 
+#if DEBUG
 struct PokemonBasicInfo_Previews: PreviewProvider {
     static var previews: some View {
-        PokemonBasicInfo(pokemon: .charizard, pokemonForm: .charizard)
+        PreviewDependencyRoot { context in
+            PokemonBasicInfo(pokemon: .charizard, pokemonForm: .charizard, appSettings: context.appSettings)
+        }
     }
 }
+#endif
