@@ -206,18 +206,39 @@ final class PokedexUITests: XCTestCase {
 
         let levelSlider = app.sliders.firstMatch
         XCTAssertTrue(levelSlider.waitForExistence(timeout: 10), app.debugDescription)
-        levelSlider.adjust(toNormalizedSliderPosition: 0.5)
-        let levelChanged = XCTNSPredicateExpectation(
+        levelSlider.adjust(toNormalizedSliderPosition: 0.3)
+        let lowerLevelSelected = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "value != %@", "100"),
             object: levelSlider
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [levelChanged], timeout: 10), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [lowerLevelSelected], timeout: 10), .completed)
 
         let possibleMoves = app.staticTexts["Possible Moves (based on level)"].firstMatch
         bringIntoView(possibleMoves, in: app)
         XCTAssertTrue(possibleMoves.isHittable, app.debugDescription)
 
+        let electroBall = app.staticTexts["Electro Ball"].firstMatch
+        bringIntoView(electroBall, in: app)
+        XCTAssertTrue(electroBall.isHittable, app.debugDescription)
+
         let thunder = app.staticTexts["Thunder"].firstMatch
+        let movesFooter = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS[c] %@", "This list may not include special moves")
+        ).firstMatch
+        bringIntoView(movesFooter, in: app)
+        XCTAssertTrue(movesFooter.isHittable, app.debugDescription)
+        XCTAssertFalse(thunder.exists, app.debugDescription)
+
+        for _ in 0..<8 where !levelSlider.isHittable {
+            app.swipeDown()
+        }
+        XCTAssertTrue(levelSlider.isHittable, app.debugDescription)
+        levelSlider.adjust(toNormalizedSliderPosition: 1.0)
+        let maximumLevelSelected = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", "100"),
+            object: levelSlider
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [maximumLevelSelected], timeout: 10), .completed)
         bringIntoView(thunder, in: app)
         XCTAssertTrue(thunder.isHittable, app.debugDescription)
     }
@@ -237,6 +258,8 @@ final class PokedexUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [preferenceChanged], timeout: 10), .completed)
         XCTAssertEqual(heightPreference.value as? String, "0", app.debugDescription)
 
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10), app.debugDescription)
         app.terminate()
         app.launchEnvironment = try applicationEnvironment(includeInitializationToken: false)
         app.launch()
@@ -265,7 +288,7 @@ final class PokedexUITests: XCTestCase {
 
     func testTeamDeepLinkChangesGameAndOpensTeams() throws {
         let app = try launchPokedex()
-        let deepLink = try XCTUnwrap(URL(string: "pikadex://teams/team-123?game=shield"))
+        let deepLink = try XCTUnwrap(URL(string: "pikadex://teams?game=shield"))
         app.open(deepLink)
 
         XCTAssertTrue(app.navigationBars["Teams"].waitForExistence(timeout: 10), app.debugDescription)

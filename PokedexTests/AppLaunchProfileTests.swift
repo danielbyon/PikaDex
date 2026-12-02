@@ -138,6 +138,40 @@ final class AppLaunchProfileTests: XCTestCase {
         )
     }
 
+    func testActualSimulatorIdentifierMismatchCannotAuthorizeAReset() {
+        var launchEnvironment = environment(token: UUID())
+        launchEnvironment["SIMULATOR_UDID"] = UUID().uuidString
+        var resetCount = 0
+
+        XCTAssertThrowsError(
+            try AppLaunchProfile.initialize(
+                environment: launchEnvironment,
+                appGroupDefaults: appGroupDefaults
+            ) {
+                resetCount += 1
+            }
+        )
+
+        XCTAssertEqual(resetCount, 0)
+    }
+
+    func testActualSimulatorNameMismatchCannotAuthorizeAReset() {
+        var launchEnvironment = environment(token: UUID())
+        launchEnvironment["SIMULATOR_DEVICE_NAME"] = "PikaDex Other Disposable"
+        var resetCount = 0
+
+        XCTAssertThrowsError(
+            try AppLaunchProfile.initialize(
+                environment: launchEnvironment,
+                appGroupDefaults: appGroupDefaults
+            ) {
+                resetCount += 1
+            }
+        )
+
+        XCTAssertEqual(resetCount, 0)
+    }
+
     func testMissingInitializationTokenCannotInitializeAnUnmarkedProfile() {
         XCTAssertThrowsError(
             try AppLaunchProfile.initialize(

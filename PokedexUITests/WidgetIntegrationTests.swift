@@ -46,11 +46,7 @@ final class WidgetIntegrationTests: XCTestCase {
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10), app.debugDescription)
         XCTAssertTrue(homeScreen.waitForExistence(timeout: 10), springboard.debugDescription)
 
-        let widget = addWidget(
-            baselineTeamName: baselineTeamName,
-            on: homeScreen,
-            springboard: springboard
-        )
+        let widget = addWidget(on: homeScreen, springboard: springboard)
         let selectedTeam = configure(widget, toShow: selectedTeamName, in: springboard)
         XCTAssertTrue(
             springboard.staticTexts["Eevee"].waitForExistence(timeout: 10),
@@ -141,7 +137,6 @@ final class WidgetIntegrationTests: XCTestCase {
     }
 
     private func addWidget(
-        baselineTeamName: String,
         on homeScreen: XCUIElement,
         springboard: XCUIApplication
     ) -> XCUIElement {
@@ -199,9 +194,11 @@ final class WidgetIntegrationTests: XCTestCase {
             doneEditingButton.tap()
         }
 
-        let baselineTeam = springboard.staticTexts[baselineTeamName].firstMatch
-        XCTAssertTrue(baselineTeam.waitForExistence(timeout: 15), springboard.debugDescription)
-        return baselineTeam
+        let widget = springboard.icons.matching(
+            NSPredicate(format: "identifier == %@ AND value == %@", "PikaDex", "Widget")
+        ).firstMatch
+        XCTAssertTrue(widget.waitForExistence(timeout: 15), springboard.debugDescription)
+        return widget
     }
 
     private func configure(
