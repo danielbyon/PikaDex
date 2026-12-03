@@ -755,6 +755,59 @@ def _load_config(path: Path = CONFIG_PATH) -> dict:
     return document
 
 
+def required_simulator_suites(configuration: dict) -> list[dict]:
+    """Return required simulator suites in verifier execution order."""
+    required = configuration.get("requiredSuites")
+    configured = configuration.get("suites")
+    if not isinstance(required, list) or not isinstance(configured, list):
+        raise VerificationError("Suite configuration requires ordered suite arrays")
+    by_name = {
+        suite.get("name"): suite
+        for suite in configured
+        if isinstance(suite, dict) and isinstance(suite.get("name"), str)
+    }
+    if any(name not in by_name for name in required):
+        raise VerificationError("Required suite order references an unknown configured suite")
+    required_names = set(required)
+    return [
+        suite
+        for suite in configured
+        if suite["name"] in required_names
+        and suite.get("platform") == "ios-simulator"
+    ]
+
+
+def canonical_gate_names(configuration: dict) -> list[str]:
+    """Build the verifier's ordered gate inventory from its suite configuration."""
+    suites = configuration.get("suites")
+    if not isinstance(suites, list):
+        raise VerificationError("Suite configuration requires a suites array")
+    names = [
+        "preflight",
+        "crawler_provision",
+        "toolchain_capture",
+        "package_provision",
+        "network_isolation_probe",
+        "catalog_verify",
+        "candidate_database_binding",
+        "pokedex_build",
+    ]
+    for suite in suites:
+        if not isinstance(suite, dict) or not isinstance(suite.get("name"), str):
+            raise VerificationError("Suite configuration contains a malformed gate entry")
+        if suite.get("disposableSimulator") is True:
+            names.append("disposable_simulator_provision")
+        name = suite["name"]
+        names.append(f"enumerate_{name}")
+        if suite.get("platform") == "macos":
+            names.append(f"build_for_testing_{name}")
+        names.append(f"execute_{name}")
+    if any(suite.get("disposableSimulator") is True for suite in suites):
+        names.append("disposable_simulator_cleanup")
+    names.extend(["source_database_integrity", "evidence_completeness"])
+    return names
+
+
 def _plist_json(path: Path) -> dict:
     completed = subprocess.run(
         ["/usr/bin/plutil", "-convert", "json", "-o", "-", str(path)],
@@ -1036,28 +1089,7 @@ class VerificationRunner:
         return any(suite.get("disposableSimulator") is True for suite in self.configuration["suites"])
 
     def _planned_gate_names(self) -> list[str]:
-        names = [
-            "preflight",
-            "crawler_provision",
-            "toolchain_capture",
-            "package_provision",
-            "network_isolation_probe",
-            "catalog_verify",
-            "candidate_database_binding",
-            "pokedex_build",
-        ]
-        if self._requires_disposable_ui_simulator():
-            names.append("disposable_simulator_provision")
-        for suite in self.configuration["suites"]:
-            key = suite["name"]
-            names.append(f"enumerate_{key}")
-            if suite["platform"] == "macos":
-                names.append(f"build_for_testing_{key}")
-            names.append(f"execute_{key}")
-        if self._requires_disposable_ui_simulator():
-            names.append("disposable_simulator_cleanup")
-        names.extend(["source_database_integrity", "evidence_completeness"])
-        return names
+        return canonical_gate_names(self.configuration)
 
     def _write_manifest(self) -> None:
         if not self.evidence.exists():

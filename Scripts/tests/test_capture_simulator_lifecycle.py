@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import textwrap
 import threading
 import time
 import unittest
@@ -341,6 +342,7 @@ class DeadlineTests(unittest.TestCase):
         self.assertEqual(status["stopReason"], "verifier_exited")
         self.assertTrue(status["processLogTruncated"])
         self.assertEqual(status["processLogBytes"], 1)
+        self.assertTrue(status["truncationHistory"])
 
     def test_finalization_budget_is_limited_by_remaining_job_time(self) -> None:
         self.assertEqual(
@@ -554,6 +556,371 @@ class WorkflowRegistrationTests(unittest.TestCase):
         )
         python_step = workflow.split("      - name: Run release verifier Python tests\n", 1)[1]
         self.assertIn(__name__, python_step.split("      - name:", 1)[0])
+
+    def test_workflow_retains_bounded_post_run_unified_log_collection(self) -> None:
+        workflow = (REPOSITORY_ROOT / ".github" / "workflows" / "ci.yml").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn("capture post-run-unified-log 45 8388608", workflow)
+        self.assertIn("post-run-unified-log", workflow)
+        self.assertIn("finalization_deadline", workflow)
+        self.assertIn("--last \"${DIAGNOSTIC_WINDOW_MINUTES}m\"", workflow)
+        self.assertIn('timeout_seconds="$remaining_seconds"', workflow)
+
+    def test_diagnostic_bootstrap_uses_private_modes_with_permissive_umask(self) -> None:
+        workflow = (REPOSITORY_ROOT / ".github" / "workflows" / "ci.yml").read_text(
+            encoding="utf-8"
+        )
+        step = workflow.split(
+            "      - name: Capture hosted simulator diagnostics\n", 1
+        )[1]
+        run_body = step.split("      run: |\n", 1)[1].split("\n      - name:", 1)[0]
+        bootstrap = textwrap.dedent(
+            run_body.split("remaining_finalization_seconds() {", 1)[0]
+        )
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            environment = {
+                **os.environ,
+                "RUNNER_TEMP": temporary_directory,
+                "HOME": temporary_directory,
+                "DIAGNOSTIC_WINDOW_MINUTES": "60",
+                "PIKADEX_JOB_DEADLINE_EPOCH": str(int(time.time()) + 120),
+                "GITHUB_RUN_ID": "47023257448",
+                "GITHUB_RUN_ATTEMPT": "2",
+            }
+            result = subprocess.run(
+                ["/bin/bash", "-c", f"umask 022\n{bootstrap}"],
+                cwd=REPOSITORY_ROOT,
+                env=environment,
+                text=True,
+                capture_output=True,
+                timeout=10,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            diagnostics = (
+                Path(temporary_directory)
+                / "PikaDex-A2"
+                / "evidence"
+                / "hosted-simulator-diagnostics"
+            )
+            status = diagnostics / "collection-status.txt"
+            self.assertEqual(diagnostics.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(status.stat().st_mode & 0o777, 0o600)
+
+
+class LifecycleCorrelationTests(unittest.TestCase):
+    def test_workflow_reference_must_match_the_runner_context(self) -> None:
+        identity = {
+            "eventSHA": "1" * 40,
+            "checkoutHead": "1" * 40,
+            "checkoutTree": "2" * 40,
+            "workflowSHA": "1" * 40,
+            "checkoutWorkflowBlob": "3" * 40,
+            "workflowRevisionBlob": "3" * 40,
+            "workflowRef": "danielbyon/PikaDex/.github/workflows/ci.yml@refs/heads/actual",
+        }
+        with patch.dict(
+            os.environ,
+            {
+                "GITHUB_REPOSITORY": "danielbyon/PikaDex",
+                "GITHUB_REF": "refs/heads/expected",
+            },
+        ):
+            self.assertEqual(SAMPLER._workflow_identity_state(identity), "mismatch")
+
+            valid_at_reference = {
+                **identity,
+                "workflowRef": "danielbyon/PikaDex/.github/workflows/ci.yml@refs/heads/expected@topic",
+            }
+            with patch.dict(os.environ, {"GITHUB_REF": "refs/heads/expected@topic"}):
+                self.assertEqual(
+                    SAMPLER._workflow_identity_state(valid_at_reference), "complete"
+                )
+
+    def test_disposable_simulator_identity_requires_a_nonempty_owner_token(self) -> None:
+        for owner_token in (None, "", "   "):
+            with self.subTest(owner_token=owner_token):
+                with tempfile.TemporaryDirectory() as temporary_directory:
+                    build_root = Path(temporary_directory) / "build"
+                    disposable_id = "00000000-0000-4000-8000-000000000002"
+                    workflow_identity = {
+                        "workflowSHA": "1" * 40,
+                        "workflowRef": "danielbyon/PikaDex/.github/workflows/ci.yml@refs/heads/diagnostic",
+                    }
+                    ownership = {
+                        "schemaVersion": 2,
+                        "verificationRoot": str(build_root),
+                        "deviceIdentifier": disposable_id,
+                        "device": {"identifier": disposable_id},
+                        "workflowIdentity": {
+                            "runId": "47023257448",
+                            "runAttempt": "2",
+                            "workflowSha": workflow_identity["workflowSHA"],
+                            "workflowRef": workflow_identity["workflowRef"],
+                        },
+                    }
+                    manifest_ownership = {
+                        "path": "inventory/ui-simulator-ownership.json",
+                        "deviceIdentifier": disposable_id,
+                    }
+                    if owner_token is not None:
+                        ownership["ownerToken"] = owner_token
+                        manifest_ownership["ownerToken"] = owner_token
+                    manifest = {"uiSimulatorOwnership": manifest_ownership}
+
+                    records, issues = SAMPLER._canonical_suite_identity_records(
+                        build_root,
+                        [{"name": "UserJourneyUITests", "disposableSimulator": True}],
+                        manifest,
+                        None,
+                        ownership,
+                        workflow_identity,
+                        "47023257448",
+                        "2",
+                    )
+
+                self.assertEqual(records, [])
+                self.assertIn(
+                    {"probe": "disposable_simulator_identity", "state": "mismatch"},
+                    issues,
+                )
+
+    def test_malformed_disposable_device_record_is_reported_without_raising(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            build_root = Path(temporary_directory) / "build"
+            disposable_id = "00000000-0000-4000-8000-000000000002"
+            workflow_identity = {
+                "workflowSHA": "1" * 40,
+                "workflowRef": "danielbyon/PikaDex/.github/workflows/ci.yml@refs/heads/diagnostic",
+            }
+            ownership = {
+                "schemaVersion": 2,
+                "ownerToken": "owner-token",
+                "verificationRoot": str(build_root),
+                "deviceIdentifier": disposable_id,
+                "device": None,
+                "workflowIdentity": {
+                    "runId": "47023257448",
+                    "runAttempt": "2",
+                    "workflowSha": workflow_identity["workflowSHA"],
+                    "workflowRef": workflow_identity["workflowRef"],
+                },
+            }
+            manifest = {
+                "uiSimulatorOwnership": {
+                    "path": "inventory/ui-simulator-ownership.json",
+                    "ownerToken": "owner-token",
+                    "deviceIdentifier": disposable_id,
+                }
+            }
+
+            records, issues = SAMPLER._canonical_suite_identity_records(
+                build_root,
+                [{"name": "UserJourneyUITests", "disposableSimulator": True}],
+                manifest,
+                None,
+                ownership,
+                workflow_identity,
+                "47023257448",
+                "2",
+            )
+
+        self.assertEqual(records, [])
+        self.assertIn(
+            {"probe": "disposable_simulator_identity", "state": "mismatch"},
+            issues,
+        )
+        self.assertIn(
+            {"probe": "simulator_identity_UserJourneyUITests", "state": "missing"},
+            issues,
+        )
+
+    def test_canonical_gate_transitions_and_simulator_identities_are_recorded(self) -> None:
+        workflow_environment = patch.dict(
+            os.environ,
+            {
+                "GITHUB_REPOSITORY": "danielbyon/PikaDex",
+                "GITHUB_REF": "refs/heads/diagnostic",
+            },
+        )
+        workflow_environment.start()
+        self.addCleanup(workflow_environment.stop)
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            build_root = Path(temporary_directory) / "build"
+            evidence = build_root / "evidence"
+            inventory = evidence / "inventory"
+            inventory.mkdir(parents=True)
+            ordinary_id = "00000000-0000-4000-8000-000000000001"
+            disposable_id = "00000000-0000-4000-8000-000000000002"
+            manifest_path = evidence / "manifest.json"
+            manifest = {
+                "configuredSimulatorDestination": "platform=iOS Simulator,name=iPhone 17,OS=27.0",
+                "gates": {"preflight": {"status": "running", "exitCode": None}},
+                "suites": {},
+                "uiSimulatorOwnership": {
+                    "path": "inventory/ui-simulator-ownership.json",
+                    "ownerToken": "owner-token",
+                    "deviceIdentifier": disposable_id,
+                    "state": "booted",
+                },
+            }
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            (evidence / "toolchain.json").write_text(
+                json.dumps({"simulator": {"identifier": ordinary_id}}),
+                encoding="utf-8",
+            )
+            (inventory / "ui-simulator-ownership.json").write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": 2,
+                        "ownerToken": "owner-token",
+                        "verificationRoot": str(build_root),
+                        "deviceIdentifier": disposable_id,
+                        "device": {"identifier": disposable_id},
+                        "workflowIdentity": {
+                            "runId": "47023257448",
+                            "runAttempt": "2",
+                            "workflowSha": "1" * 40,
+                            "workflowRef": "danielbyon/PikaDex/.github/workflows/ci.yml@refs/heads/diagnostic",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            updated_manifest = dict(manifest)
+            updated_manifest["gates"] = {
+                "preflight": {"status": "passed", "exitCode": 0}
+            }
+            transition = threading.Timer(
+                0.05,
+                lambda: manifest_path.write_text(
+                    json.dumps(updated_manifest), encoding="utf-8"
+                ),
+            )
+            verifier = subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(0.2)"]
+            )
+            transition.start()
+            try:
+                status = SAMPLER.collect_lifecycle(
+                    build_root,
+                    deadline_epoch=time.time() + 3,
+                    verifier_pid=verifier.pid,
+                    requested_destination="platform=iOS Simulator,name=iPhone 17,OS=27.0",
+                    run_id="47023257448",
+                    attempt="2",
+                    workflow_identity={
+                        "eventSHA": "1" * 40,
+                        "checkoutHead": "1" * 40,
+                        "checkoutTree": "2" * 40,
+                        "workflowSHA": "1" * 40,
+                        "checkoutWorkflowBlob": "3" * 40,
+                        "workflowRevisionBlob": "3" * 40,
+                        "workflowRef": "danielbyon/PikaDex/.github/workflows/ci.yml@refs/heads/diagnostic",
+                    },
+                    process_command=[
+                        sys.executable,
+                        "-c",
+                        "print('PID PPID STAT ELAPSED %CPU %MEM STARTED COMM COMMAND')",
+                    ],
+                    devices_command=[
+                        sys.executable,
+                        "-c",
+                        "import json; print(json.dumps({'devices': {}}))",
+                    ],
+                    log_command=None,
+                    sample_interval_seconds=0.02,
+                    simulator_interval_seconds=0.03,
+                )
+            finally:
+                transition.cancel()
+                if verifier.poll() is None:
+                    verifier.terminate()
+                    verifier.wait(timeout=5)
+
+            stage = build_root / "diagnostic-staging" / "simulator-lifecycle"
+            process_events = [
+                json.loads(line)
+                for line in (stage / "process-lifecycle.jsonl").read_text().splitlines()
+            ]
+            simulator_events = [
+                json.loads(line)
+                for line in (stage / "simulator-lifecycle.jsonl").read_text().splitlines()
+            ]
+            gate_events = [event for event in process_events if event.get("event") == "canonical_gate_transition"]
+            identity_events = [event for event in simulator_events if event.get("event") == "canonical_simulator_identity"]
+            interval_events = [event for event in process_events if event.get("event") == "sampling_interval"]
+
+            self.assertEqual(status["runID"], "47023257448")
+            self.assertIn("running", [event["status"] for event in gate_events])
+            self.assertIn("passed", [event["status"] for event in gate_events])
+            identities = {(event["kind"], event["identifier"]) for event in identity_events}
+            self.assertIn(("ordinary", ordinary_id), identities)
+            self.assertIn(("disposable", disposable_id), identities)
+            self.assertTrue(any(event.get("intervalSeconds") is not None for event in interval_events))
+            self.assertGreaterEqual(status["processSampling"]["count"], 1)
+            self.assertEqual(status["workflowIdentity"]["state"], "complete")
+            self.assertGreaterEqual(status["simulatorSampling"]["count"], 1)
+
+    def test_probe_failure_and_truncation_histories_survive_later_success(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            build_root = Path(temporary_directory) / "build"
+            (build_root / "evidence").mkdir(parents=True)
+            (build_root / "evidence" / "manifest.json").write_text(
+                json.dumps({"gates": {}, "suites": {}}), encoding="utf-8"
+            )
+            verifier = subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(30)"]
+            )
+            cancellation = threading.Event()
+            timer = threading.Timer(0.12, cancellation.set)
+            timer.start()
+            calls = {"process": 0, "simulator": 0}
+            process_output = b"PID PPID STAT ELAPSED %CPU %MEM STARTED COMM COMMAND\n"
+
+            def bounded(command: list[str], **_kwargs: object) -> tuple[bytes | None, str]:
+                key = "process" if command == ["process"] else "simulator"
+                calls[key] += 1
+                if calls[key] == 1:
+                    return None, "timed_out" if key == "process" else "spawn_failed"
+                return (process_output if key == "process" else b'{"devices": {}}'), "complete"
+
+            try:
+                with (
+                    patch.object(SAMPLER, "_run_bounded_command", side_effect=bounded),
+                    patch.object(SAMPLER, "MAX_PROCESS_LIFECYCLE_BYTES", 1),
+                    patch.object(SAMPLER, "MAX_SIMULATOR_LIFECYCLE_BYTES", 1),
+                ):
+                    status = SAMPLER.collect_lifecycle(
+                        build_root,
+                        deadline_epoch=time.time() + 3,
+                        verifier_pid=verifier.pid,
+                        requested_destination="test-destination",
+                        run_id="run-id",
+                        attempt="1",
+                        process_command=["process"],
+                        devices_command=["simulator"],
+                        log_command=None,
+                        sample_interval_seconds=0.02,
+                        simulator_interval_seconds=0.02,
+                        stop_event=cancellation,
+                    )
+            finally:
+                timer.cancel()
+                if verifier.poll() is None:
+                    verifier.terminate()
+                    verifier.wait(timeout=5)
+
+            failures = {(item["probe"], item["state"]) for item in status["probeFailureHistory"]}
+            self.assertIn(("process", "timed_out"), failures)
+            self.assertIn(("simulator", "spawn_failed"), failures)
+            self.assertEqual(status["processCommandState"], "complete")
+            self.assertEqual(status["simulatorCommandState"], "complete")
+            self.assertTrue(status["truncationHistory"])
+            self.assertTrue(status["processSampling"]["intervalsSeconds"])
 
 
 if __name__ == "__main__":

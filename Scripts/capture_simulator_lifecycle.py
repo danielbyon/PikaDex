@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
 import select
 import signal
 import stat
@@ -22,6 +23,21 @@ import threading
 import time
 from typing import BinaryIO, Sequence
 
+try:
+    from Scripts.release_verification import (
+        VerificationError,
+        _load_config as _load_canonical_configuration,
+        canonical_gate_names,
+        required_simulator_suites,
+    )
+except ModuleNotFoundError:
+    from release_verification import (  # type: ignore[no-redef]
+        VerificationError,
+        _load_config as _load_canonical_configuration,
+        canonical_gate_names,
+        required_simulator_suites,
+    )
+
 
 MAX_PROCESS_COUNT = 128
 MAX_LIVE_LOG_BYTES = 8 * 1024 * 1024
@@ -30,6 +46,8 @@ MAX_DEVICE_OUTPUT_BYTES = 1024 * 1024
 MAX_PROCESS_LIFECYCLE_BYTES = 16 * 1024 * 1024
 MAX_SIMULATOR_LIFECYCLE_BYTES = 1024 * 1024
 MAX_STATUS_BYTES = 64 * 1024
+MAX_CANONICAL_EVIDENCE_BYTES = 4 * 1024 * 1024
+MAX_DIAGNOSTIC_HISTORY_EVENTS = 64
 MAX_PUBLISHED_FILES = 4
 MAX_PUBLISHED_BYTES = 26 * 1024 * 1024
 MAX_FINALIZATION_SECONDS = 30
@@ -66,6 +84,124 @@ SIMULATOR_LOG_NAME = "simulator-lifecycle.jsonl"
 LIVE_LOG_NAME = "live-unified-log.log"
 STATUS_NAME = "sampler-status.json"
 COLLECTION_STATUS_NAME = "collection-status.txt"
+
+
+def _read_canonical_json(
+    build_root: Path, relative_parts: tuple[str, ...]
+) -> tuple[dict | None, str | None]:
+    """Read a small regular evidence file without following symlinks."""
+    current = Path(build_root)
+    try:
+        for component in ("evidence", *relative_parts[:-1]):
+            current = current / component
+            info = current.lstat()
+            if not stat.S_ISDIR(info.st_mode):
+                return None, "not_a_directory"
+        file_path = current / relative_parts[-1]
+        descriptor = os.open(
+            file_path,
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+        )
+    except FileNotFoundError:
+        return None, "missing"
+    except OSError as error:
+        return None, f"open_{type(error).__name__}"
+    try:
+        information = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(information.st_mode)
+            or information.st_size > MAX_CANONICAL_EVIDENCE_BYTES
+        ):
+            return None, "invalid_file"
+        chunks = bytearray()
+        while len(chunks) <= MAX_CANONICAL_EVIDENCE_BYTES:
+            chunk = os.read(
+                descriptor,
+                min(65_536, MAX_CANONICAL_EVIDENCE_BYTES + 1 - len(chunks)),
+            )
+            if not chunk:
+                break
+            chunks.extend(chunk)
+        if len(chunks) > MAX_CANONICAL_EVIDENCE_BYTES:
+            return None, "file_limit"
+        document = json.loads(chunks)
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return None, "malformed"
+    finally:
+        os.close(descriptor)
+    if not isinstance(document, dict):
+        return None, "malformed"
+    return document, None
+
+
+def _remember_history(
+    history: list[dict[str, object]], event: dict[str, object]
+) -> bool:
+    if len(history) < MAX_DIAGNOSTIC_HISTORY_EVENTS:
+        history.append(event)
+        return False
+    return True
+
+
+def _workflow_identity_from_environment() -> dict[str, str]:
+    return {
+        "eventSHA": os.environ.get("PIKADEX_OBSERVED_EVENT_SHA", ""),
+        "checkoutHead": os.environ.get("PIKADEX_OBSERVED_CHECKOUT_HEAD", ""),
+        "checkoutTree": os.environ.get("PIKADEX_OBSERVED_CHECKOUT_TREE", ""),
+        "workflowSHA": os.environ.get("PIKADEX_OBSERVED_WORKFLOW_SHA", ""),
+        "checkoutWorkflowBlob": os.environ.get(
+            "PIKADEX_OBSERVED_CHECKOUT_WORKFLOW_BLOB", ""
+        ),
+        "workflowRevisionBlob": os.environ.get(
+            "PIKADEX_OBSERVED_WORKFLOW_REVISION_BLOB", ""
+        ),
+        "workflowRef": os.environ.get("GITHUB_WORKFLOW_REF", ""),
+    }
+
+
+def _workflow_identity_state(identity: dict[str, str]) -> str:
+    """Match recorded revisions and the workflow ref to the current GitHub run."""
+    sha_keys = (
+        "eventSHA",
+        "checkoutHead",
+        "checkoutTree",
+        "workflowSHA",
+        "checkoutWorkflowBlob",
+        "workflowRevisionBlob",
+    )
+    if not all(
+        isinstance(identity.get(key), str)
+        and len(identity[key]) == 40
+        and all(character in "0123456789abcdef" for character in identity[key])
+        for key in sha_keys
+    ):
+        return "incomplete"
+
+    repository = os.environ.get("GITHUB_REPOSITORY", "")
+    event_ref = os.environ.get("GITHUB_REF", "")
+    workflow_ref = identity.get("workflowRef")
+    if not repository or not event_ref or not isinstance(workflow_ref, str):
+        return "incomplete"
+    repository_pattern = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
+    if not re.fullmatch(repository_pattern, repository):
+        return "invalid"
+
+    path_marker = "/.github/workflows/ci.yml@"
+    workflow_repository, marker, observed_ref = workflow_ref.partition(path_marker)
+    if (
+        not marker
+        or not re.fullmatch(repository_pattern, workflow_repository)
+        or not re.fullmatch(
+            r"refs/(?:heads|tags)/[^\s]+|refs/pull/[0-9]+/(?:head|merge)",
+            observed_ref,
+        )
+    ):
+        return "invalid"
+    if workflow_repository != repository or observed_ref != event_ref:
+        return "mismatch"
+    if identity["eventSHA"] != identity["checkoutHead"]:
+        return "mismatch"
+    return "complete"
 
 PROCESS_COMMAND = (
     "/bin/ps",
@@ -346,6 +482,7 @@ def _run_bounded_command(
     timeout_seconds: float,
     maximum_bytes: int,
 ) -> tuple[bytes | None, str]:
+    """Run a diagnostic command within its time and output limits."""
     if timeout_seconds <= 0:
         return None, "timed_out"
     if maximum_bytes < 0:
@@ -442,6 +579,135 @@ def _append_json_event(writer: BoundedWriter, event: dict[str, object]) -> bool:
     )
     writer.write(line)
     return writer.truncated
+
+
+def _record_sampling_interval(
+    writer: BoundedWriter,
+    metrics: dict[str, object],
+    probe: str,
+    sample_started: float,
+    previous_started: float | None,
+    state: str,
+) -> None:
+    interval = (
+        None
+        if previous_started is None
+        else round(max(0.0, sample_started - previous_started), 6)
+    )
+    metrics["attempts"] = int(metrics.get("attempts", 0)) + 1
+    intervals = metrics["intervalsSeconds"]
+    assert isinstance(intervals, list)
+    if interval is not None:
+        metrics["count"] = int(metrics.get("count", 0)) + 1
+        metrics["lastSeconds"] = interval
+        minimum = metrics.get("minSeconds")
+        maximum = metrics.get("maxSeconds")
+        metrics["minSeconds"] = interval if minimum is None else min(float(minimum), interval)
+        metrics["maxSeconds"] = interval if maximum is None else max(float(maximum), interval)
+        if len(intervals) < MAX_DIAGNOSTIC_HISTORY_EVENTS:
+            intervals.append(interval)
+        else:
+            metrics["intervalsTruncated"] = True
+    _append_json_event(
+        writer,
+        {
+            "event": "sampling_interval",
+            "probe": probe,
+            "observedAt": _utc_now(),
+            "intervalSeconds": interval,
+            "state": state,
+        },
+    )
+
+
+def _canonical_suite_identity_records(
+    build_root: Path,
+    required_suites: list[dict],
+    manifest: dict,
+    toolchain: dict | None,
+    disposable_ownership: dict | None,
+    workflow_identity: dict[str, str],
+    run_id: str,
+    attempt: str,
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """Associate each configured suite with its verified simulator device."""
+    records: list[dict[str, str]] = []
+    issues: list[dict[str, str]] = []
+    regular_simulator = toolchain.get("simulator") if isinstance(toolchain, dict) else None
+    regular_identifier = (
+        regular_simulator.get("identifier")
+        if isinstance(regular_simulator, dict)
+        else None
+    )
+    ownership_summary = manifest.get("uiSimulatorOwnership")
+    disposable_identifier = (
+        disposable_ownership.get("deviceIdentifier")
+        if isinstance(disposable_ownership, dict)
+        else None
+    )
+    if (
+        isinstance(disposable_ownership, dict)
+        and (
+            disposable_ownership.get("schemaVersion") != 2
+            or not isinstance(ownership_summary, dict)
+            or ownership_summary.get("path")
+            != "inventory/ui-simulator-ownership.json"
+            or ownership_summary.get("deviceIdentifier") != disposable_identifier
+            or not isinstance(ownership_summary.get("ownerToken"), str)
+            or not ownership_summary["ownerToken"].strip()
+            or ownership_summary.get("ownerToken")
+            != disposable_ownership.get("ownerToken")
+            or not isinstance(disposable_ownership.get("ownerToken"), str)
+            or not disposable_ownership["ownerToken"].strip()
+            or disposable_ownership.get("verificationRoot") != str(build_root)
+            or not isinstance(disposable_ownership.get("device"), dict)
+            or disposable_ownership["device"].get("identifier")
+            != disposable_identifier
+        )
+    ):
+        issues.append({"probe": "disposable_simulator_identity", "state": "mismatch"})
+        disposable_identifier = None
+    owner_workflow = (
+        disposable_ownership.get("workflowIdentity")
+        if isinstance(disposable_ownership, dict)
+        else None
+    )
+    if disposable_identifier is not None and (
+        not isinstance(owner_workflow, dict)
+        or owner_workflow.get("runId") != run_id
+        or owner_workflow.get("runAttempt") != attempt
+        or owner_workflow.get("workflowSha")
+        != workflow_identity.get("workflowSHA")
+        or owner_workflow.get("workflowRef") != workflow_identity.get("workflowRef")
+    ):
+        issues.append({"probe": "disposable_simulator_identity", "state": "workflow_mismatch"})
+        disposable_identifier = None
+
+    for suite in required_suites:
+        name = suite["name"]
+        disposable = suite.get("disposableSimulator") is True
+        identifier = disposable_identifier if disposable else regular_identifier
+        if not isinstance(identifier, str) or not identifier:
+            issues.append(
+                {
+                    "probe": f"simulator_identity_{name}",
+                    "state": "missing",
+                }
+            )
+            continue
+        records.append(
+            {
+                "suite": name,
+                "kind": "disposable" if disposable else "ordinary",
+                "identifier": identifier,
+                "evidencePath": (
+                    "inventory/ui-simulator-ownership.json"
+                    if disposable
+                    else "toolchain.json"
+                ),
+            }
+        )
+    return records, issues
 
 
 def _sample_processes(
@@ -744,6 +1010,7 @@ def collect_lifecycle(
     requested_destination: str,
     run_id: str,
     attempt: str,
+    workflow_identity: dict[str, str] | None = None,
     process_command: Sequence[str] | None = PROCESS_COMMAND,
     devices_command: Sequence[str] | None = SIMULATOR_COMMAND,
     log_command: Sequence[str] | None = LOG_COMMAND,
@@ -781,6 +1048,218 @@ def collect_lifecycle(
     live_log_state = "unavailable"
     stop_reason = "deadline"
     last_heartbeat = 0.0
+    process_sampling = {
+        "attempts": 0,
+        "count": 0,
+        "minSeconds": None,
+        "maxSeconds": None,
+        "lastSeconds": None,
+        "intervalsSeconds": [],
+        "intervalsTruncated": False,
+    }
+    simulator_sampling = {
+        "attempts": 0,
+        "count": 0,
+        "minSeconds": None,
+        "maxSeconds": None,
+        "lastSeconds": None,
+        "intervalsSeconds": [],
+        "intervalsTruncated": False,
+    }
+    canonical_sampling = {
+        "attempts": 0,
+        "count": 0,
+        "minSeconds": None,
+        "maxSeconds": None,
+        "lastSeconds": None,
+        "intervalsSeconds": [],
+        "intervalsTruncated": False,
+    }
+    probe_failure_history: list[dict[str, object]] = []
+    truncation_history: list[dict[str, object]] = []
+    history_state: dict[str, object] = {
+        "probeFailureCount": 0,
+        "probeFailureHistoryTruncated": False,
+        "truncationCount": 0,
+        "truncationHistoryTruncated": False,
+    }
+    probe_failure_records: dict[tuple[str, str], dict[str, object]] = {}
+    truncation_records: dict[str, dict[str, object]] = {}
+    gate_states: dict[str, str] = {}
+    simulator_identities: dict[str, dict[str, str]] = {}
+    gate_transition_count = 0
+    last_process_started: float | None = None
+    last_simulator_started: float | None = None
+    last_canonical_started: float | None = None
+    canonical_manifest_state = "not_observed"
+    identity = workflow_identity or _workflow_identity_from_environment()
+    workflow_sha_keys = (
+        "eventSHA",
+        "checkoutHead",
+        "checkoutTree",
+        "workflowSHA",
+        "checkoutWorkflowBlob",
+        "workflowRevisionBlob",
+    )
+    workflow_identity_state = _workflow_identity_state(identity)
+    if workflow_identity_state != "complete":
+        identity_failure = {
+            "probe": "workflow_identity",
+            "state": workflow_identity_state,
+            "observedAt": started_at,
+            "lastObservedAt": started_at,
+            "occurrences": 1,
+        }
+        probe_failure_records[("workflow_identity", workflow_identity_state)] = identity_failure
+        probe_failure_history.append(identity_failure)
+        history_state["probeFailureCount"] = 1
+
+    try:
+        configuration = _load_canonical_configuration()
+        gate_plan = canonical_gate_names(configuration)
+        required_suites = required_simulator_suites(configuration)
+    except VerificationError as error:
+        gate_plan = []
+        required_suites = []
+        canonical_configuration_error = str(error)
+    else:
+        canonical_configuration_error = None
+
+    def remember_probe_failure(probe: str, state: str) -> None:
+        key = (probe, state)
+        history_state["probeFailureCount"] = int(history_state["probeFailureCount"]) + 1
+        observed_at = _utc_now()
+        existing = probe_failure_records.get(key)
+        if existing is not None:
+            existing["occurrences"] = int(existing["occurrences"]) + 1
+            existing["lastObservedAt"] = observed_at
+            return
+        event: dict[str, object] = {
+            "probe": probe,
+            "state": state,
+            "observedAt": observed_at,
+            "lastObservedAt": observed_at,
+            "occurrences": 1,
+        }
+        probe_failure_records[key] = event
+        history_state["probeFailureHistoryTruncated"] = _remember_history(
+            probe_failure_history,
+            event,
+        ) or bool(history_state["probeFailureHistoryTruncated"])
+
+    def remember_truncation(source: str) -> None:
+        history_state["truncationCount"] = int(history_state["truncationCount"]) + 1
+        observed_at = _utc_now()
+        existing = truncation_records.get(source)
+        if existing is not None:
+            existing["occurrences"] = int(existing["occurrences"]) + 1
+            existing["lastObservedAt"] = observed_at
+            return
+        event: dict[str, object] = {
+            "source": source,
+            "observedAt": observed_at,
+            "lastObservedAt": observed_at,
+            "occurrences": 1,
+        }
+        truncation_records[source] = event
+        history_state["truncationHistoryTruncated"] = _remember_history(
+            truncation_history,
+            event,
+        ) or bool(history_state["truncationHistoryTruncated"])
+
+    def observe_canonical_evidence(
+        process_output: BoundedWriter, simulator_output: BoundedWriter
+    ) -> None:
+        nonlocal gate_transition_count, canonical_manifest_state
+        manifest, manifest_error = _read_canonical_json(
+            build_root, ("manifest.json",)
+        )
+        if manifest is None:
+            canonical_manifest_state = manifest_error or "unavailable"
+            remember_probe_failure("canonical_manifest", canonical_manifest_state)
+            return
+        canonical_manifest_state = "available"
+        gates = manifest.get("gates")
+        if not isinstance(gates, dict):
+            remember_probe_failure("canonical_gates", "missing_or_malformed")
+            return
+        for gate in gate_plan:
+            gate_record = gates.get(gate)
+            if not isinstance(gate_record, dict):
+                continue
+            state = gate_record.get("status")
+            if not isinstance(state, str):
+                remember_probe_failure(f"canonical_gate_{gate}", "status_missing")
+                continue
+            previous = gate_states.get(gate)
+            if previous == state:
+                continue
+            gate_states[gate] = state
+            gate_transition_count += 1
+            _append_json_event(
+                process_output,
+                {
+                    "event": "canonical_gate_transition",
+                    "gate": gate,
+                    "previousStatus": previous,
+                    "status": state,
+                    "exitCode": gate_record.get("exitCode"),
+                    "startedAt": gate_record.get("startedAt"),
+                    "finishedAt": gate_record.get("finishedAt"),
+                    "canonicalUpdatedAt": manifest.get("updatedAt"),
+                    "observedAt": _utc_now(),
+                    "runID": str(run_id)[:128],
+                    "attempt": str(attempt)[:32],
+                },
+            )
+
+        toolchain, toolchain_error = _read_canonical_json(
+            build_root, ("toolchain.json",)
+        )
+        ownership, ownership_error = _read_canonical_json(
+            build_root, ("inventory", "ui-simulator-ownership.json")
+        )
+        if toolchain is None:
+            remember_probe_failure("canonical_toolchain", toolchain_error or "unavailable")
+        if ownership is None:
+            remember_probe_failure(
+                "disposable_simulator_ownership", ownership_error or "unavailable"
+            )
+        identities, identity_issues = _canonical_suite_identity_records(
+            build_root,
+            required_suites,
+            manifest,
+            toolchain,
+            ownership,
+            identity,
+            str(run_id)[:128],
+            str(attempt)[:32],
+        )
+        for issue in identity_issues:
+            remember_probe_failure(issue["probe"], issue["state"])
+        for current in identities:
+            suite_name = current["suite"]
+            if simulator_identities.get(suite_name) == current:
+                continue
+            simulator_identities[suite_name] = current
+            _append_json_event(
+                simulator_output,
+                {
+                    "event": "canonical_simulator_identity",
+                    **current,
+                    "configuredDestination": manifest.get(
+                        "configuredSimulatorDestination"
+                    ),
+                    "observedAt": _utc_now(),
+                    "runID": str(run_id)[:128],
+                    "attempt": str(attempt)[:32],
+                    "workflowRevision": identity.get("workflowSHA", ""),
+                    "workflowRef": identity.get("workflowRef", ""),
+                },
+            )
+
+    if canonical_configuration_error is not None:
+        remember_probe_failure("canonical_configuration", "invalid")
     now = time.time()
     next_process_sample = time.monotonic()
     next_simulator_sample = next_process_sample
@@ -806,6 +1285,8 @@ def collect_lifecycle(
                     live_log_state = "running" if log_process is not None else "unavailable"
                 except OSError as error:
                     live_log_state = f"unavailable_{type(error).__name__}"
+                if live_log_state.startswith("unavailable"):
+                    remember_probe_failure("live_unified_log", live_log_state)
 
         while True:
             wall_now = time.time()
@@ -823,12 +1304,29 @@ def collect_lifecycle(
                 stop_reason = "verifier_exited"
                 break
 
+            canonical_started = time.monotonic()
+            observe_canonical_evidence(process_writer, simulator_writer)
+            _record_sampling_interval(
+                process_writer,
+                canonical_sampling,
+                "canonical_evidence",
+                canonical_started,
+                last_canonical_started,
+                canonical_manifest_state,
+            )
+            last_canonical_started = canonical_started
+            if process_writer.truncated:
+                remember_truncation("process_lifecycle_jsonl")
+            if simulator_writer.truncated:
+                remember_truncation("simulator_lifecycle_jsonl")
+
             if process_command is not None and monotonic_now >= next_process_sample:
+                process_started = time.monotonic()
                 (
                     process_samples,
                     last_heartbeat,
                     matched_count,
-                    processes_truncated,
+                    sample_processes_truncated,
                     process_command_state,
                 ) = _sample_processes(
                     process_command,
@@ -836,11 +1334,28 @@ def collect_lifecycle(
                     active_processes,
                     maximum_processes=MAX_PROCESS_COUNT,
                     process_sample_count=process_samples,
-                last_heartbeat=last_heartbeat,
-                deadline_epoch=deadline_epoch,
-            )
+                    last_heartbeat=last_heartbeat,
+                    deadline_epoch=deadline_epoch,
+                )
+                processes_truncated = processes_truncated or sample_processes_truncated
+                _record_sampling_interval(
+                    process_writer,
+                    process_sampling,
+                    "process",
+                    process_started,
+                    last_process_started,
+                    process_command_state,
+                )
+                last_process_started = process_started
+                if process_command_state != "complete":
+                    remember_probe_failure("process", process_command_state)
+                if sample_processes_truncated:
+                    remember_truncation("process_list")
+                if process_writer.truncated:
+                    remember_truncation("process_lifecycle_jsonl")
             next_process_sample = time.monotonic() + sample_interval_seconds
             if devices_command is not None and wall_now >= next_simulator_at:
+                simulator_started = time.monotonic()
                 simulator_signature, simulator_device_count, simulator_command_state = (
                     _sample_simulators(
                         devices_command,
@@ -850,16 +1365,32 @@ def collect_lifecycle(
                     )
                 )
                 simulator_samples += 1
+                _record_sampling_interval(
+                    simulator_writer,
+                    simulator_sampling,
+                    "simulator",
+                    simulator_started,
+                    last_simulator_started,
+                    simulator_command_state,
+                )
+                last_simulator_started = simulator_started
+                if simulator_command_state != "complete":
+                    remember_probe_failure("simulator", simulator_command_state)
+                if simulator_writer.truncated:
+                    remember_truncation("simulator_lifecycle_jsonl")
                 next_simulator_at = time.time() + simulator_interval_seconds
 
             if log_process is not None and log_process.poll() is not None:
                 if live_log_state == "running":
                     live_log_state = "ended" if log_process.returncode == 0 else "failed"
+                if live_log_state == "failed":
+                    remember_probe_failure("live_unified_log", live_log_state)
                 stopped = _stop_owned_process(
                     log_process, deadline_epoch=deadline_epoch
                 )
                 if not stopped:
                     live_log_state = "termination_unconfirmed"
+                    remember_probe_failure("live_unified_log", live_log_state)
                 log_process = None
 
             deadline_remaining = max(
@@ -877,12 +1408,17 @@ def collect_lifecycle(
                 live_log_state, hit_limit = _drain_log_stream(
                     log_process, live_log_writer, timeout_seconds=wait_seconds
                 )
+                if live_log_state in {"failed", "byte_limit", "termination_unconfirmed"}:
+                    remember_probe_failure("live_unified_log", live_log_state)
+                if live_log_writer.truncated:
+                    remember_truncation("live_unified_log")
                 if hit_limit:
                     stopped = _stop_owned_process(
                         log_process, deadline_epoch=deadline_epoch
                     )
                     if not stopped:
                         live_log_state = "termination_unconfirmed"
+                        remember_probe_failure("live_unified_log", live_log_state)
                     log_process = None
             elif stop_event is not None:
                 stop_event.wait(wait_seconds)
@@ -896,12 +1432,17 @@ def collect_lifecycle(
             log_process = None
             if live_log_state == "running":
                 live_log_state = "stopped" if stopped else "termination_unconfirmed"
+            if not stopped:
+                remember_probe_failure("live_unified_log", "termination_unconfirmed")
+        if process_writer is not None and simulator_writer is not None:
+            observe_canonical_evidence(process_writer, simulator_writer)
         if stop_reason == "verifier_exited" and process_command is not None:
+            process_started = time.monotonic()
             (
                 process_samples,
                 last_heartbeat,
                 matched_count,
-                processes_truncated,
+                sample_processes_truncated,
                 process_command_state,
             ) = _sample_processes(
                 process_command,
@@ -912,6 +1453,20 @@ def collect_lifecycle(
                 last_heartbeat=last_heartbeat,
                 deadline_epoch=deadline_epoch,
             )
+            processes_truncated = processes_truncated or sample_processes_truncated
+            _record_sampling_interval(
+                process_writer,
+                process_sampling,
+                "process",
+                process_started,
+                last_process_started,
+                process_command_state,
+            )
+            last_process_started = process_started
+            if process_command_state != "complete":
+                remember_probe_failure("process", process_command_state)
+            if sample_processes_truncated:
+                remember_truncation("process_list")
         if log_process is not None:
             stopped = _stop_owned_process(
                 log_process, deadline_epoch=deadline_epoch
@@ -919,12 +1474,27 @@ def collect_lifecycle(
             log_process = None
             if live_log_state == "running":
                 live_log_state = "stopped" if stopped else "termination_unconfirmed"
+            if not stopped:
+                remember_probe_failure("live_unified_log", "termination_unconfirmed")
         if process_writer is not None:
             process_writer.flush()
         if simulator_writer is not None:
             simulator_writer.flush()
         if live_log_writer is not None:
             live_log_writer.flush()
+        if process_writer is not None and process_writer.truncated:
+            remember_truncation("process_lifecycle_jsonl")
+        if simulator_writer is not None and simulator_writer.truncated:
+            remember_truncation("simulator_lifecycle_jsonl")
+        if live_log_writer is not None and live_log_writer.truncated:
+            remember_truncation("live_unified_log")
+        workflow_record = {"state": workflow_identity_state}
+        workflow_record.update(
+            {
+                key: identity.get(key, "")
+                for key in (*workflow_sha_keys, "workflowRef")
+            }
+        )
         status: dict[str, object] = {
             "schemaVersion": 1,
             "state": "complete",
@@ -953,6 +1523,25 @@ def collect_lifecycle(
             "liveLogState": live_log_state,
             "liveLogBytes": live_log_writer.bytes_written if live_log_writer else 0,
             "liveLogLimitBytes": max_log_bytes,
+            "workflowIdentity": workflow_record,
+            "canonicalEvidenceState": canonical_manifest_state,
+            "canonicalGateTransitionCount": gate_transition_count,
+            "canonicalSimulatorIdentities": sorted(
+                simulator_identities.values(), key=lambda item: item["suite"]
+            ),
+            "canonicalEvidenceSampling": canonical_sampling,
+            "processSampling": process_sampling,
+            "simulatorSampling": simulator_sampling,
+            "probeFailureCount": history_state["probeFailureCount"],
+            "probeFailureHistory": probe_failure_history,
+            "probeFailureHistoryTruncated": history_state[
+                "probeFailureHistoryTruncated"
+            ],
+            "truncationCount": history_state["truncationCount"],
+            "truncationHistory": truncation_history,
+            "truncationHistoryTruncated": history_state[
+                "truncationHistoryTruncated"
+            ],
         }
         _write_status_file(stage_fd, status)
         return status

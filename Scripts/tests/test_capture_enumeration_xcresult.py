@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import signal
 import shutil
@@ -24,12 +25,22 @@ CAPTURE = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
 sys.modules[SPEC.name] = CAPTURE
 SPEC.loader.exec_module(CAPTURE)
+from Scripts import release_verification as RELEASE
 
 
 class EnumerationResultSelectionTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory(prefix="pikadex-enumeration-capture-")
         self.addCleanup(self.temporary.cleanup)
+        self.workflow_environment = patch.dict(
+            os.environ,
+            {
+                "GITHUB_REPOSITORY": "danielbyon/PikaDex",
+                "GITHUB_REF": "refs/heads/diagnostic",
+            },
+        )
+        self.workflow_environment.start()
+        self.addCleanup(self.workflow_environment.stop)
         self.root = Path(self.temporary.name)
         self.build_root = self.root / "PikaDex-A2"
         self.test_logs = self.build_root / "work" / "DerivedData" / "Logs" / "Test"
@@ -55,6 +66,187 @@ class EnumerationResultSelectionTests(unittest.TestCase):
         (self.logs / "enumerate_Modules.exit").write_text(
             f"{exit_code}\n", encoding="utf-8"
         )
+
+    @staticmethod
+    def workflow_identity() -> dict[str, str]:
+        return {
+            "eventSHA": "1" * 40,
+            "checkoutHead": "1" * 40,
+            "checkoutTree": "2" * 40,
+            "workflowSHA": "1" * 40,
+            "checkoutWorkflowBlob": "3" * 40,
+            "workflowRevisionBlob": "3" * 40,
+            "workflowRef": "danielbyon/PikaDex/.github/workflows/ci.yml@refs/heads/diagnostic",
+            "runID": "47023257448",
+            "attempt": "2",
+        }
+
+    def test_workflow_identity_rejects_malformed_and_mismatched_workflow_refs(self) -> None:
+        identity = self.workflow_identity()
+        for invalid_reference in (
+            "danielbyon/PikaDex/.github/workflows/release.yml@refs/heads/diagnostic",
+            "other-owner/PikaDex/.github/workflows/ci.yml@refs/heads/diagnostic",
+            "danielbyon/PikaDex/.github/workflows/ci.yml@refs/heads/other",
+            "danielbyon/PikaDex/.github/workflows/ci.yml@not-a-ref",
+        ):
+            with self.subTest(workflow_ref=invalid_reference):
+                invalid_identity = {**identity, "workflowRef": invalid_reference}
+                with self.assertRaisesRegex(
+                    CAPTURE.CaptureProblem,
+                    "workflow_identity_(invalid|mismatch)",
+                ):
+                    CAPTURE._verified_workflow_identity(invalid_identity)
+
+        for valid_ref in (
+            "refs/heads/diagnostic",
+            "refs/heads/diagnostic@topic",
+            "refs/tags/diagnostic-v1",
+            "refs/pull/57/merge",
+        ):
+            with self.subTest(valid_ref=valid_ref):
+                with patch.dict(
+                    os.environ,
+                    {"GITHUB_REPOSITORY": "danielbyon/PikaDex", "GITHUB_REF": valid_ref},
+                ):
+                    valid_identity = {
+                        **identity,
+                        "workflowRef": (
+                            "danielbyon/PikaDex/.github/workflows/ci.yml@" + valid_ref
+                        ),
+                    }
+                    CAPTURE._verified_workflow_identity(valid_identity)
+
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(
+                CAPTURE.CaptureProblem, "workflow_identity_incomplete"
+            ):
+                CAPTURE._verified_workflow_identity(identity)
+
+    def write_canonical_run(
+        self,
+        *,
+        failed_suite: str | None = None,
+        blocking_gate: str | None = None,
+        interrupted_gate: str | None = None,
+        all_passed: bool = False,
+        source_head: str | None = None,
+    ) -> tuple[list[dict], list[str], str | None]:
+        configuration = RELEASE._load_config()
+        suites = RELEASE.required_simulator_suites(configuration)
+        gate_names = RELEASE.canonical_gate_names(configuration)
+        target_gate = f"enumerate_{failed_suite}" if failed_suite else None
+        terminal_gate = target_gate or blocking_gate or interrupted_gate
+        if all_passed:
+            terminal_gate = f"enumerate_{suites[-1]['name']}"
+        terminal_index = gate_names.index(terminal_gate) if terminal_gate else len(gate_names) - 1
+        gates: dict[str, dict[str, object]] = {}
+        for index, gate in enumerate(gate_names):
+            if index < terminal_index or (all_passed and index <= terminal_index):
+                status, exit_code = "passed", 0
+            elif gate == interrupted_gate:
+                status, exit_code = "running", None
+            elif gate == terminal_gate and (failed_suite or blocking_gate):
+                status, exit_code = "failed", 65
+            else:
+                status, exit_code = "not_run", None
+            gates[gate] = {"status": status, "exitCode": exit_code, "failureKind": None}
+            if index <= terminal_index:
+                marker = "in_progress\n" if gate == interrupted_gate else (
+                    f"{exit_code}\n" if exit_code is not None else "not_run\n"
+                )
+                (self.logs / f"{gate}.exit").write_text(marker, encoding="ascii")
+
+        suite_records: dict[str, dict[str, object]] = {}
+        for suite in suites:
+            identifier = self.write_suite_uuid(suite["name"])
+            suite_targets = [suite, *suite.get("additionalTargets", [])]
+            suite_records[suite["name"]] = {
+                "scheme": suite["scheme"],
+                "targets": [
+                    {
+                        "targetName": target["targetName"],
+                        "targetIdentifier": target["targetIdentifier"],
+                    }
+                    for target in suite_targets
+                ],
+                "simulator": {"udid": identifier, "name": "iPhone fixture"},
+            }
+            gate = f"enumerate_{suite['name']}"
+            if gate not in gates or gate_names.index(gate) > terminal_index:
+                continue
+            destination = f"platform=iOS Simulator,id={identifier}"
+            log = self.logs / f"{gate}.log"
+            lines = [
+                f"$ /usr/bin/xcodebuild -scheme {suite['scheme']} -destination {destination} -enumerate-tests -test-enumeration-format json"
+            ]
+            if suite["name"] == failed_suite:
+                bundle = self.make_bundle(f"Test-{suite['name']}-failed.xcresult", b"failed-result")
+                lines.append(f"Result bundle written to: {bundle}")
+            elif gates[gate]["status"] == "passed":
+                bundle = self.make_bundle(f"Test-{suite['name']}-passed.xcresult", b"passed-result")
+                lines.append(f"Result bundle written to: {bundle}")
+            log.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        first_failure = None
+        if failed_suite or blocking_gate:
+            failed_gate = target_gate or blocking_gate
+            first_failure = {"gate": failed_gate, "exitCode": 65, "failureKind": "test_failure"}
+        manifest = {
+            "schemaVersion": 1,
+            "repository": "danielbyon/PikaDex",
+            "configuredSimulatorDestination": "platform=iOS Simulator,name=iPhone 17,OS=27.0",
+            "gates": gates,
+            "suites": suite_records,
+            "firstFailure": first_failure,
+            "uiSimulatorOwnership": {
+                "path": "inventory/ui-simulator-ownership.json",
+                "ownerToken": "fixture-owner-token",
+                "deviceIdentifier": suite_records.get("UserJourneyUITests", {}).get("simulator", {}).get("udid"),
+                "state": "booted",
+            },
+        }
+        provenance = {"source": {"head": source_head or self.workflow_identity()["checkoutHead"]}}
+        (self.build_root / "evidence").mkdir(parents=True, exist_ok=True)
+        (self.build_root / "evidence" / "manifest.json").write_text(
+            json.dumps(manifest), encoding="utf-8"
+        )
+        (self.build_root / "evidence" / "provenance.json").write_text(
+            json.dumps(provenance), encoding="utf-8"
+        )
+        (self.build_root / "evidence" / "toolchain.json").write_text(
+            json.dumps(
+                {
+                    "simulator": {
+                        "identifier": self.write_suite_uuid("Modules"),
+                        "name": "iPhone fixture",
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        ownership_path = self.build_root / "evidence" / "inventory" / "ui-simulator-ownership.json"
+        ownership_path.parent.mkdir(parents=True, exist_ok=True)
+        ownership_path.write_text(
+            json.dumps(
+                {
+                    "schemaVersion": 2,
+                    "ownerToken": "fixture-owner-token",
+                    "verificationRoot": str(self.build_root),
+                    "deviceIdentifier": self.write_suite_uuid("UserJourneyUITests"),
+                    "device": {
+                        "identifier": self.write_suite_uuid("UserJourneyUITests")
+                    },
+                    "workflowIdentity": {
+                        "runId": self.workflow_identity()["runID"],
+                        "runAttempt": self.workflow_identity()["attempt"],
+                        "workflowSha": self.workflow_identity()["workflowSHA"],
+                        "workflowRef": self.workflow_identity()["workflowRef"],
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        return suites, gate_names, target_gate
 
     def start_marker_writer(self, *steps: str) -> subprocess.Popen[bytes]:
         marker = self.logs / "enumerate_Modules.exit"
@@ -481,7 +673,8 @@ class EnumerationResultSelectionTests(unittest.TestCase):
         )
         observer = scripts / "capture_enumeration_xcresult.py"
         observer.write_text(
-            "import os, sys\n"
+            "import json, os, sys\n"
+            "open(os.environ['OBSERVER_ARGS_PATH'], 'w').write(json.dumps(sys.argv[1:]))\n"
             "sys.exit(int(os.environ['OBSERVER_STATUS']))\n",
             encoding="utf-8",
         )
@@ -493,6 +686,7 @@ class EnumerationResultSelectionTests(unittest.TestCase):
         )
         environment = os.environ.copy()
         environment["PIKADEX_RELEASE_BUILD_ROOT"] = str(self.build_root)
+        environment["OBSERVER_ARGS_PATH"] = str(self.root / "observer-args.json")
         environment["PIKADEX_DIAGNOSTIC_DEADLINE_EPOCH"] = str(int(time.time() + 30))
         environment["PIKADEX_SIMULATOR_DESTINATION"] = "platform=iOS Simulator,name=iPhone 17,OS=27.0"
         for canonical_status, observer_status, sampler_status in (
@@ -523,6 +717,11 @@ class EnumerationResultSelectionTests(unittest.TestCase):
                     self.assertIn("Enumeration result observer failed", result.stdout)
                 if sampler_status:
                     self.assertIn("Lifecycle sampler failed", result.stdout)
+        observer_arguments = json.loads(
+            Path(environment["OBSERVER_ARGS_PATH"]).read_text(encoding="utf-8")
+        )
+        self.assertIn("--watch-canonical-suites", observer_arguments)
+        self.assertNotIn("--watch-suites", observer_arguments)
 
     def test_missing_modules_gate_does_not_hide_a_later_suite_failure(self) -> None:
         pokedex = self.make_bundle(
@@ -551,7 +750,8 @@ class EnumerationResultSelectionTests(unittest.TestCase):
         self.assertIn("enumeration_xcresult_capture=staged", outcome)
         published = CAPTURE.publish_staged_capture(self.build_root)
         self.assertIn("suite=PokedexTests", published)
-        self.assertIn("enumeration_xcresult_capture=captured", published)
+        self.assertIn("captured_identity_missing", published)
+        self.assertFalse((self.diagnostics / "enumeration").exists())
 
     def test_failure_only_observer_advances_from_modules_to_failed_suite(self) -> None:
         modules = self.make_bundle("Test-Modules-passed.xcresult", b"modules-result")
@@ -607,14 +807,9 @@ class EnumerationResultSelectionTests(unittest.TestCase):
         self.assertIn("suite=PokedexTests", outcome)
 
         published = CAPTURE.publish_staged_capture(self.build_root)
-        retained = (
-            self.diagnostics
-            / "enumeration"
-            / "enumerate_PokedexTests.xcresult"
-            / "payload.bin"
-        )
         self.assertIn("suite=PokedexTests", published)
-        self.assertEqual(retained.read_bytes(), b"partial-tests")
+        self.assertIn("captured_identity_missing", published)
+        self.assertFalse((self.diagnostics / "enumeration").exists())
 
     def test_failure_only_observer_records_success_without_retaining_a_bundle(self) -> None:
         modules = self.make_bundle("Test-Modules-passed.xcresult", b"modules-result")
@@ -772,6 +967,7 @@ class EnumerationResultSelectionTests(unittest.TestCase):
             and "--publish-staged" in line
         ]
         self.assertEqual(len(publish_invocations), 1)
+        self.assertIn("--require-identity", publish_invocations[0])
         self.assertIn("capture enumeration-result-publish 6 65536", workflow)
 
     def test_job_clock_precedes_checkout_and_anchors_both_deadlines(self) -> None:
@@ -876,6 +1072,625 @@ class EnumerationResultSelectionTests(unittest.TestCase):
         self.assertIn("      - main", push_section)
         self.assertEqual(workflow.count("name: PikaDex CI"), 1)
         self.assertIn("timeout-minutes: 90", workflow)
+
+    def test_canonical_plan_covers_required_simulator_suites_and_intervening_gates(self) -> None:
+        configuration = RELEASE._load_config()
+        suites = RELEASE.required_simulator_suites(configuration)
+        gates = RELEASE.canonical_gate_names(configuration)
+        runner = RELEASE.VerificationRunner.__new__(RELEASE.VerificationRunner)
+        runner.configuration = configuration
+
+        self.assertEqual(
+            [suite["name"] for suite in suites],
+            ["Modules", "PokedexTests", "PokedexConcurrencyTests", "UserJourneyUITests"],
+        )
+        planned = [name for name, _ in runner._plan()]
+        self.assertEqual(gates[: len(planned)], planned)
+        self.assertEqual(
+            gates[len(planned) :],
+            [
+                "disposable_simulator_cleanup",
+                "source_database_integrity",
+                "evidence_completeness",
+            ],
+        )
+        self.assertLess(gates.index("execute_DatabasePipelineTests"), gates.index("enumerate_UserJourneyUITests"))
+        self.assertLess(gates.index("disposable_simulator_provision"), gates.index("enumerate_UserJourneyUITests"))
+        self.assertIn("enumerate_DatabasePipelineTests", gates)
+        self.assertNotIn("DatabasePipelineTests", [suite["name"] for suite in suites])
+
+    def test_canonical_observer_captures_first_failed_simulator_suite(self) -> None:
+        suites = RELEASE.required_simulator_suites(RELEASE._load_config())
+        identity = self.workflow_identity()
+        for index, suite in enumerate(suites, 1):
+            with self.subTest(suite=suite["name"]):
+                if index > 1:
+                    self._reset_fixture()
+                self.write_canonical_run(failed_suite=suite["name"])
+                outcome = CAPTURE.observe_canonical_enumeration_result(
+                    self.build_root,
+                    os.getpid(),
+                    workflow_identity=identity,
+                    timeout_seconds=2,
+                    poll_seconds=0.001,
+                )
+
+                self.assertIn("enumeration_xcresult_capture=staged", outcome)
+                if suite["name"] != "Modules":
+                    self.assertIn(f"suite={suite['name']}", outcome)
+                record_path = self.build_root / "diagnostic-staging" / "enumeration-capture" / "capture-record.json"
+                record = json.loads(record_path.read_text(encoding="utf-8"))
+                self.assertEqual(record["suite"], suite["name"])
+                self.assertEqual(record["gate_exit_code"], 65)
+                selected = record["identity"]
+                self.assertEqual(selected["scheme"], suite["scheme"])
+                self.assertEqual(selected["gate"], f"enumerate_{suite['name']}")
+                self.assertEqual(selected["gateExitCode"], 65)
+                self.assertEqual(
+                    selected["actualDestination"],
+                    f"platform=iOS Simulator,id={self.write_suite_uuid(suite['name'])}",
+                )
+                self.assertEqual(selected["workflowRunID"], identity["runID"])
+                self.assertEqual(selected["workflowAttempt"], identity["attempt"])
+                self.assertEqual(selected["sourceRevision"], identity["checkoutHead"])
+                self.assertEqual(selected["eventRevision"], identity["eventSHA"])
+                self.assertEqual(selected["checkoutHead"], identity["checkoutHead"])
+                self.assertEqual(selected["checkoutTree"], identity["checkoutTree"])
+                self.assertEqual(selected["workflowRevision"], identity["workflowSHA"])
+                self.assertEqual(
+                    selected["checkoutWorkflowBlob"],
+                    identity["checkoutWorkflowBlob"],
+                )
+                self.assertEqual(
+                    selected["workflowRevisionBlob"],
+                    identity["workflowRevisionBlob"],
+                )
+                self.assertEqual(selected["workflowRef"], identity["workflowRef"])
+                self.assertEqual(selected["simulatorUUID"], self.write_suite_uuid(suite["name"]))
+                configured = [suite, *suite.get("additionalTargets", [])]
+                self.assertEqual(
+                    selected["targets"],
+                    [
+                        {"name": target["targetName"], "identifier": target["targetIdentifier"]}
+                        for target in configured
+                    ],
+                )
+
+                published = CAPTURE.publish_staged_capture(
+                    self.build_root,
+                    workflow_identity=identity,
+                    require_identity=True,
+                )
+                self.assertIn("enumeration_xcresult_capture=captured", published)
+                bundle = (
+                    self.diagnostics
+                    / "enumeration"
+                    / f"enumerate_{suite['name']}.xcresult"
+                    / "payload.bin"
+                )
+                self.assertEqual(bundle.read_bytes(), b"failed-result")
+                self.assertEqual(
+                    len(list((self.diagnostics / "enumeration").glob("*.xcresult"))),
+                    1,
+                )
+
+    def test_canonical_publication_rejects_missing_or_mismatched_identity(self) -> None:
+        mismatch_fields = (
+            "checkoutTree",
+            "actualDestination",
+            "workflowRevisionBlob",
+        )
+        cases = ("missing_identity", *mismatch_fields)
+        for field in cases:
+            with self.subTest(field=field):
+                self._reset_fixture()
+                self.write_canonical_run(failed_suite="Modules")
+                outcome = CAPTURE.observe_canonical_enumeration_result(
+                    self.build_root,
+                    os.getpid(),
+                    workflow_identity=self.workflow_identity(),
+                    timeout_seconds=2,
+                    poll_seconds=0.001,
+                )
+                self.assertIn("enumeration_xcresult_capture=staged", outcome)
+
+                record_path = (
+                    self.build_root
+                    / "diagnostic-staging"
+                    / "enumeration-capture"
+                    / "capture-record.json"
+                )
+                record = json.loads(record_path.read_text(encoding="utf-8"))
+                if field == "missing_identity":
+                    record.pop("identity")
+                    expected_reason = "captured_identity_missing"
+                else:
+                    record["identity"][field] = "tampered"
+                    expected_reason = "captured_identity"
+                record_path.write_text(json.dumps(record), encoding="utf-8")
+
+                published = CAPTURE.publish_staged_capture(
+                    self.build_root,
+                    workflow_identity=self.workflow_identity(),
+                    require_identity=True,
+                )
+
+                self.assertIn(expected_reason, published)
+                self.assertFalse((self.diagnostics / "enumeration").exists())
+
+    def test_canonical_publication_rejects_boolean_gate_exit_codes(self) -> None:
+        identity = self.workflow_identity()
+        self.write_canonical_run(failed_suite="Modules")
+        outcome = CAPTURE.observe_canonical_enumeration_result(
+            self.build_root,
+            os.getpid(),
+            workflow_identity=identity,
+            timeout_seconds=2,
+            poll_seconds=0.001,
+        )
+        self.assertIn("enumeration_xcresult_capture=staged", outcome)
+
+        record_path = (
+            self.build_root
+            / "diagnostic-staging"
+            / "enumeration-capture"
+            / "capture-record.json"
+        )
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        record["gate_exit_code"] = True
+        record["identity"]["gateExitCode"] = True
+        record_path.write_text(json.dumps(record), encoding="utf-8")
+
+        manifest_path = self.build_root / "evidence" / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["gates"]["enumerate_Modules"]["exitCode"] = 1
+        manifest["firstFailure"]["exitCode"] = 1
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        (self.logs / "enumerate_Modules.exit").write_text("1\n", encoding="utf-8")
+
+        published = CAPTURE.publish_staged_capture(
+            self.build_root,
+            workflow_identity=identity,
+            require_identity=True,
+        )
+
+        self.assertIn("captured_gate", published)
+        self.assertFalse((self.diagnostics / "enumeration").exists())
+
+    def test_canonical_publication_rejects_boolean_first_failure_exit_code(self) -> None:
+        identity = self.workflow_identity()
+        self.write_canonical_run(failed_suite="Modules")
+        outcome = CAPTURE.observe_canonical_enumeration_result(
+            self.build_root,
+            os.getpid(),
+            workflow_identity=identity,
+            timeout_seconds=2,
+            poll_seconds=0.001,
+        )
+        self.assertIn("enumeration_xcresult_capture=staged", outcome)
+
+        record_path = (
+            self.build_root
+            / "diagnostic-staging"
+            / "enumeration-capture"
+            / "capture-record.json"
+        )
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        record["gate_exit_code"] = 1
+        record["identity"]["gateExitCode"] = 1
+        record_path.write_text(json.dumps(record), encoding="utf-8")
+
+        manifest_path = self.build_root / "evidence" / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["gates"]["enumerate_Modules"]["exitCode"] = 1
+        manifest["firstFailure"]["exitCode"] = True
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        (self.logs / "enumerate_Modules.exit").write_text("1\n", encoding="utf-8")
+
+        published = CAPTURE.publish_staged_capture(
+            self.build_root,
+            workflow_identity=identity,
+            require_identity=True,
+        )
+
+        self.assertIn("captured_manifest", published)
+        self.assertFalse((self.diagnostics / "enumeration").exists())
+
+    def test_disposable_simulator_publication_rejects_empty_owner_tokens(self) -> None:
+        for token in (None, "", "   "):
+            with self.subTest(owner_token=token):
+                self._reset_fixture()
+                self.write_canonical_run(failed_suite="UserJourneyUITests")
+                identity = self.workflow_identity()
+                outcome = CAPTURE.observe_canonical_enumeration_result(
+                    self.build_root,
+                    os.getpid(),
+                    workflow_identity=identity,
+                    timeout_seconds=2,
+                    poll_seconds=0.001,
+                )
+                self.assertIn("enumeration_xcresult_capture=staged", outcome)
+
+                manifest_path = self.build_root / "evidence" / "manifest.json"
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                manifest_ownership = manifest["uiSimulatorOwnership"]
+                ownership_path = (
+                    self.build_root
+                    / "evidence"
+                    / "inventory"
+                    / "ui-simulator-ownership.json"
+                )
+                ownership = json.loads(ownership_path.read_text(encoding="utf-8"))
+                if token is None:
+                    manifest_ownership.pop("ownerToken", None)
+                    ownership.pop("ownerToken", None)
+                else:
+                    manifest_ownership["ownerToken"] = token
+                    ownership["ownerToken"] = token
+                manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+                ownership_path.write_text(json.dumps(ownership), encoding="utf-8")
+
+                published = CAPTURE.publish_staged_capture(
+                    self.build_root,
+                    workflow_identity=identity,
+                    require_identity=True,
+                )
+
+                self.assertIn("disposable_simulator_identity", published)
+                self.assertFalse((self.diagnostics / "enumeration").exists())
+
+    def test_non_modules_staged_capture_rejects_missing_identity_without_override(self) -> None:
+        self.write_canonical_run(failed_suite="PokedexTests")
+        outcome = CAPTURE.observe_canonical_enumeration_result(
+            self.build_root,
+            os.getpid(),
+            workflow_identity=self.workflow_identity(),
+            timeout_seconds=2,
+            poll_seconds=0.001,
+        )
+        self.assertIn("enumeration_xcresult_capture=staged", outcome)
+
+        record_path = (
+            self.build_root
+            / "diagnostic-staging"
+            / "enumeration-capture"
+            / "capture-record.json"
+        )
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        record.pop("identity")
+        record_path.write_text(json.dumps(record), encoding="utf-8")
+
+        published = CAPTURE.publish_staged_capture(self.build_root)
+
+        self.assertIn("captured_identity_missing", published)
+        self.assertFalse((self.diagnostics / "enumeration").exists())
+
+    def _reset_fixture(self) -> None:
+        self.temporary.cleanup()
+        self.temporary = tempfile.TemporaryDirectory(prefix="pikadex-enumeration-capture-")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.build_root = self.root / "PikaDex-A2"
+        self.test_logs = self.build_root / "work" / "DerivedData" / "Logs" / "Test"
+        self.logs = self.build_root / "evidence" / "logs"
+        self.diagnostics = self.build_root / "evidence" / "hosted-simulator-diagnostics"
+        self.test_logs.mkdir(parents=True)
+        self.logs.mkdir(parents=True)
+        self.diagnostics.mkdir(parents=True)
+
+    def write_suite_uuid(self, suite_name: str) -> str:
+        if suite_name == "UserJourneyUITests":
+            return "00000000-0000-4000-8000-000000000004"
+        return "00000000-0000-4000-8000-000000000001"
+
+    def test_canonical_observer_reports_blocking_gate_without_capturing_a_suite_bundle(self) -> None:
+        for gate in (
+            "execute_PokedexTests",
+            "execute_DatabasePipelineTests",
+            "disposable_simulator_provision",
+            "catalog_verify",
+            "enumerate_UserJourneyUITests",
+        ):
+            with self.subTest(blocking_gate=gate):
+                if gate != "execute_PokedexTests":
+                    self._reset_fixture()
+                self.write_canonical_run(blocking_gate=gate)
+                if gate == "enumerate_UserJourneyUITests":
+                    (self.logs / f"{gate}.log").write_text(
+                        "$ /usr/bin/xcodebuild -scheme UserJourneyUITests "
+                        "-destination platform=iOS Simulator,id="
+                        f"{self.write_suite_uuid('UserJourneyUITests')} -build-for-testing\n",
+                        encoding="utf-8",
+                    )
+                outcome = CAPTURE.observe_canonical_enumeration_result(
+                    self.build_root,
+                    os.getpid(),
+                    workflow_identity=self.workflow_identity(),
+                    timeout_seconds=2,
+                    poll_seconds=0.001,
+                )
+
+                self.assertIn("reason=canonical_gate_blocked", outcome)
+                record = json.loads(
+                    (self.build_root / "diagnostic-staging" / "enumeration-capture" / "capture-record.json").read_text(encoding="utf-8")
+                )
+                self.assertEqual(record["blocking_gate"], gate)
+                self.assertEqual(record["gate_exit_code"], 65)
+            if not gate.startswith("enumerate_"):
+                self.assertEqual(record["suite_disposition"], "not_reached")
+                self.assertIn("suite_disposition=not_reached", outcome)
+                self.assertFalse(list((self.build_root / "diagnostic-staging" / "enumeration-capture").glob("*.xcresult")))
+
+    def test_exited_verifier_uses_manifest_first_failure_when_gate_markers_are_missing(self) -> None:
+        self.write_canonical_run(blocking_gate="execute_PokedexTests")
+        for marker in self.logs.glob("*.exit"):
+            marker.unlink()
+        verifier = subprocess.Popen([sys.executable, "-c", "pass"])
+        verifier.wait(timeout=5)
+
+        outcome = CAPTURE.observe_canonical_enumeration_result(
+            self.build_root,
+            verifier.pid,
+            workflow_identity=self.workflow_identity(),
+            timeout_seconds=2,
+            poll_seconds=0.001,
+        )
+
+        record = json.loads(
+            (
+                self.build_root
+                / "diagnostic-staging"
+                / "enumeration-capture"
+                / "capture-record.json"
+            ).read_text(encoding="utf-8")
+        )
+        self.assertIn("reason=canonical_gate_blocked", outcome)
+        self.assertEqual(record["blocking_gate"], "execute_PokedexTests")
+        self.assertEqual(record["gate_exit_code"], 65)
+        self.assertEqual(record["suite"], "PokedexConcurrencyTests")
+        self.assertEqual(record["suite_disposition"], "not_reached")
+
+    def test_manifest_fallback_rejects_boolean_pass_exit_codes(self) -> None:
+        self.write_canonical_run(blocking_gate="execute_PokedexTests")
+        manifest_path = self.build_root / "evidence" / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["gates"]["preflight"]["exitCode"] = False
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        gate_plan = ["preflight", "enumerate_Modules", "execute_PokedexTests"]
+
+        for gate in ("preflight", "enumerate_Modules"):
+            with self.subTest(gate=gate):
+                with self.assertRaisesRegex(
+                    CAPTURE.CaptureProblem,
+                    "canonical_evidence_mismatch",
+                ):
+                    CAPTURE._completed_gate_from_manifest(
+                        self.build_root,
+                        gate,
+                        gate_plan,
+                    )
+
+    def test_manifest_fallback_rejects_boolean_failed_gate_record_exit_code(self) -> None:
+        self.write_canonical_run(blocking_gate="execute_PokedexTests")
+        manifest_path = self.build_root / "evidence" / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["gates"]["execute_PokedexTests"]["exitCode"] = True
+        manifest["firstFailure"]["exitCode"] = 1
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        gate_plan = ["preflight", "execute_PokedexTests"]
+
+        with self.assertRaisesRegex(
+            CAPTURE.CaptureProblem,
+            "canonical_evidence_mismatch",
+        ):
+            CAPTURE._completed_gate_from_manifest(
+                self.build_root,
+                "preflight",
+                gate_plan,
+            )
+
+    def test_marker_backed_gate_rejects_boolean_exit_codes(self) -> None:
+        for case in ("passed", "failed_gate", "failed_first_failure"):
+            with self.subTest(case=case):
+                self._reset_fixture()
+                self.write_canonical_run(blocking_gate="execute_PokedexTests")
+                manifest_path = self.build_root / "evidence" / "manifest.json"
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                gate_record = manifest["gates"]["preflight"]
+                if case == "failed_gate":
+                    gate_record["status"] = "failed"
+                    gate_record["exitCode"] = True
+                    manifest["firstFailure"] = {
+                        "gate": "preflight",
+                        "exitCode": True,
+                    }
+                    (self.logs / "preflight.exit").write_text("1\n", encoding="utf-8")
+                elif case == "failed_first_failure":
+                    gate_record["status"] = "failed"
+                    gate_record["exitCode"] = 1
+                    manifest["firstFailure"] = {
+                        "gate": "preflight",
+                        "exitCode": True,
+                    }
+                    (self.logs / "preflight.exit").write_text("1\n", encoding="utf-8")
+                else:
+                    gate_record["exitCode"] = False
+                manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+                with self.assertRaisesRegex(
+                    CAPTURE.CaptureProblem,
+                    "canonical_evidence_mismatch",
+                ):
+                    CAPTURE._wait_for_canonical_gate(
+                        self.build_root,
+                        os.getpid(),
+                        "preflight",
+                        2,
+                        0.001,
+                        gate_plan=["preflight"],
+                    )
+
+    def test_canonical_observer_distinguishes_interruption_mismatch_and_all_pass(self) -> None:
+        self.write_canonical_run(interrupted_gate="enumerate_Modules")
+        verifier = subprocess.Popen([sys.executable, "-c", "pass"])
+        verifier.wait(timeout=5)
+        interrupted = CAPTURE.observe_canonical_enumeration_result(
+            self.build_root,
+            verifier.pid,
+            workflow_identity=self.workflow_identity(),
+            timeout_seconds=2,
+            poll_seconds=0.001,
+        )
+        self.assertIn("reason=enumeration_interrupted", interrupted)
+        interrupted_record = json.loads(
+            (
+                self.build_root
+                / "diagnostic-staging"
+                / "enumeration-capture"
+                / "capture-record.json"
+            ).read_text(encoding="utf-8")
+        )
+        self.assertEqual(interrupted_record["blocking_gate"], "enumerate_Modules")
+        self.assertEqual(interrupted_record["suite_disposition"], "interrupted")
+
+        self._reset_fixture()
+        self.write_canonical_run(interrupted_gate="enumerate_Modules")
+        (self.logs / "enumerate_Modules.exit").unlink()
+        verifier = subprocess.Popen([sys.executable, "-c", "pass"])
+        verifier.wait(timeout=5)
+        missing_marker = CAPTURE.observe_canonical_enumeration_result(
+            self.build_root,
+            verifier.pid,
+            workflow_identity=self.workflow_identity(),
+            timeout_seconds=2,
+            poll_seconds=0.001,
+        )
+        self.assertIn("reason=canonical_gate_interrupted", missing_marker)
+        missing_marker_record = json.loads(
+            (
+                self.build_root
+                / "diagnostic-staging"
+                / "enumeration-capture"
+                / "capture-record.json"
+            ).read_text(encoding="utf-8")
+        )
+        self.assertEqual(missing_marker_record["blocking_gate"], "enumerate_Modules")
+        self.assertEqual(missing_marker_record["suite_disposition"], "interrupted")
+
+        self._reset_fixture()
+        self.write_canonical_run(interrupted_gate="enumerate_Modules")
+        verifier = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"]
+        )
+        try:
+            deadline_outcome = CAPTURE.observe_canonical_enumeration_result(
+                self.build_root,
+                verifier.pid,
+                workflow_identity=self.workflow_identity(),
+                timeout_seconds=5,
+                poll_seconds=0.001,
+                deadline_epoch=time.time() + 0.05,
+            )
+        finally:
+            if verifier.poll() is None:
+                verifier.terminate()
+                verifier.wait(timeout=5)
+        self.assertIn("reason=diagnostic_deadline_reached", deadline_outcome)
+
+        self._reset_fixture()
+        self.write_canonical_run(interrupted_gate="execute_DatabasePipelineTests")
+        verifier = subprocess.Popen([sys.executable, "-c", "pass"])
+        verifier.wait(timeout=5)
+        blocked_gate = CAPTURE.observe_canonical_enumeration_result(
+            self.build_root,
+            verifier.pid,
+            workflow_identity=self.workflow_identity(),
+            timeout_seconds=2,
+            poll_seconds=0.001,
+        )
+        self.assertIn("reason=canonical_gate_interrupted", blocked_gate)
+        self.assertIn("blocking_gate=execute_DatabasePipelineTests", blocked_gate)
+        blocked_record = json.loads(
+            (
+                self.build_root
+                / "diagnostic-staging"
+                / "enumeration-capture"
+                / "capture-record.json"
+            ).read_text(encoding="utf-8")
+        )
+        self.assertEqual(blocked_record["blocking_gate"], "execute_DatabasePipelineTests")
+        self.assertEqual(blocked_record["suite_disposition"], "not_reached")
+
+        self._reset_fixture()
+        self.write_canonical_run(failed_suite="Modules")
+        manifest_path = self.build_root / "evidence" / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["gates"]["enumerate_Modules"] = {"status": "passed", "exitCode": 0}
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        mismatch = CAPTURE.observe_canonical_enumeration_result(
+            self.build_root,
+            os.getpid(),
+            workflow_identity=self.workflow_identity(),
+            timeout_seconds=2,
+            poll_seconds=0.001,
+        )
+        self.assertIn("reason=canonical_evidence_mismatch", mismatch)
+
+        self._reset_fixture()
+        self.write_canonical_run(failed_suite="Modules", source_head="4" * 40)
+        source_mismatch = CAPTURE.observe_canonical_enumeration_result(
+            self.build_root,
+            os.getpid(),
+            workflow_identity=self.workflow_identity(),
+            timeout_seconds=2,
+            poll_seconds=0.001,
+        )
+        self.assertIn("reason=canonical_evidence_mismatch source_revision", source_mismatch)
+
+        self._reset_fixture()
+        self.write_canonical_run(failed_suite="UserJourneyUITests")
+        owner_path = self.build_root / "evidence" / "inventory" / "ui-simulator-ownership.json"
+        owner = json.loads(owner_path.read_text(encoding="utf-8"))
+        owner["workflowIdentity"]["runAttempt"] = "1"
+        owner_path.write_text(json.dumps(owner), encoding="utf-8")
+        owner_mismatch = CAPTURE.observe_canonical_enumeration_result(
+            self.build_root,
+            os.getpid(),
+            workflow_identity=self.workflow_identity(),
+            timeout_seconds=2,
+            poll_seconds=0.001,
+        )
+        self.assertIn("reason=canonical_evidence_mismatch disposable_simulator_owner", owner_mismatch)
+        self.assertFalse(list((self.build_root / "diagnostic-staging" / "enumeration-capture").glob("*.xcresult")))
+
+        self._reset_fixture()
+        self.write_canonical_run(all_passed=True)
+        passed = CAPTURE.observe_canonical_enumeration_result(
+            self.build_root,
+            os.getpid(),
+            workflow_identity=self.workflow_identity(),
+            timeout_seconds=2,
+            poll_seconds=0.001,
+        )
+        self.assertIn("reason=all_required_simulator_enumerations_passed", passed)
+
+    def test_workflow_uses_configuration_driven_observer_and_exports_verified_identity(self) -> None:
+        workflow = (REPOSITORY_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        step = workflow.split("      - name: Build app and run canonical suites\n", 1)[1]
+        run_block = step.split("        run: |\n", 1)[1].split("      # Run this before", 1)[0]
+
+        self.assertIn("--watch-canonical-suites", run_block)
+        self.assertNotIn("--watch-suites", run_block)
+        for value in (
+            "PIKADEX_OBSERVED_CHECKOUT_HEAD",
+            "PIKADEX_OBSERVED_CHECKOUT_TREE",
+            "PIKADEX_OBSERVED_WORKFLOW_SHA",
+            "PIKADEX_OBSERVED_WORKFLOW_REVISION_BLOB",
+            "GITHUB_WORKFLOW_REF",
+            "GITHUB_RUN_ID",
+            "GITHUB_RUN_ATTEMPT",
+        ):
+            self.assertIn(value, workflow)
 
 
 if __name__ == "__main__":

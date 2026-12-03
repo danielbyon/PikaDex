@@ -248,6 +248,12 @@ jobs:
           PIKADEX_JOB_STARTED_EPOCH: ${{ steps.job_clock.outputs.job_started_epoch }}
           PIKADEX_DIAGNOSTIC_DEADLINE_EPOCH: ${{ steps.job_clock.outputs.diagnostic_deadline_epoch }}
           PIKADEX_JOB_DEADLINE_EPOCH: ${{ steps.job_clock.outputs.job_deadline_epoch }}
+          PIKADEX_OBSERVED_EVENT_SHA: ${{ steps.workflow_identity.outputs.observed_event_sha }}
+          PIKADEX_OBSERVED_CHECKOUT_HEAD: ${{ steps.workflow_identity.outputs.observed_checkout_head }}
+          PIKADEX_OBSERVED_CHECKOUT_TREE: ${{ steps.workflow_identity.outputs.observed_checkout_tree }}
+          PIKADEX_OBSERVED_WORKFLOW_SHA: ${{ steps.workflow_identity.outputs.observed_workflow_sha }}
+          PIKADEX_OBSERVED_CHECKOUT_WORKFLOW_BLOB: ${{ steps.workflow_identity.outputs.observed_checkout_workflow_blob }}
+          PIKADEX_OBSERVED_WORKFLOW_REVISION_BLOB: ${{ steps.workflow_identity.outputs.observed_workflow_revision_blob }}
         shell: bash
         run: |
           set +e
@@ -255,8 +261,7 @@ jobs:
           verifier_pid=$!
           python3 Scripts/capture_enumeration_xcresult.py "$PIKADEX_RELEASE_BUILD_ROOT" \
             --watch-verifier-pid "$verifier_pid" \
-            --watch-suites Modules,PokedexTests \
-            --failure-only \
+            --watch-canonical-suites \
             --deadline-epoch "$PIKADEX_DIAGNOSTIC_DEADLINE_EPOCH" \
             --wait-timeout-seconds 7200 \
             --max-files 10000 \
@@ -307,6 +312,7 @@ jobs:
         run: |
           set +e
           set -o pipefail
+          umask 077
           job_deadline_epoch="${PIKADEX_JOB_DEADLINE_EPOCH:-}"
           if [[ ! "$job_deadline_epoch" =~ ^[0-9]+$ ]]; then
             printf '::warning::Skipping simulator diagnostics because the job deadline is unavailable\n'
@@ -372,6 +378,16 @@ jobs:
             exit 1
           fi
 
+          remaining_finalization_seconds() {
+            local now_epoch remaining_seconds
+            now_epoch="$(/bin/date +%s)"
+            remaining_seconds=$((finalization_deadline_epoch - now_epoch))
+            if [ "$remaining_seconds" -lt 0 ]; then
+              remaining_seconds=0
+            fi
+            printf '%s\n' "$remaining_seconds"
+          }
+
           capture() {
             local label="$1"
             local requested_timeout_seconds="$2"
@@ -433,21 +449,14 @@ jobs:
             fi
           }
 
-          remaining_finalization_seconds() {
-            local now_epoch remaining_seconds
-            now_epoch="$(/bin/date +%s)"
-            remaining_seconds=$((finalization_deadline_epoch - now_epoch))
-            if [ "$remaining_seconds" -lt 0 ]; then
-              remaining_seconds=0
-            fi
-            printf '%s\n' "$remaining_seconds"
-          }
-
           capture enumeration-result-publish 6 65536 \
-            python3 Scripts/capture_enumeration_xcresult.py "$build_root" --publish-staged
+            python3 Scripts/capture_enumeration_xcresult.py "$build_root" --publish-staged --require-identity
           capture lifecycle-capture-publish 6 65536 \
             python3 Scripts/capture_simulator_lifecycle.py "$build_root" \
               --publish-staged --finalization-deadline-epoch "$finalization_deadline_epoch"
+          capture post-run-unified-log 45 8388608 \
+            /usr/bin/log show --last "${DIAGNOSTIC_WINDOW_MINUTES}m" --style compact \
+              --predicate 'process == "xctest" OR process == "testmanagerd" OR process == "xcodebuild" OR process == "launchd_sim" OR process CONTAINS[c] "Simulator" OR process CONTAINS[c] "CoreSimulator" OR process CONTAINS[c] "Pokedex" OR process == "Modules" OR process == "PokedexTests" OR process == "PokedexConcurrencyTests"'
           capture simulator-devices 5 2097152 xcrun simctl list devices --json
           capture related-processes 3 524288 /bin/bash -c "ps -A -o pid,ppid,state,etime,%cpu,%mem,comm | /usr/bin/awk 'NR == 1 || /xctest|testmanagerd|Simulator|CoreSimulator|xcodebuild|simctl|Pokedex|Modules|DatabasePipelineTests/'"
           capture disk-usage 3 65536 df -h "$RUNNER_TEMP" "$HOME"

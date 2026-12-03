@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Stage one failed simulator-suite enumeration result for later publication.
+"""Capture one failed simulator enumeration from the canonical gate sequence.
 
-The default command keeps the existing Modules capture behavior. The workflow
-can watch Modules and PokedexTests in order, then stage only the first failed
+The default command keeps the existing Modules capture behavior. The hosted
+observer follows configured gates and retains only the first failed simulator
 suite result before Xcode removes it from DerivedData.
 """
 
@@ -26,6 +26,23 @@ from pathlib import Path
 from typing import Iterator, Literal
 from urllib.parse import quote_from_bytes
 
+try:
+    from Scripts.release_verification import (
+        VerificationError,
+        _load_config as _load_canonical_configuration,
+        _suite_targets,
+        canonical_gate_names,
+        required_simulator_suites,
+    )
+except ModuleNotFoundError:
+    from release_verification import (  # type: ignore[no-redef]
+        VerificationError,
+        _load_config as _load_canonical_configuration,
+        _suite_targets,
+        canonical_gate_names,
+        required_simulator_suites,
+    )
+
 
 MAX_CANDIDATES = 8
 SUMMARY_TIMEOUT_SECONDS = 4
@@ -36,6 +53,7 @@ MAX_BUNDLE_BYTES = 512 * 1024 * 1024
 MAX_COPY_SECONDS = 45
 MAX_LOG_TAIL_BYTES = 1024 * 1024
 MAX_CAPTURE_RECORD_BYTES = 16 * 1024
+MAX_CANONICAL_EVIDENCE_BYTES = 4 * 1024 * 1024
 MAX_OBSERVER_SECONDS = 2 * 60 * 60
 OBSERVER_POLL_SECONDS = 0.25
 GATE_MARKER_READ_RETRY_SECONDS = 0.5
@@ -100,6 +118,147 @@ def _suite_bundle_name(suite: str) -> str:
 def _suite_result_prefix(suite: str) -> str:
     suite = _validated_suite_name(suite)
     return RESULT_BUNDLE_PREFIX if suite == "Modules" else f"Test-{suite}-"
+
+
+def _read_canonical_json(
+    build_root: Path, relative_parts: tuple[str, ...]
+) -> dict | None:
+    if not relative_parts or any(
+        not isinstance(part, str)
+        or part in {"", ".", ".."}
+        or "/" in part
+        or "\\" in part
+        for part in relative_parts
+    ):
+        raise CaptureProblem("inspection_failed reason=canonical_evidence_path_invalid")
+    directory_fd = None
+    try:
+        try:
+            directory_fd = _open_directory_chain(
+                build_root, ("evidence", *relative_parts[:-1])
+            )
+        except CaptureProblem as error:
+            if str(error).startswith("missing reason="):
+                return None
+            raise
+        try:
+            descriptor = os.open(
+                relative_parts[-1],
+                os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+                dir_fd=directory_fd,
+            )
+        except FileNotFoundError:
+            return None
+        except OSError as error:
+            raise CaptureProblem(
+                "inspection_failed reason=canonical_evidence_open"
+            ) from error
+        try:
+            info = os.fstat(descriptor)
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_size > MAX_CANONICAL_EVIDENCE_BYTES
+            ):
+                raise CaptureProblem(
+                    "inspection_failed reason=canonical_evidence_invalid"
+                )
+            chunks = bytearray()
+            while len(chunks) <= MAX_CANONICAL_EVIDENCE_BYTES:
+                chunk = os.read(
+                    descriptor,
+                    min(65_536, MAX_CANONICAL_EVIDENCE_BYTES + 1 - len(chunks)),
+                )
+                if not chunk:
+                    break
+                chunks.extend(chunk)
+            if len(chunks) > MAX_CANONICAL_EVIDENCE_BYTES:
+                raise CaptureProblem(
+                    "inspection_failed reason=canonical_evidence_limit"
+                )
+            document = json.loads(chunks)
+        finally:
+            os.close(descriptor)
+    except CaptureProblem:
+        raise
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise CaptureProblem(
+            "inspection_failed reason=canonical_evidence_malformed"
+        ) from error
+    finally:
+        if directory_fd is not None:
+            os.close(directory_fd)
+    if not isinstance(document, dict):
+        raise CaptureProblem("inspection_failed reason=canonical_evidence_malformed")
+    return document
+
+
+def _verified_workflow_identity(identity: dict[str, str] | None) -> dict[str, str]:
+    """Reject identity values that do not match the current GitHub run."""
+    required = (
+        "eventSHA",
+        "checkoutHead",
+        "checkoutTree",
+        "workflowSHA",
+        "checkoutWorkflowBlob",
+        "workflowRevisionBlob",
+        "workflowRef",
+        "runID",
+        "attempt",
+    )
+    if not isinstance(identity, dict) or any(
+        not isinstance(identity.get(key), str) or not identity[key]
+        for key in required
+    ):
+        raise CaptureProblem(
+            "inspection_failed reason=workflow_identity_incomplete"
+        )
+    sha_fields = required[:6]
+    if any(not re.fullmatch(r"[0-9a-f]{40}", identity[key]) for key in sha_fields):
+        raise CaptureProblem("inspection_failed reason=workflow_identity_invalid")
+    if identity["eventSHA"] != identity["checkoutHead"]:
+        raise CaptureProblem("inspection_failed reason=workflow_identity_mismatch")
+    repository = os.environ.get("GITHUB_REPOSITORY", "")
+    ref = os.environ.get("GITHUB_REF", "")
+    if not repository or not ref:
+        raise CaptureProblem(
+            "inspection_failed reason=workflow_identity_incomplete"
+        )
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
+        raise CaptureProblem("inspection_failed reason=workflow_identity_invalid")
+    workflow_ref_prefix = f"{repository}/.github/workflows/ci.yml@"
+    if not identity["workflowRef"].startswith(workflow_ref_prefix):
+        raise CaptureProblem("inspection_failed reason=workflow_identity_invalid")
+    workflow_ref_value = identity["workflowRef"][len(workflow_ref_prefix) :]
+    if not re.fullmatch(
+        r"refs/(?:heads|tags)/[^\s]+|refs/pull/[0-9]+/(?:head|merge)",
+        workflow_ref_value,
+    ):
+        raise CaptureProblem("inspection_failed reason=workflow_identity_invalid")
+    if workflow_ref_value != ref:
+        raise CaptureProblem("inspection_failed reason=workflow_identity_mismatch")
+    if not identity["runID"].isdigit() or not identity["attempt"].isdigit():
+        raise CaptureProblem("inspection_failed reason=workflow_identity_invalid")
+    if int(identity["attempt"]) < 1:
+        raise CaptureProblem("inspection_failed reason=workflow_identity_invalid")
+    return {key: identity[key] for key in required}
+
+
+def _workflow_identity_from_environment() -> dict[str, str]:
+    return {
+        "eventSHA": os.environ.get("PIKADEX_OBSERVED_EVENT_SHA", ""),
+        "checkoutHead": os.environ.get("PIKADEX_OBSERVED_CHECKOUT_HEAD", ""),
+        "checkoutTree": os.environ.get("PIKADEX_OBSERVED_CHECKOUT_TREE", ""),
+        "workflowSHA": os.environ.get("PIKADEX_OBSERVED_WORKFLOW_SHA", ""),
+        "checkoutWorkflowBlob": os.environ.get(
+            "PIKADEX_OBSERVED_CHECKOUT_WORKFLOW_BLOB", ""
+        ),
+        "workflowRevisionBlob": os.environ.get(
+            "PIKADEX_OBSERVED_WORKFLOW_REVISION_BLOB", ""
+        ),
+        "workflowRef": os.environ.get("GITHUB_WORKFLOW_REF", ""),
+        "runID": os.environ.get("GITHUB_RUN_ID", ""),
+        "attempt": os.environ.get("GITHUB_RUN_ATTEMPT", ""),
+    }
 
 
 def _alarm_handler(_signum: int, _frame: object) -> None:
@@ -1092,7 +1251,109 @@ def _read_capture_record(stage_fd: int) -> dict:
     return record
 
 
-def publish_staged_capture(build_root: Path) -> str:
+def _validate_staged_identity(
+    build_root: Path,
+    record: dict,
+    workflow_identity: dict[str, str] | None,
+    *,
+    require_identity: bool = False,
+) -> None:
+    """Verify workflow binding when required and preserve legacy captures."""
+    selected = record.get("identity")
+    if selected is None:
+        if require_identity:
+            raise CaptureProblem(
+                "inspection_failed reason=canonical_evidence_mismatch captured_identity_missing"
+            )
+        return
+    if not isinstance(selected, dict):
+        raise CaptureProblem(
+            "inspection_failed reason=canonical_evidence_mismatch captured_identity"
+        )
+    verified_identity = _verified_workflow_identity(workflow_identity)
+    try:
+        configuration = _load_canonical_configuration()
+        suite = next(
+            candidate
+            for candidate in required_simulator_suites(configuration)
+            if candidate["name"] == record.get("suite")
+        )
+    except (VerificationError, StopIteration) as error:
+        raise CaptureProblem(
+            "inspection_failed reason=canonical_evidence_mismatch captured_suite"
+        ) from error
+    gate = f"enumerate_{suite['name']}"
+    gate_state, gate_exit_code = _read_gate_exit(build_root, suite=suite["name"])
+    recorded_exit_code = record.get("gate_exit_code")
+    identity_exit_code = selected.get("gateExitCode")
+    if (
+        gate_state != "completed"
+        or not isinstance(recorded_exit_code, int)
+        or isinstance(recorded_exit_code, bool)
+        or gate_exit_code != recorded_exit_code
+        or selected.get("gate") != gate
+        or not isinstance(identity_exit_code, int)
+        or isinstance(identity_exit_code, bool)
+        or identity_exit_code != gate_exit_code
+        or not isinstance(gate_exit_code, int)
+        or isinstance(gate_exit_code, bool)
+        or gate_exit_code == 0
+    ):
+        raise CaptureProblem(
+            "inspection_failed reason=canonical_evidence_mismatch captured_gate"
+        )
+    manifest = _read_canonical_json(build_root, ("manifest.json",))
+    provenance = _read_canonical_json(build_root, ("provenance.json",))
+    if manifest is None or provenance is None:
+        raise CaptureProblem(
+            "inspection_failed reason=canonical_evidence_mismatch captured_provenance"
+        )
+    gates = manifest.get("gates")
+    gate_record = gates.get(gate) if isinstance(gates, dict) else None
+    first_failure = manifest.get("firstFailure")
+    manifest_exit_code = (
+        gate_record.get("exitCode") if isinstance(gate_record, dict) else None
+    )
+    first_failure_exit_code = (
+        first_failure.get("exitCode") if isinstance(first_failure, dict) else None
+    )
+    if (
+        not isinstance(gate_record, dict)
+        or gate_record.get("status") != "failed"
+        or not isinstance(manifest_exit_code, int)
+        or isinstance(manifest_exit_code, bool)
+        or manifest_exit_code != gate_exit_code
+        or not isinstance(first_failure, dict)
+        or first_failure.get("gate") != gate
+        or not isinstance(first_failure_exit_code, int)
+        or isinstance(first_failure_exit_code, bool)
+        or first_failure_exit_code != gate_exit_code
+    ):
+        raise CaptureProblem(
+            "inspection_failed reason=canonical_evidence_mismatch captured_manifest"
+        )
+    expected = _canonical_suite_identity(
+        build_root,
+        suite,
+        gate,
+        gate_exit_code,
+        manifest,
+        provenance,
+        verified_identity,
+    )
+    if selected != expected:
+        raise CaptureProblem(
+            "inspection_failed reason=canonical_evidence_mismatch captured_identity"
+        )
+
+
+def publish_staged_capture(
+    build_root: Path,
+    *,
+    workflow_identity: dict[str, str] | None = None,
+    require_identity: bool = False,
+) -> str:
+    """Publish a staged bundle, requiring workflow identity for canonical runs."""
     stage_fd = None
     destination_fd = None
     record: dict = {
@@ -1113,7 +1374,15 @@ def publish_staged_capture(build_root: Path) -> str:
             finally:
                 os.close(staging_fd)
             record = _read_capture_record(stage_fd)
+            if record.get("state") == "captured":
+                _validate_staged_identity(
+                    build_root,
+                    record,
+                    workflow_identity,
+            require_identity=require_identity or record.get("suite") != "Modules",
+                )
         except CaptureProblem as error:
+            record["state"] = "failed"
             record["reason"] = str(error)
 
         suite = _validated_suite_name(record.get("suite", "Modules"))
@@ -1234,10 +1503,16 @@ def _read_gate_exit(
     build_root: Path,
     *,
     suite: str = "Modules",
+    gate_name: str | None = None,
     retry_seconds: float = GATE_MARKER_READ_RETRY_SECONDS,
 ) -> tuple[GateMarkerState, int | None]:
     """Read a complete gate marker, allowing briefly for its in-place rewrite."""
     suite = _validated_suite_name(suite)
+    marker_name = (
+        _suite_log_name(suite, "exit")
+        if gate_name is None
+        else f"{_validated_suite_name(gate_name)}.exit"
+    )
     retry_seconds = min(
         GATE_MARKER_READ_RETRY_SECONDS, max(0.0, retry_seconds)
     )
@@ -1252,7 +1527,7 @@ def _read_gate_exit(
         try:
             try:
                 descriptor = os.open(
-                    _suite_log_name(suite, "exit"),
+                    marker_name,
                     os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
                     dir_fd=logs_fd,
                 )
@@ -1492,11 +1767,760 @@ def observe_enumeration_result(
     )
 
 
+def _canonical_suite_targets(suite: dict) -> list[dict[str, str]]:
+    try:
+        configured = _suite_targets(suite)
+    except VerificationError as error:
+        raise CaptureProblem(
+            "inspection_failed reason=canonical_configuration_invalid"
+        ) from error
+    return [
+        {"name": target["targetName"], "identifier": target["targetIdentifier"]}
+        for target in configured
+    ]
+
+
+def _enumeration_command(
+    build_root: Path, suite: dict
+) -> tuple[str | None, str | None, bool]:
+    suite_name = suite["name"]
+    try:
+        log_text, truncated = _read_enumeration_log(build_root, suite_name)
+    except CaptureProblem as error:
+        if str(error).startswith("missing reason="):
+            return None, str(error), False
+        raise
+    commands: list[list[str]] = []
+    for line in log_text.splitlines():
+        value = line.strip()
+        if value.startswith("$"):
+            value = value[1:].strip()
+        if "-enumerate-tests" in value:
+            commands.append([value])
+    if not commands:
+        return None, None, truncated
+    if len(commands) != 1:
+        raise CaptureProblem(
+            "inspection_failed reason=canonical_evidence_mismatch enumeration_command_count"
+        )
+    command = commands[0][0]
+    scheme_match = re.search(r"(?:^|\s)-scheme\s+([^\s]+)", command)
+    if scheme_match is None:
+        raise CaptureProblem(
+            "inspection_failed reason=canonical_evidence_mismatch enumeration_scheme_missing"
+        )
+    if scheme_match.group(1).strip("'\"") != suite["scheme"]:
+        raise CaptureProblem(
+            "inspection_failed reason=canonical_evidence_mismatch enumeration_scheme"
+        )
+    destination_match = re.search(
+        r"(?:^|\s)-destination\s+['\"]?(platform=iOS Simulator,[^\s'\"]+)['\"]?",
+        command,
+    )
+    if destination_match is None:
+        raise CaptureProblem(
+            "inspection_failed reason=canonical_evidence_mismatch enumeration_destination"
+        )
+    return destination_match.group(1), None, truncated
+
+
+def _destination_simulator_id(destination: str) -> str:
+    components = {}
+    for item in destination.split(","):
+        if "=" in item:
+            key, value = item.split("=", 1)
+            components[key.strip()] = value.strip()
+    identifier = components.get("id", "")
+    if (
+        components.get("platform") != "iOS Simulator"
+        or not re.fullmatch(
+            r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+            identifier,
+        )
+    ):
+        raise CaptureProblem(
+            "inspection_failed reason=canonical_evidence_mismatch simulator_destination"
+        )
+    return identifier.upper()
+
+
+def _canonical_suite_identity(
+    build_root: Path,
+    suite: dict,
+    gate: str,
+    gate_exit_code: int,
+    manifest: dict,
+    provenance: dict,
+    workflow_identity: dict[str, str],
+) -> dict:
+    suite_name = suite["name"]
+    suite_record = manifest.get("suites", {}).get(suite_name)
+    if not isinstance(suite_record, dict):
+        raise CaptureProblem(
+            "inspection_failed reason=canonical_evidence_mismatch suite_inventory_missing"
+        )
+    configured_targets = _canonical_suite_targets(suite)
+    recorded_targets = suite_record.get("targets")
+    if not isinstance(recorded_targets, list):
+        raise CaptureProblem(
+            "inspection_failed reason=canonical_evidence_mismatch target_inventory_missing"
+        )
+    observed_targets = []
+    for target in recorded_targets:
+        if not isinstance(target, dict):
+            raise CaptureProblem(
+                "inspection_failed reason=canonical_evidence_mismatch target_inventory_invalid"
+            )
+        name = target.get("targetName")
+        identifier = target.get("targetIdentifier")
+        if not isinstance(name, str) or not isinstance(identifier, str):
+            raise CaptureProblem(
+                "inspection_failed reason=canonical_evidence_mismatch target_identity_incomplete"
+            )
+        observed_targets.append({"name": name, "identifier": identifier})
+    if sorted(observed_targets, key=lambda item: (item["name"], item["identifier"])) != sorted(
+        configured_targets, key=lambda item: (item["name"], item["identifier"])
+    ):
+        raise CaptureProblem(
+            "inspection_failed reason=canonical_evidence_mismatch target_identity"
+        )
+
+    source = provenance.get("source")
+    source_revision = source.get("head") if isinstance(source, dict) else None
+    if source_revision != workflow_identity["checkoutHead"]:
+        raise CaptureProblem(
+            "inspection_failed reason=canonical_evidence_mismatch source_revision"
+        )
+    destination, command_error, log_truncated = _enumeration_command(
+        build_root, suite
+    )
+    if command_error is not None or destination is None:
+        reason = "enumeration_command_not_logged" if not log_truncated else "enumeration_log_truncated"
+        raise CaptureProblem(
+            f"inspection_failed reason=canonical_evidence_mismatch {reason}"
+        )
+    simulator_id = _destination_simulator_id(destination)
+
+    if suite.get("disposableSimulator") is True:
+        ownership = _read_canonical_json(
+            build_root, ("inventory", "ui-simulator-ownership.json")
+        )
+        manifest_ownership = manifest.get("uiSimulatorOwnership")
+        if not isinstance(ownership, dict) or not isinstance(manifest_ownership, dict):
+            raise CaptureProblem(
+                "inspection_failed reason=canonical_evidence_mismatch disposable_simulator_identity_missing"
+            )
+        expected_id = ownership.get("deviceIdentifier")
+        if (
+            ownership.get("schemaVersion") != 2
+            or manifest_ownership.get("path")
+            != "inventory/ui-simulator-ownership.json"
+            or manifest_ownership.get("deviceIdentifier") != expected_id
+            or not isinstance(manifest_ownership.get("ownerToken"), str)
+            or not manifest_ownership["ownerToken"].strip()
+            or manifest_ownership.get("ownerToken") != ownership.get("ownerToken")
+            or not isinstance(ownership.get("ownerToken"), str)
+            or not ownership["ownerToken"].strip()
+            or ownership.get("verificationRoot") != str(build_root)
+            or not isinstance(expected_id, str)
+        ):
+            raise CaptureProblem(
+                "inspection_failed reason=canonical_evidence_mismatch disposable_simulator_identity"
+            )
+        owner_workflow = ownership.get("workflowIdentity")
+        owner_device = ownership.get("device")
+        if (
+            not isinstance(owner_workflow, dict)
+            or owner_workflow.get("runId") != workflow_identity["runID"]
+            or owner_workflow.get("runAttempt") != workflow_identity["attempt"]
+            or owner_workflow.get("workflowSha") != workflow_identity["workflowSHA"]
+            or owner_workflow.get("workflowRef") != workflow_identity["workflowRef"]
+            or not isinstance(owner_device, dict)
+            or owner_device.get("identifier") != expected_id
+        ):
+            raise CaptureProblem(
+                "inspection_failed reason=canonical_evidence_mismatch disposable_simulator_owner"
+            )
+    else:
+        toolchain = _read_canonical_json(build_root, ("toolchain.json",))
+        simulator = toolchain.get("simulator") if isinstance(toolchain, dict) else None
+        expected_id = simulator.get("identifier") if isinstance(simulator, dict) else None
+        if not isinstance(expected_id, str):
+            raise CaptureProblem(
+                "inspection_failed reason=canonical_evidence_mismatch simulator_identity_missing"
+            )
+    if simulator_id != expected_id.upper():
+        raise CaptureProblem(
+            "inspection_failed reason=canonical_evidence_mismatch simulator_identity"
+        )
+    if suite_record.get("scheme") not in (None, suite["scheme"]):
+        raise CaptureProblem(
+            "inspection_failed reason=canonical_evidence_mismatch suite_scheme"
+        )
+    return {
+        "suite": suite_name,
+        "scheme": suite["scheme"],
+        "targets": configured_targets,
+        "gate": gate,
+        "gateExitCode": gate_exit_code,
+        "actualDestination": destination,
+        "simulatorUUID": simulator_id,
+        "sourceRevision": source_revision,
+        "eventRevision": workflow_identity["eventSHA"],
+        "checkoutHead": workflow_identity["checkoutHead"],
+        "checkoutTree": workflow_identity["checkoutTree"],
+        "workflowRevision": workflow_identity["workflowSHA"],
+        "checkoutWorkflowBlob": workflow_identity["checkoutWorkflowBlob"],
+        "workflowRevisionBlob": workflow_identity["workflowRevisionBlob"],
+        "workflowRef": workflow_identity["workflowRef"],
+        "workflowRunID": workflow_identity["runID"],
+        "workflowAttempt": workflow_identity["attempt"],
+    }
+
+
+def _completed_gate_from_manifest(
+    build_root: Path,
+    gate: str,
+    gate_plan: list[str],
+) -> tuple[int, dict, dict] | None:
+    """Use terminal gate records when the verifier exits before writing markers."""
+    manifest = _read_canonical_json(build_root, ("manifest.json",))
+    provenance = _read_canonical_json(build_root, ("provenance.json",))
+    if not isinstance(manifest, dict) or not isinstance(provenance, dict):
+        raise CaptureProblem(
+            "inspection_failed reason=canonical_evidence_mismatch terminal_evidence"
+        )
+
+    gates = manifest.get("gates")
+    gate_record = gates.get(gate) if isinstance(gates, dict) else None
+    if not isinstance(gate_record, dict):
+        raise CaptureProblem(
+            f"inspection_failed reason=canonical_evidence_mismatch gate={gate}"
+        )
+
+    first_failure = manifest.get("firstFailure")
+    first_failure_gate: str | None = None
+    first_failure_exit: int | None = None
+    if first_failure is not None:
+        if not isinstance(first_failure, dict):
+            raise CaptureProblem(
+                "inspection_failed reason=canonical_evidence_mismatch first_failure"
+            )
+        candidate_gate = first_failure.get("gate")
+        candidate_exit = first_failure.get("exitCode")
+        if (
+            not isinstance(candidate_gate, str)
+            or candidate_gate not in gate_plan
+            or not isinstance(candidate_exit, int)
+            or isinstance(candidate_exit, bool)
+            or candidate_exit == 0
+        ):
+            raise CaptureProblem(
+                "inspection_failed reason=canonical_evidence_mismatch first_failure"
+            )
+        failure_record = gates.get(candidate_gate)
+        failure_record_exit = (
+            failure_record.get("exitCode")
+            if isinstance(failure_record, dict)
+            else None
+        )
+        if (
+            not isinstance(failure_record, dict)
+            or failure_record.get("status") != "failed"
+            or not isinstance(failure_record_exit, int)
+            or isinstance(failure_record_exit, bool)
+            or failure_record_exit != candidate_exit
+        ):
+            raise CaptureProblem(
+                "inspection_failed reason=canonical_evidence_mismatch first_failure"
+            )
+        failure_index = gate_plan.index(candidate_gate)
+        for prior_gate in gate_plan[:failure_index]:
+            prior_record = gates.get(prior_gate)
+            if (
+                not isinstance(prior_record, dict)
+                or prior_record.get("status") != "passed"
+            or not isinstance(prior_record.get("exitCode"), int)
+            or isinstance(prior_record.get("exitCode"), bool)
+                or prior_record.get("exitCode") != 0
+            ):
+                raise CaptureProblem(
+                    "inspection_failed reason=canonical_evidence_mismatch gate_order"
+                )
+        first_failure_gate = candidate_gate
+        first_failure_exit = candidate_exit
+
+    status = gate_record.get("status")
+    exit_code = gate_record.get("exitCode")
+    if status == "passed" and (
+        not isinstance(exit_code, int)
+        or isinstance(exit_code, bool)
+        or exit_code != 0
+    ):
+        raise CaptureProblem(
+            f"inspection_failed reason=canonical_evidence_mismatch gate={gate}"
+        )
+    if status == "passed" and exit_code == 0:
+        if first_failure_gate is not None and gate_plan.index(first_failure_gate) <= gate_plan.index(gate):
+            raise CaptureProblem(
+                "inspection_failed reason=canonical_evidence_mismatch gate_order"
+            )
+        return 0, manifest, provenance
+    if status == "failed" and isinstance(exit_code, int) and not isinstance(exit_code, bool):
+        if first_failure_gate != gate or first_failure_exit != exit_code:
+            raise CaptureProblem(
+                f"inspection_failed reason=canonical_evidence_mismatch first_failure={gate}"
+            )
+        return exit_code, manifest, provenance
+    if status == "running":
+        raise CaptureProblem(
+            f"inspection_failed reason=canonical_gate_interrupted gate={gate}"
+        )
+    if status == "not_run":
+        if first_failure_gate is not None and gate_plan.index(first_failure_gate) >= gate_plan.index(gate):
+            raise CaptureProblem(
+                "inspection_failed reason=canonical_evidence_mismatch gate_order"
+            )
+        return None
+    raise CaptureProblem(
+        f"inspection_failed reason=canonical_evidence_mismatch gate={gate}"
+    )
+
+
+def _wait_for_canonical_gate(
+    build_root: Path,
+    verifier_pid: int,
+    gate: str,
+    timeout_seconds: float,
+    poll_seconds: float,
+    *,
+    gate_plan: list[str],
+    diagnostic_deadline_epoch: float | None = None,
+) -> tuple[int, dict, dict]:
+    deadline = time.monotonic() + timeout_seconds
+    consistency_deadline: float | None = None
+
+    def remaining_wait_seconds() -> float:
+        remaining = deadline - time.monotonic()
+        if diagnostic_deadline_epoch is not None:
+            remaining = min(remaining, diagnostic_deadline_epoch - time.time())
+        return max(0.0, remaining)
+
+    def raise_if_diagnostic_deadline_expired() -> None:
+        if (
+            diagnostic_deadline_epoch is not None
+            and time.time() >= diagnostic_deadline_epoch
+        ):
+            raise CaptureProblem(
+                "inspection_failed reason=diagnostic_deadline_reached"
+            )
+
+    while remaining_wait_seconds() > 0:
+        marker_state, exit_code = _read_gate_exit(
+            build_root,
+            gate_name=gate,
+            retry_seconds=min(
+                GATE_MARKER_READ_RETRY_SECONDS,
+                remaining_wait_seconds(),
+            ),
+        )
+        raise_if_diagnostic_deadline_expired()
+        if marker_state == "completed" and exit_code is not None:
+            if consistency_deadline is None:
+                consistency_deadline = min(
+                    deadline, time.monotonic() + GATE_MARKER_READ_RETRY_SECONDS
+                )
+            manifest = _read_canonical_json(build_root, ("manifest.json",))
+            provenance = _read_canonical_json(build_root, ("provenance.json",))
+            if manifest is None or provenance is None:
+                raise_if_diagnostic_deadline_expired()
+                if time.monotonic() >= consistency_deadline:
+                    raise CaptureProblem(
+                        f"inspection_failed reason=canonical_evidence_mismatch gate={gate} provenance_or_manifest_missing"
+                    )
+                time.sleep(min(poll_seconds, remaining_wait_seconds()))
+                continue
+            gates = manifest.get("gates")
+            gate_record = gates.get(gate) if isinstance(gates, dict) else None
+            expected_status = "passed" if exit_code == 0 else "failed"
+            recorded_exit_code = (
+                gate_record.get("exitCode") if isinstance(gate_record, dict) else None
+            )
+            if (
+                not isinstance(gate_record, dict)
+                or gate_record.get("status") != expected_status
+                or not isinstance(recorded_exit_code, int)
+                or isinstance(recorded_exit_code, bool)
+                or recorded_exit_code != exit_code
+            ):
+                if time.monotonic() < consistency_deadline:
+                    time.sleep(min(poll_seconds, remaining_wait_seconds()))
+                    continue
+                raise CaptureProblem(
+                    f"inspection_failed reason=canonical_evidence_mismatch gate={gate}"
+                )
+            if exit_code != 0:
+                first_failure = manifest.get("firstFailure")
+                first_failure_exit_code = (
+                    first_failure.get("exitCode")
+                    if isinstance(first_failure, dict)
+                    else None
+                )
+                if (
+                    not isinstance(first_failure, dict)
+                    or first_failure.get("gate") != gate
+                    or not isinstance(first_failure_exit_code, int)
+                    or isinstance(first_failure_exit_code, bool)
+                    or first_failure_exit_code != exit_code
+                ):
+                    raise CaptureProblem(
+                        f"inspection_failed reason=canonical_evidence_mismatch first_failure={gate}"
+                    )
+            raise_if_diagnostic_deadline_expired()
+            return exit_code, manifest, provenance
+        if not _process_is_running(verifier_pid):
+            if marker_state == "in_progress" and gate.startswith("enumerate_"):
+                raise CaptureProblem(
+                    f"inspection_failed reason=enumeration_interrupted gate={gate}"
+                )
+            if marker_state == "in_progress":
+                raise CaptureProblem(
+                    f"inspection_failed reason=canonical_gate_interrupted gate={gate}"
+                )
+            completed_gate = _completed_gate_from_manifest(
+                build_root,
+                gate,
+                gate_plan,
+            )
+            if completed_gate is not None:
+                raise_if_diagnostic_deadline_expired()
+                return completed_gate
+            raise CaptureProblem(
+                f"inspection_failed reason=canonical_gate_not_reached gate={gate}"
+            )
+        time.sleep(min(poll_seconds, remaining_wait_seconds()))
+    raise_if_diagnostic_deadline_expired()
+    raise CaptureProblem(
+        f"inspection_failed reason=canonical_gate_observer_timeout gate={gate}"
+    )
+
+
+def observe_canonical_enumeration_result(
+    build_root: Path,
+    verifier_pid: int,
+    *,
+    workflow_identity: dict[str, str],
+    timeout_seconds: int = MAX_OBSERVER_SECONDS,
+    max_files: int = MAX_BUNDLE_FILES,
+    max_bytes: int = MAX_BUNDLE_BYTES,
+    copy_timeout_seconds: int = MAX_COPY_SECONDS,
+    poll_seconds: float = OBSERVER_POLL_SECONDS,
+    deadline_epoch: float | None = None,
+) -> str:
+    """Follow canonical gates and retain the first failed simulator enumeration."""
+    if verifier_pid <= 1 or timeout_seconds <= 0 or poll_seconds <= 0:
+        raise CaptureProblem("inspection_failed reason=observer_arguments_invalid")
+    try:
+        identity = _verified_workflow_identity(workflow_identity)
+        configuration = _load_canonical_configuration()
+        simulator_suites = required_simulator_suites(configuration)
+        gate_plan = canonical_gate_names(configuration)
+    except (CaptureProblem, VerificationError) as error:
+        reason = str(error) if isinstance(error, CaptureProblem) else (
+            "inspection_failed reason=canonical_configuration_invalid"
+        )
+        record = {
+            "state": "failed",
+            "reason": reason,
+            "selection": "none",
+            "files": 0,
+            "bytes": 0,
+            "gate_exit_code": None,
+            "candidates": [],
+            "suite": "Modules",
+        }
+        return _record_canonical_observation(build_root, record)
+    if not simulator_suites:
+        return _record_canonical_observation(
+            build_root,
+            {
+                "state": "failed",
+                "reason": "inspection_failed reason=canonical_simulator_suite_inventory_empty",
+                "selection": "none",
+                "files": 0,
+                "bytes": 0,
+                "gate_exit_code": None,
+                "candidates": [],
+                "suite": "Modules",
+            },
+        )
+
+    suite_by_gate = {
+        f"enumerate_{suite['name']}": suite for suite in simulator_suites
+    }
+    last_gate = f"enumerate_{simulator_suites[-1]['name']}"
+    try:
+        final_index = gate_plan.index(last_gate)
+    except ValueError:
+        return _record_canonical_observation(
+            build_root,
+            {
+                "state": "failed",
+                "reason": "inspection_failed reason=canonical_gate_plan_incomplete",
+                "selection": "none",
+                "files": 0,
+                "bytes": 0,
+                "gate_exit_code": None,
+                "candidates": [],
+                "suite": simulator_suites[0]["name"],
+            },
+        )
+    observer_deadline = time.monotonic() + timeout_seconds
+    passed_suites: list[str] = []
+    record: dict | None = None
+
+    for gate in gate_plan[: final_index + 1]:
+        remaining = observer_deadline - time.monotonic()
+        if deadline_epoch is not None:
+            remaining = min(remaining, deadline_epoch - time.time())
+        if remaining <= 0:
+            current_suite = suite_by_gate.get(gate, simulator_suites[0])
+            record = {
+                "state": "failed",
+                "reason": "inspection_failed reason=diagnostic_deadline_reached",
+                "selection": "none",
+                "files": 0,
+                "bytes": 0,
+                "gate_exit_code": None,
+                "candidates": [],
+                "suite": current_suite["name"],
+            }
+            break
+        try:
+            gate_exit_code, manifest, provenance = _wait_for_canonical_gate(
+                build_root,
+                verifier_pid,
+                gate,
+                remaining,
+                poll_seconds,
+                gate_plan=gate_plan,
+                diagnostic_deadline_epoch=deadline_epoch,
+            )
+        except CaptureProblem as error:
+            if gate in suite_by_gate:
+                affected_suite = suite_by_gate[gate]["name"]
+            else:
+                next_suite = next(
+                    (
+                        suite
+                        for suite in simulator_suites
+                        if gate_plan.index(f"enumerate_{suite['name']}")
+                        > gate_plan.index(gate)
+                    ),
+                    simulator_suites[-1],
+                )
+                affected_suite = next_suite["name"]
+            error_reason = str(error)
+            enumeration_interrupted = (
+                "enumeration_interrupted" in error_reason
+                or (
+                    gate in suite_by_gate
+                    and "canonical_gate_interrupted" in error_reason
+                )
+            )
+            gate_not_reached = "canonical_gate_not_reached" in error_reason or (
+                gate not in suite_by_gate
+                and "canonical_gate_interrupted" in error_reason
+            )
+            record = {
+                "state": "failed",
+                "reason": error_reason,
+                "selection": "none",
+                "files": 0,
+                "bytes": 0,
+                "gate_exit_code": None,
+                "candidates": [],
+                "suite": affected_suite,
+                "blocking_gate": gate
+                if enumeration_interrupted or gate_not_reached
+                else None,
+                "suite_disposition": (
+                    "interrupted"
+                    if enumeration_interrupted
+                    else "not_reached"
+                    if gate_not_reached
+                    else None
+                ),
+            }
+            break
+
+        if gate_exit_code != 0:
+            suite = suite_by_gate.get(gate)
+            if suite is None:
+                next_suite = next(
+                    (
+                        candidate
+                        for candidate in simulator_suites
+                        if gate_plan.index(f"enumerate_{candidate['name']}")
+                        > gate_plan.index(gate)
+                    ),
+                    simulator_suites[-1],
+                )
+                record = {
+                    "state": "failed",
+                    "reason": "inspection_failed reason=canonical_gate_blocked",
+                    "selection": "none",
+                    "files": 0,
+                    "bytes": 0,
+                    "gate_exit_code": gate_exit_code,
+                    "candidates": [],
+                    "suite": next_suite["name"],
+                    "blocking_gate": gate,
+                "suite_disposition": "not_reached",
+                }
+                break
+            destination, command_error, log_truncated = _enumeration_command(
+                build_root, suite
+            )
+            if command_error is not None or destination is None:
+                if log_truncated:
+                    reason = "inspection_failed reason=canonical_evidence_mismatch enumeration_log_truncated"
+                    record = {
+                        "state": "failed",
+                        "reason": reason,
+                        "selection": "none",
+                        "files": 0,
+                        "bytes": 0,
+                        "gate_exit_code": gate_exit_code,
+                        "candidates": [],
+                        "suite": suite["name"],
+                    }
+                else:
+                    record = {
+                        "state": "failed",
+                        "reason": "inspection_failed reason=canonical_gate_blocked",
+                        "selection": "none",
+                        "files": 0,
+                        "bytes": 0,
+                        "gate_exit_code": gate_exit_code,
+                        "candidates": [],
+                        "suite": suite["name"],
+                        "blocking_gate": gate,
+                    }
+                break
+            try:
+                selected_identity = _canonical_suite_identity(
+                    build_root,
+                    suite,
+                    gate,
+                    gate_exit_code,
+                    manifest,
+                    provenance,
+                    identity,
+                )
+            except CaptureProblem as error:
+                record = {
+                    "state": "failed",
+                    "reason": str(error),
+                    "selection": "none",
+                    "files": 0,
+                    "bytes": 0,
+                    "gate_exit_code": gate_exit_code,
+                    "candidates": [],
+                    "suite": suite["name"],
+                }
+                break
+            record = _capture_to_staging(
+                build_root,
+                max_files=max_files,
+                max_bytes=max_bytes,
+                copy_timeout_seconds=copy_timeout_seconds,
+                gate_exit_code=gate_exit_code,
+                suite=suite["name"],
+                deadline_epoch=deadline_epoch,
+            )
+            record["identity"] = selected_identity
+            break
+
+        suite = suite_by_gate.get(gate)
+        if suite is not None:
+            try:
+                _canonical_suite_identity(
+                    build_root,
+                    suite,
+                    gate,
+                    gate_exit_code,
+                    manifest,
+                    provenance,
+                    identity,
+                )
+            except CaptureProblem as error:
+                record = {
+                    "state": "failed",
+                    "reason": str(error),
+                    "selection": "none",
+                    "files": 0,
+                    "bytes": 0,
+                    "gate_exit_code": gate_exit_code,
+                    "candidates": [],
+                    "suite": suite["name"],
+                }
+                break
+            passed_suites.append(suite["name"])
+
+    if record is None:
+        record = {
+            "state": "skipped",
+            "reason": "all_required_simulator_enumerations_passed",
+            "selection": "none",
+            "files": 0,
+            "bytes": 0,
+            "gate_exit_code": 0,
+            "candidates": [],
+            "suite": simulator_suites[-1]["name"],
+            "passed_suites": passed_suites,
+        }
+    return _record_canonical_observation(build_root, record)
+
+
+def _record_canonical_observation(build_root: Path, record: dict) -> str:
+    suite = _validated_suite_name(record.get("suite", "Modules"))
+    try:
+        stage_path, stage_fd = _ensure_capture_staging(build_root)
+        del stage_path
+        try:
+            _write_capture_record(stage_fd, record)
+        finally:
+            os.close(stage_fd)
+    except CaptureProblem as error:
+        print(f"::error::Could not record canonical enumeration result: {error}")
+        return _suite_status_line(
+            "inspection_failed", suite, reason="observer_record_unavailable"
+        )
+    if record.get("state") == "captured":
+        return _suite_status_line(
+            "staged",
+            suite,
+            selection=record.get("selection", "none"),
+            gate_exit_code=record.get("gate_exit_code", "unknown"),
+        )
+    if record.get("state") == "skipped":
+        return _suite_status_line("skipped", suite, reason=record.get("reason", "unknown"))
+    reason = record.get("reason", "inspection_failed reason=capture_record_invalid")
+    blocker = record.get("blocking_gate")
+    suffix = f" blocking_gate={blocker}" if isinstance(blocker, str) else ""
+    disposition = record.get("suite_disposition")
+    if isinstance(disposition, str):
+        suffix += f" suite_disposition={disposition}"
+    return _suite_error_line(suite, f"{reason}{suffix}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build_root", type=Path)
     parser.add_argument("--suite", default="Modules")
     parser.add_argument("--watch-suites")
+    parser.add_argument("--watch-canonical-suites", action="store_true")
     parser.add_argument("--failure-only", action="store_true")
     parser.add_argument("--deadline-epoch", type=float)
     parser.add_argument("--max-files", type=int, default=MAX_BUNDLE_FILES)
@@ -1505,30 +2529,55 @@ def main() -> int:
     parser.add_argument("--watch-verifier-pid", type=int)
     parser.add_argument("--wait-timeout-seconds", type=int, default=MAX_OBSERVER_SECONDS)
     parser.add_argument("--publish-staged", action="store_true")
+    parser.add_argument("--require-identity", action="store_true")
     arguments = parser.parse_args()
     try:
+        if arguments.require_identity and not arguments.publish_staged:
+            parser.error("--require-identity requires --publish-staged")
         if arguments.publish_staged:
-            outcome = publish_staged_capture(arguments.build_root)
-        elif arguments.watch_verifier_pid is not None:
-            watched_suites = (
-                tuple(arguments.watch_suites.split(","))
-                if arguments.watch_suites is not None
-                else (arguments.suite,)
-            )
-            outcome = observe_enumeration_result(
+            outcome = publish_staged_capture(
                 arguments.build_root,
-                arguments.watch_verifier_pid,
-                timeout_seconds=arguments.wait_timeout_seconds,
-                max_files=arguments.max_files,
-                max_bytes=arguments.max_bytes,
-                copy_timeout_seconds=arguments.copy_timeout_seconds,
-                suites=watched_suites,
-                failure_only=arguments.failure_only,
-                deadline_epoch=arguments.deadline_epoch,
+                workflow_identity=_workflow_identity_from_environment(),
+                require_identity=arguments.require_identity,
             )
+        elif arguments.watch_verifier_pid is not None:
+            if arguments.watch_canonical_suites:
+                if arguments.watch_suites is not None or arguments.failure_only:
+                    parser.error("canonical suite watching cannot be combined with watch-suites or failure-only")
+                outcome = observe_canonical_enumeration_result(
+                    arguments.build_root,
+                    arguments.watch_verifier_pid,
+                    workflow_identity=_workflow_identity_from_environment(),
+                    timeout_seconds=arguments.wait_timeout_seconds,
+                    max_files=arguments.max_files,
+                    max_bytes=arguments.max_bytes,
+                    copy_timeout_seconds=arguments.copy_timeout_seconds,
+                    deadline_epoch=arguments.deadline_epoch,
+                )
+            else:
+                watched_suites = (
+                    tuple(arguments.watch_suites.split(","))
+                    if arguments.watch_suites is not None
+                    else (arguments.suite,)
+                )
+                outcome = observe_enumeration_result(
+                    arguments.build_root,
+                    arguments.watch_verifier_pid,
+                    timeout_seconds=arguments.wait_timeout_seconds,
+                    max_files=arguments.max_files,
+                    max_bytes=arguments.max_bytes,
+                    copy_timeout_seconds=arguments.copy_timeout_seconds,
+                    suites=watched_suites,
+                    failure_only=arguments.failure_only,
+                    deadline_epoch=arguments.deadline_epoch,
+                )
         else:
-            if arguments.failure_only or arguments.watch_suites is not None:
-                parser.error("failure-only and watch-suites require --watch-verifier-pid")
+            if (
+                arguments.failure_only
+                or arguments.watch_suites is not None
+                or arguments.watch_canonical_suites
+            ):
+                parser.error("suite watching requires --watch-verifier-pid")
             outcome = capture_enumeration_xcresult(
                 arguments.build_root,
                 max_files=arguments.max_files,
