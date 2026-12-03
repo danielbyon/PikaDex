@@ -278,12 +278,21 @@ final class PokedexUITests: XCTestCase {
         let done = app.buttons["Done"]
         XCTAssertTrue(done.waitForExistence(timeout: 10), app.debugDescription)
         done.tap()
+        XCTAssertTrue(homeGameHeader(in: app).waitForExistence(timeout: 10), app.debugDescription)
         openHomeSection("Store", in: app)
         XCTAssertTrue(app.navigationBars["Store"].waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.staticTexts["Unable to load store"].waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertFalse(app.buttons["Restore Purchases"].exists, app.debugDescription)
         app.buttons["Done"].tap()
         XCTAssertTrue(homeGameHeader(in: app).waitForExistence(timeout: 10), app.debugDescription)
+        app.terminate()
+        app.launchEnvironment = try applicationEnvironment(includeInitializationToken: true)
+        app.launch()
+        assertTestProfileActive(in: app)
+        dismissFirstLaunchSheets(in: app)
+        openHomeSection("Settings", in: app)
+        XCTAssertTrue(heightPreference.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(heightPreference.value as? String, "1", app.debugDescription)
     }
 
     func testTeamDeepLinkChangesGameAndOpensTeams() throws {
@@ -328,13 +337,14 @@ final class PokedexUITests: XCTestCase {
             "SIMULATOR_UDID": simulatorIdentifier,
             "SIMULATOR_DEVICE_NAME": simulatorName
         ]
+        guard let runToken = processEnvironment["PIKADEX_TEST_PROFILE_TOKEN"],
+              UUID(uuidString: runToken) != nil else {
+            XCTFail("The UI test process is missing its run token.")
+            throw TestEnvironmentError.missingInitializationToken
+        }
+        environment["PIKADEX_TEST_PROFILE_TOKEN"] = runToken
         if includeInitializationToken {
-            guard let runToken = processEnvironment["PIKADEX_TEST_PROFILE_TOKEN"],
-                  UUID(uuidString: runToken) != nil else {
-                XCTFail("The UI test process is missing its run token.")
-                throw TestEnvironmentError.missingInitializationToken
-            }
-            environment["PIKADEX_TEST_PROFILE_TOKEN"] = UUID().uuidString
+            environment["PIKADEX_TEST_RESET_TOKEN"] = UUID().uuidString
         }
         return environment
     }

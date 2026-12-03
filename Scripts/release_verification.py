@@ -2120,7 +2120,7 @@ class VerificationRunner:
             str(self.derived_data),
             "-parallel-testing-enabled",
             "NO",
-            "CODE_SIGNING_ALLOWED=NO",
+            *([] if scheme == "UserJourneyUITests" else ["CODE_SIGNING_ALLOWED=NO"]),
             f"PIKADEX_GENERATED_DATABASE_PATH={self.candidate}",
         ]
 
@@ -2201,7 +2201,12 @@ class VerificationRunner:
             simulator = None
         output_path = self.evidence / "inventory" / f"{name}-enumeration.json"
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        args = self._xcode_build_args(suite["scheme"], destination, "test") + [
+        action = "test"
+        if suite.get("disposableSimulator") is True:
+            self._require_process(self._xcode_build_args(suite["scheme"], destination, "build-for-testing"), log)
+            self._verify_packaged_candidate(log, suite["platform"], require_app_bundle=True)
+            action = "test-without-building"
+        args = self._xcode_build_args(suite["scheme"], destination, action) + [
             "-enumerate-tests",
             "-test-enumeration-style",
             "hierarchical",
@@ -2306,7 +2311,8 @@ class VerificationRunner:
                 raise GateFailure("Required iOS simulator destination is unavailable", 2, "simulator_identity")
             result_bundle = self.evidence / "results" / f"{name}.xcresult"
             result_bundle.parent.mkdir(parents=True, exist_ok=True)
-            args = self._xcode_build_args(suite["scheme"], destination, "test") + [
+            action = "test-without-building" if suite.get("disposableSimulator") is True else "test"
+            args = self._xcode_build_args(suite["scheme"], destination, action) + [
                 "-resultBundlePath",
                 str(result_bundle),
                 "-collect-test-diagnostics",
@@ -2383,6 +2389,8 @@ class VerificationRunner:
                     code or 1,
                     issue_kind,
                 )
+            if suite.get("disposableSimulator") is True:
+                self._verify_installed_ui_catalog(log)
         else:
             bundle = self.derived_data / "Build" / "Products" / "Debug" / "DatabasePipelineTests.xctest"
             if not bundle.exists():
@@ -2423,6 +2431,24 @@ class VerificationRunner:
             self.suite_records[name]["resultVerification"] = report
         atomic_json(self.evidence / "provenance.json", self.provenance)
         self._write_manifest()
+
+    def _verify_installed_ui_catalog(self, log: Path) -> None:
+        identifier = self.ui_simulator_info["identifier"]
+        installed = self._run_simulator_command(
+            ["get_app_container", identifier, "com.danielbyon.pokepedia", "app"], log
+        ).strip()
+        bundle = Path(installed)
+        if not bundle.is_absolute() or bundle.suffix != ".app":
+            raise GateFailure("Simulator returned an invalid installed app path", 2, "candidate_binding")
+        resource = bundle / "Frameworks/PokedexCore.framework/Pokedex.sqlite"
+        expected = self._require_validated_candidate_hash()
+        observed = sha256_file(resource) if resource.is_file() and not resource.is_symlink() else None
+        self.provenance["installedUICatalog"] = {
+            "simulator": identifier, "path": str(resource), "sha256": observed, "expectedSHA256": expected,
+        }
+        atomic_json(self.evidence / "provenance.json", self.provenance)
+        if observed != expected:
+            raise GateFailure("Installed app catalog differs from the verified candidate", 2, "candidate_binding")
 
     def _export_xcresult(self, bundle: Path, kind: str, suite_name: str, log: Path) -> object | None:
         destination = self.evidence / "results" / f"{suite_name}-{kind}.json"

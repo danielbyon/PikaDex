@@ -8,6 +8,7 @@ final class AppLaunchProfileTests: XCTestCase {
     private let appGroupSuite = "AppLaunchProfileTests.\(UUID().uuidString)"
     private let standardSuite = "AppLaunchProfileStandard.\(UUID().uuidString)"
     private let simulatorID = UUID(uuidString: "A2B5A0A1-7A4C-4D63-9F45-143B81A9EC22")!
+    private let runID = UUID()
     private let token = UUID(uuidString: "2E32DC29-89DE-4A3C-BC57-89B045A7CB8D")!
     private let simulatorName = "PikaDex UI Journey Disposable 2E32DC29"
 
@@ -50,6 +51,33 @@ final class AppLaunchProfileTests: XCTestCase {
                 resetUserData: { XCTFail("A stored test profile must not fall through to production") }
             )
         )
+    }
+
+    func testSimulatorBuildConditionControlsDestructiveInitialization() throws {
+        var resets = 0
+        let inputs = environment(token: token)
+        #if DEBUG && targetEnvironment(simulator)
+        XCTAssertTrue(try AppLaunchProfile.initialize(environment: inputs, appGroupDefaults: appGroupDefaults) {
+            resets += 1
+        }.isIsolatedForTesting)
+        XCTAssertEqual(resets, 1)
+        #else
+        XCTAssertThrowsError(try AppLaunchProfile.initialize(environment: inputs, appGroupDefaults: appGroupDefaults) {
+            resets += 1
+        })
+        XCTAssertEqual(resets, 0)
+        #endif
+    }
+
+    func testAnotherRunCannotResetOrResumeTheFixture() throws {
+        try storeMarker(simulatorID: simulatorID, token: token, state: .initialized)
+        for reset in [nil, UUID()] {
+            var inputs = environment(token: reset)
+            inputs[AppLaunchProfile.runIdentifierEnvironmentKey] = UUID().uuidString
+            XCTAssertThrowsError(try AppLaunchProfile.initialize(environment: inputs, appGroupDefaults: appGroupDefaults) {
+                XCTFail("Another run must not reset the fixture")
+            })
+        }
     }
 
     func testFirstAuthorizedLaunchResetsOnceAndRecordsCompletion() throws {
@@ -262,6 +290,7 @@ final class AppLaunchProfileTests: XCTestCase {
     func testResetPreservesProfileControlAndClearsOnlyIsolatedApplicationState() throws {
         let markerData = try JSONEncoder().encode(
             AppLaunchProfile.Marker(
+                runIdentifier: runID,
                 simulatorIdentifier: simulatorID,
                 initializationToken: token,
                 state: .initializing
@@ -292,6 +321,7 @@ final class AppLaunchProfileTests: XCTestCase {
 
     private func environment(token: UUID?) -> [String: String] {
         var values = [
+            AppLaunchProfile.runIdentifierEnvironmentKey: runID.uuidString,
             AppLaunchProfile.profileEnvironmentKey: AppLaunchProfile.profileEnvironmentValue,
             AppLaunchProfile.simulatorIdentifierEnvironmentKey: simulatorID.uuidString,
             AppLaunchProfile.simulatorNameEnvironmentKey: simulatorName,
@@ -316,6 +346,7 @@ final class AppLaunchProfileTests: XCTestCase {
     ) throws {
         let data = try JSONEncoder().encode(
             AppLaunchProfile.Marker(
+                runIdentifier: runID,
                 simulatorIdentifier: simulatorID,
                 initializationToken: token,
                 state: state

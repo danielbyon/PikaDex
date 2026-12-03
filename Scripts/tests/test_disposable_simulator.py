@@ -200,6 +200,7 @@ class DisposableSimulatorLifecycleTests(unittest.TestCase):
             self.simulator_state["launchEnvironment"]["PIKADEX_TEST_PROFILE_TOKEN"],
             self.runner.ui_simulator_owner_token,
         )
+        self.assertNotIn("PIKADEX_TEST_RESET_TOKEN", self.simulator_state["launchEnvironment"])
         self.assertNotIn("SIMULATOR_UDID", self.simulator_state["launchEnvironment"])
         self.assertNotIn("SIMULATOR_DEVICE_NAME", self.simulator_state["launchEnvironment"])
         self.assertEqual(
@@ -219,6 +220,7 @@ class DisposableSimulatorLifecycleTests(unittest.TestCase):
             self.runner.ui_simulator_destination,
             f"platform=iOS Simulator,id={DISPOSABLE_IDENTIFIER}",
         )
+        self.assertNotIn("PIKADEX_TEST_RESET_TOKEN", self.simulator_state["launchEnvironment"])
         self.assertNotIn("SIMULATOR_UDID", self.simulator_state["launchEnvironment"])
         self.assertEqual(
             self.simulator_state["launchEnvironment"]["PIKADEX_TEST_SIMULATOR_UDID"],
@@ -235,6 +237,44 @@ class DisposableSimulatorLifecycleTests(unittest.TestCase):
             self.simulator_state["launchEnvironment"]["PIKADEX_TEST_PROFILE_TOKEN"],
             environment["PIKADEX_TEST_PROFILE_TOKEN"],
         )
+
+    def test_ui_build_verifies_packaged_catalog_before_compiled_enumeration(self):
+        suite = next(item for item in verification._load_config()["suites"] if item["name"] == "UserJourneyUITests")
+        self.runner.ui_simulator_destination = f"platform=iOS Simulator,id={DISPOSABLE_IDENTIFIER}"
+        self.runner.ui_simulator_info = {"identifier": DISPOSABLE_IDENTIFIER}
+        self.runner.derived_data = self.root / "DerivedData"
+        self.runner.candidate = self.root / "candidate.sqlite"
+        with patch.object(self.runner, "_require_process") as build, patch.object(
+            self.runner, "_verify_packaged_candidate", side_effect=verification.GateFailure("hash mismatch", 2)
+        ) as verify:
+            with self.assertRaisesRegex(verification.GateFailure, "hash mismatch"):
+                self.runner._enumerate_suite(suite, self.log)
+        verify.assert_called_once_with(self.log, "ios-simulator", require_app_bundle=True)
+        self.assertEqual(build.call_count, 1)
+        args = build.call_args.args[0]
+        self.assertIn("build-for-testing", args)
+        self.assertIn(self.runner.ui_simulator_destination, args)
+        self.assertNotIn("CODE_SIGNING_ALLOWED=NO", args)
+
+    def test_installed_catalog_is_bound_to_ui_destination_and_validated_contents(self):
+        self.runner.ui_simulator_info = {"identifier": DISPOSABLE_IDENTIFIER}
+        bundle = self.root / "PikaDex.app"
+        catalog = bundle / "Frameworks/PokedexCore.framework/Pokedex.sqlite"
+        catalog.parent.mkdir(parents=True)
+        catalog.write_bytes(b"validated catalog")
+        expected = verification.sha256_file(catalog)
+        with patch.object(self.runner, "_require_validated_candidate_hash", return_value=expected), patch.object(
+            self.runner, "_run_simulator_command", return_value=str(bundle)
+        ) as resolve:
+            self.runner._verify_installed_ui_catalog(self.log)
+            resolve.assert_called_once_with(["get_app_container", DISPOSABLE_IDENTIFIER, "com.danielbyon.pokepedia", "app"], self.log)
+            self.assertEqual(expected, self.runner.provenance["installedUICatalog"]["sha256"])
+            catalog.write_bytes(b"another catalog")
+            with self.assertRaises(verification.GateFailure):
+                self.runner._verify_installed_ui_catalog(self.log)
+            catalog.unlink()
+            with self.assertRaises(verification.GateFailure):
+                self.runner._verify_installed_ui_catalog(self.log)
 
     def test_cleanup_deletes_only_the_exact_recorded_device(self):
         self._provision()

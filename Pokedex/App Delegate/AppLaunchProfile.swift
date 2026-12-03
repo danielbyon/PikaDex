@@ -8,7 +8,8 @@ enum AppLaunchProfile: Equatable {
 
     static let profileEnvironmentKey = "PIKADEX_TEST_PROFILE"
     static let profileEnvironmentValue = "isolated"
-    static let initializationTokenEnvironmentKey = "PIKADEX_TEST_PROFILE_TOKEN"
+    static let runIdentifierEnvironmentKey = "PIKADEX_TEST_PROFILE_TOKEN"
+    static let initializationTokenEnvironmentKey = "PIKADEX_TEST_RESET_TOKEN"
     static let simulatorIdentifierEnvironmentKey = "PIKADEX_TEST_SIMULATOR_UDID"
     static let simulatorNameEnvironmentKey = "PIKADEX_TEST_SIMULATOR_NAME"
     static let markerDefaultsKey = "com.danielbyon.pokepedia.appLaunchProfile"
@@ -25,6 +26,7 @@ enum AppLaunchProfile: Equatable {
         resetUserData: () throws -> Void
     ) throws -> AppLaunchProfile {
         let profileKeys = [
+            runIdentifierEnvironmentKey,
             profileEnvironmentKey,
             initializationTokenEnvironmentKey,
             simulatorIdentifierEnvironmentKey,
@@ -37,7 +39,9 @@ enum AppLaunchProfile: Equatable {
             return .production
         }
 
-        guard environment[profileEnvironmentKey] == profileEnvironmentValue,
+        #if DEBUG && targetEnvironment(simulator)
+        guard let runIdentifier = environment[runIdentifierEnvironmentKey].flatMap(UUID.init(uuidString:)),
+              environment[profileEnvironmentKey] == profileEnvironmentValue,
               let simulatorValue = environment[simulatorIdentifierEnvironmentKey],
               let simulatorIdentifier = UUID(uuidString: simulatorValue),
               let actualSimulatorValue = environment["SIMULATOR_UDID"],
@@ -70,7 +74,11 @@ enum AppLaunchProfile: Equatable {
             existingMarker = nil
         }
 
+        NSLog("Test profile simulator=%@ run=%@ reset=%@ prior=%@", simulatorIdentifier.uuidString, runIdentifier.uuidString, initializationToken?.uuidString ?? "absent", existingMarker?.state.rawValue ?? "absent")
         if let existingMarker {
+            guard existingMarker.runIdentifier == runIdentifier else {
+                throw AppLaunchProfileError.incompleteAuthorization
+            }
             guard existingMarker.simulatorIdentifier == simulatorIdentifier else {
                 throw AppLaunchProfileError.simulatorIdentityMismatch
             }
@@ -79,6 +87,7 @@ enum AppLaunchProfile: Equatable {
             }
             guard let initializationToken,
                   initializationToken != existingMarker.initializationToken else {
+                NSLog("Test profile resumed")
                 return .isolatedForTesting(simulatorIdentifier: simulatorIdentifier)
             }
         } else if initializationToken == nil {
@@ -89,12 +98,16 @@ enum AppLaunchProfile: Equatable {
             throw AppLaunchProfileError.initializationTokenRequired
         }
         try initializeProfile(
+            runIdentifier: runIdentifier,
             simulatorIdentifier: simulatorIdentifier,
             initializationToken: initializationToken,
             appGroupDefaults: appGroupDefaults,
             resetUserData: resetUserData
         )
         return .isolatedForTesting(simulatorIdentifier: simulatorIdentifier)
+        #else
+        throw AppLaunchProfileError.incompleteAuthorization
+        #endif
     }
 
     /// Clears preferences and the test database while preserving the launch-profile marker.
@@ -129,6 +142,7 @@ enum AppLaunchProfile: Equatable {
     }
 
     struct Marker: Codable, Equatable {
+        let runIdentifier: UUID
         let simulatorIdentifier: UUID
         let initializationToken: UUID
         let state: State
@@ -140,12 +154,14 @@ enum AppLaunchProfile: Equatable {
     }
 
     private static func initializeProfile(
+        runIdentifier: UUID,
         simulatorIdentifier: UUID,
         initializationToken: UUID,
         appGroupDefaults: UserDefaults,
         resetUserData: () throws -> Void
     ) throws {
         let initializingMarker = Marker(
+            runIdentifier: runIdentifier,
             simulatorIdentifier: simulatorIdentifier,
             initializationToken: initializationToken,
             state: .initializing
@@ -157,6 +173,7 @@ enum AppLaunchProfile: Equatable {
         }
 
         do {
+            NSLog("Test profile initializing")
             try resetUserData()
         } catch {
             throw AppLaunchProfileError.resetFailed(error)
@@ -167,6 +184,7 @@ enum AppLaunchProfile: Equatable {
         }
 
         let completedMarker = Marker(
+            runIdentifier: runIdentifier,
             simulatorIdentifier: simulatorIdentifier,
             initializationToken: initializationToken,
             state: .initialized
@@ -176,6 +194,7 @@ enum AppLaunchProfile: Equatable {
         guard appGroupDefaults.data(forKey: markerDefaultsKey) == completedData else {
             throw AppLaunchProfileError.initializationControlPersistenceFailed
         }
+        NSLog("Test profile initialized")
     }
 }
 
