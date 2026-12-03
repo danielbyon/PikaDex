@@ -48,6 +48,7 @@ REQUIRED_JOURNEY_SUITE_NAMES = {"UserJourneyUITests"}
 PYTHON_REGRESSION_TEST_MODULES = (
     "Scripts.tests.test_release_verification_inventory",
     "Scripts.tests.test_capture_enumeration_xcresult",
+    "Scripts.tests.test_capture_simulator_lifecycle",
     "Scripts.tests.test_catalog_cache",
     "Scripts.tests.test_ci_catalog_verification",
     "Scripts.tests.test_generated_database_selection",

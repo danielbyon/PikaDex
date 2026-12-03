@@ -12,6 +12,18 @@ on:
         required: false
         default: false
         type: boolean
+      expected_candidate_head:
+        description: Reviewed diagnostic candidate commit SHA
+        required: true
+        type: string
+      expected_candidate_tree:
+        description: Reviewed diagnostic candidate tree SHA
+        required: true
+        type: string
+      expected_workflow_blob:
+        description: Reviewed CI workflow blob SHA
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -24,10 +36,27 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       PIKADEX_CACHE_FORCED: ${{ github.event_name == 'workflow_dispatch' && inputs.force_database_regeneration }}
     steps:
+      - name: Record job start and diagnostic deadline
+        id: job_clock
+        shell: bash
+        run: |
+          set -euo pipefail
+          job_started_epoch="$(/bin/date +%s)"
+          job_started_at_utc="$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          diagnostic_deadline_epoch=$((job_started_epoch + 80 * 60))
+          job_deadline_epoch=$((job_started_epoch + 90 * 60))
+          {
+            printf 'job_started_epoch=%s\n' "$job_started_epoch"
+            printf 'job_started_at_utc=%s\n' "$job_started_at_utc"
+            printf 'diagnostic_deadline_epoch=%s\n' "$diagnostic_deadline_epoch"
+            printf 'job_deadline_epoch=%s\n' "$job_deadline_epoch"
+            printf 'clock_anchor=first_workflow_step\n'
+          } >> "$GITHUB_OUTPUT"
+
       - name: Check out source
         uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          fetch-depth: 0
 
       - name: Establish release verifier ownership marker
         id: verifier_root
@@ -83,6 +112,58 @@ jobs:
             ( set -o noclobber; printf '%s\n' "$marker_text" > "$marker" )
           fi
 
+      - name: Verify workflow experiment identity
+        id: workflow_identity
+        env:
+          PIKADEX_EXPECTED_CANDIDATE_HEAD: ${{ inputs.expected_candidate_head }}
+          PIKADEX_EXPECTED_CANDIDATE_TREE: ${{ inputs.expected_candidate_tree }}
+          PIKADEX_EXPECTED_WORKFLOW_BLOB: ${{ inputs.expected_workflow_blob }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          workflow_path='.github/workflows/ci.yml'
+          checkout_head="$(git rev-parse HEAD)"
+          checkout_tree="$(git rev-parse 'HEAD^{tree}')"
+          workflow_sha="${GITHUB_WORKFLOW_SHA:-}"
+          if [[ -z "$workflow_sha" || -z "${GITHUB_SHA:-}" ]]; then
+            printf '::error::Workflow experiment identity is missing GitHub revision inputs\n'
+            exit 1
+          fi
+          checkout_workflow_blob="$(git rev-parse "${checkout_head}:${workflow_path}")"
+          workflow_revision_blob="$(git rev-parse "${workflow_sha}:${workflow_path}")"
+          {
+            printf 'observed_checkout_head=%s\n' "$checkout_head"
+            printf 'observed_checkout_tree=%s\n' "$checkout_tree"
+            printf 'observed_event_sha=%s\n' "$GITHUB_SHA"
+            printf 'observed_workflow_sha=%s\n' "$workflow_sha"
+            printf 'observed_checkout_workflow_blob=%s\n' "$checkout_workflow_blob"
+            printf 'observed_workflow_revision_blob=%s\n' "$workflow_revision_blob"
+          } >> "$GITHUB_OUTPUT"
+
+          if [[ "$checkout_head" != "$GITHUB_SHA" ]]; then
+            printf '::error::Observed checkout identity does not match the triggering revision\n'
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
+            for expected_sha in \
+              "$PIKADEX_EXPECTED_CANDIDATE_HEAD" \
+              "$PIKADEX_EXPECTED_CANDIDATE_TREE" \
+              "$PIKADEX_EXPECTED_WORKFLOW_BLOB"; do
+              if [[ ! "$expected_sha" =~ ^[0-9a-f]{40}$ ]]; then
+                printf '::error::Workflow experiment identity input is missing or invalid\n'
+                exit 1
+              fi
+            done
+            if [[ "$checkout_head" != "$PIKADEX_EXPECTED_CANDIDATE_HEAD" || \
+                  "$workflow_sha" != "$PIKADEX_EXPECTED_CANDIDATE_HEAD" || \
+                  "$checkout_tree" != "$PIKADEX_EXPECTED_CANDIDATE_TREE" || \
+                  "$checkout_workflow_blob" != "$PIKADEX_EXPECTED_WORKFLOW_BLOB" || \
+                  "$workflow_revision_blob" != "$PIKADEX_EXPECTED_WORKFLOW_BLOB" ]]; then
+              printf '::error::Workflow experiment identity differs from the approved candidate\n'
+              exit 1
+            fi
+          fi
+
       - name: Verify Xcode 27.2
         id: verify_xcode
         shell: bash
@@ -99,6 +180,7 @@ jobs:
           python3 -m unittest -v
           Scripts.tests.test_release_verification_inventory
           Scripts.tests.test_capture_enumeration_xcresult
+          Scripts.tests.test_capture_simulator_lifecycle
           Scripts.tests.test_catalog_cache
           Scripts.tests.test_ci_catalog_verification
           Scripts.tests.test_generated_database_selection
@@ -130,7 +212,7 @@ jobs:
 
       - name: Verify or generate catalog
         id: catalog_stage
-        if: always() && steps.cache_fingerprint.outcome == 'success'
+        if: always() && steps.workflow_identity.outcome == 'success' && steps.cache_fingerprint.outcome == 'success'
         env:
           PIKADEX_RELEASE_BUILD_ROOT: ${{ runner.temp }}/PikaDex-A2
           PIKADEX_SIMULATOR_DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.0
@@ -144,6 +226,7 @@ jobs:
         id: catalog_cache_save
         if: >-
           always() &&
+          steps.workflow_identity.outcome == 'success' &&
           steps.cache_fingerprint.outcome == 'success' &&
           steps.cache_fingerprint.outputs.cache_usable == 'true' &&
           steps.catalog_stage.outcome == 'success' &&
@@ -158,10 +241,13 @@ jobs:
 
       - name: Build app and run canonical suites
         id: app_stage
-        if: always()
+        if: always() && steps.workflow_identity.outcome == 'success'
         env:
           PIKADEX_RELEASE_BUILD_ROOT: ${{ runner.temp }}/PikaDex-A2
           PIKADEX_SIMULATOR_DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.0
+          PIKADEX_JOB_STARTED_EPOCH: ${{ steps.job_clock.outputs.job_started_epoch }}
+          PIKADEX_DIAGNOSTIC_DEADLINE_EPOCH: ${{ steps.job_clock.outputs.diagnostic_deadline_epoch }}
+          PIKADEX_JOB_DEADLINE_EPOCH: ${{ steps.job_clock.outputs.job_deadline_epoch }}
         shell: bash
         run: |
           set +e
@@ -169,11 +255,20 @@ jobs:
           verifier_pid=$!
           python3 Scripts/capture_enumeration_xcresult.py "$PIKADEX_RELEASE_BUILD_ROOT" \
             --watch-verifier-pid "$verifier_pid" \
+            --watch-suites Modules,PokedexTests \
+            --failure-only \
+            --deadline-epoch "$PIKADEX_DIAGNOSTIC_DEADLINE_EPOCH" \
             --wait-timeout-seconds 7200 \
             --max-files 10000 \
             --max-bytes 536870912 \
             --copy-timeout-seconds 45 &
           observer_pid=$!
+
+          python3 Scripts/capture_simulator_lifecycle.py "$PIKADEX_RELEASE_BUILD_ROOT" \
+            --watch-pid "$verifier_pid" \
+            --deadline-epoch "$PIKADEX_DIAGNOSTIC_DEADLINE_EPOCH" \
+            --requested-destination "$PIKADEX_SIMULATOR_DESTINATION" &
+          sampler_pid=$!
 
           wait "$verifier_pid"
           verifier_status=$?
@@ -182,19 +277,52 @@ jobs:
           if [ "$observer_status" -ne 0 ]; then
             printf '::error::Enumeration result observer failed with status %s; canonical verifier status is %s\n' "$observer_status" "$verifier_status"
           fi
+          wait "$sampler_pid"
+          sampler_status=$?
+          if [ "$sampler_status" -ne 0 ]; then
+            printf '::error::Lifecycle sampler failed with status %s; canonical verifier status is %s\n' "$sampler_status" "$verifier_status"
+          fi
           exit "$verifier_status"
 
       # Run this before any simulator restart. The canonical verifier's exit code remains the gate.
       - name: Capture hosted simulator diagnostics
         if: always()
         continue-on-error: true
-        timeout-minutes: 5
+        timeout-minutes: 1
         env:
           DIAGNOSTIC_WINDOW_MINUTES: "60"
+          PIKADEX_JOB_STARTED_EPOCH: ${{ steps.job_clock.outputs.job_started_epoch }}
+          PIKADEX_DIAGNOSTIC_DEADLINE_EPOCH: ${{ steps.job_clock.outputs.diagnostic_deadline_epoch }}
+          PIKADEX_JOB_DEADLINE_EPOCH: ${{ steps.job_clock.outputs.job_deadline_epoch }}
+          PIKADEX_EXPECTED_CANDIDATE_HEAD: ${{ inputs.expected_candidate_head }}
+          PIKADEX_EXPECTED_CANDIDATE_TREE: ${{ inputs.expected_candidate_tree }}
+          PIKADEX_EXPECTED_WORKFLOW_BLOB: ${{ inputs.expected_workflow_blob }}
+          PIKADEX_OBSERVED_EVENT_SHA: ${{ steps.workflow_identity.outputs.observed_event_sha }}
+          PIKADEX_OBSERVED_CHECKOUT_HEAD: ${{ steps.workflow_identity.outputs.observed_checkout_head }}
+          PIKADEX_OBSERVED_CHECKOUT_TREE: ${{ steps.workflow_identity.outputs.observed_checkout_tree }}
+          PIKADEX_OBSERVED_WORKFLOW_SHA: ${{ steps.workflow_identity.outputs.observed_workflow_sha }}
+          PIKADEX_OBSERVED_CHECKOUT_WORKFLOW_BLOB: ${{ steps.workflow_identity.outputs.observed_checkout_workflow_blob }}
+          PIKADEX_OBSERVED_WORKFLOW_REVISION_BLOB: ${{ steps.workflow_identity.outputs.observed_workflow_revision_blob }}
         shell: bash
         run: |
           set +e
           set -o pipefail
+          job_deadline_epoch="${PIKADEX_JOB_DEADLINE_EPOCH:-}"
+          if [[ ! "$job_deadline_epoch" =~ ^[0-9]+$ ]]; then
+            printf '::warning::Skipping simulator diagnostics because the job deadline is unavailable\n'
+            exit 0
+          fi
+          finalization_started_epoch="$(/bin/date +%s)"
+          remaining_job_seconds=$((job_deadline_epoch - finalization_started_epoch))
+          if [ "$remaining_job_seconds" -le 0 ]; then
+            printf '::warning::Skipping simulator diagnostics because the job deadline has expired\n'
+            exit 0
+          fi
+          finalization_allowance_seconds=30
+          if [ "$remaining_job_seconds" -lt "$finalization_allowance_seconds" ]; then
+            finalization_allowance_seconds="$remaining_job_seconds"
+          fi
+          finalization_deadline_epoch=$((finalization_started_epoch + finalization_allowance_seconds))
           build_root="${RUNNER_TEMP}/PikaDex-A2"
           evidence_dir="${build_root}/evidence"
           diagnostics_dir="${evidence_dir}/hosted-simulator-diagnostics"
@@ -222,6 +350,21 @@ jobs:
               printf 'workflow_ref=%s\n' "${GITHUB_WORKFLOW_REF:-unknown}"
               printf 'checkout_commit=%s\n' "$(git rev-parse HEAD 2>/dev/null || printf unavailable)"
               printf 'checkout_tree=%s\n' "$(git rev-parse 'HEAD^{tree}' 2>/dev/null || printf unavailable)"
+              printf 'expected_candidate_head=%s\n' "${PIKADEX_EXPECTED_CANDIDATE_HEAD:-not_supplied}"
+              printf 'expected_candidate_tree=%s\n' "${PIKADEX_EXPECTED_CANDIDATE_TREE:-not_supplied}"
+              printf 'expected_workflow_blob=%s\n' "${PIKADEX_EXPECTED_WORKFLOW_BLOB:-not_supplied}"
+              printf 'observed_event_sha=%s\n' "${PIKADEX_OBSERVED_EVENT_SHA:-unavailable}"
+              printf 'observed_checkout_head=%s\n' "${PIKADEX_OBSERVED_CHECKOUT_HEAD:-unavailable}"
+              printf 'observed_checkout_tree=%s\n' "${PIKADEX_OBSERVED_CHECKOUT_TREE:-unavailable}"
+              printf 'observed_workflow_sha=%s\n' "${PIKADEX_OBSERVED_WORKFLOW_SHA:-unavailable}"
+              printf 'observed_checkout_workflow_blob=%s\n' "${PIKADEX_OBSERVED_CHECKOUT_WORKFLOW_BLOB:-unavailable}"
+              printf 'observed_workflow_revision_blob=%s\n' "${PIKADEX_OBSERVED_WORKFLOW_REVISION_BLOB:-unavailable}"
+              printf 'job_started_epoch=%s\n' "${PIKADEX_JOB_STARTED_EPOCH:-unavailable}"
+              printf 'diagnostic_deadline_epoch=%s\n' "${PIKADEX_DIAGNOSTIC_DEADLINE_EPOCH:-unavailable}"
+              printf 'job_deadline_epoch=%s\n' "$job_deadline_epoch"
+              printf 'finalization_started_epoch=%s\n' "$finalization_started_epoch"
+              printf 'finalization_allowance_seconds=%s\n' "$finalization_allowance_seconds"
+              printf 'finalization_deadline_epoch=%s\n' "$finalization_deadline_epoch"
               printf 'log_window_minutes=%s\n' "$DIAGNOSTIC_WINDOW_MINUTES"
             } > "$status_file"
           ); then
@@ -229,18 +372,25 @@ jobs:
             exit 1
           fi
 
-          # Publish the copy staged by the concurrent enumeration observer.
-          python3 Scripts/capture_enumeration_xcresult.py "$build_root" \
-            --publish-staged
-
           capture() {
             local label="$1"
-            local timeout_seconds="$2"
+            local requested_timeout_seconds="$2"
+            local timeout_seconds remaining_seconds
             local max_bytes="$3"
             shift 3
             local output_path="${diagnostics_dir}/${label}.log"
             local captured_at header_bytes payload_limit command_status reader_status bytes outcome
             local -a pipeline_statuses
+
+            remaining_seconds="$(remaining_finalization_seconds)"
+            if [ "$remaining_seconds" -le 0 ]; then
+              printf '%s\tskipped\treason=finalization_deadline\n' "$label" >> "$status_file"
+              return 0
+            fi
+            timeout_seconds="$requested_timeout_seconds"
+            if [ "$timeout_seconds" -gt "$remaining_seconds" ]; then
+              timeout_seconds="$remaining_seconds"
+            fi
 
             captured_at="$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
             printf 'captured_at_utc=%s\ntimeout_seconds=%s\n' "$captured_at" "$timeout_seconds" > "$output_path"
@@ -283,11 +433,38 @@ jobs:
             fi
           }
 
-          capture simulator-devices 20 2097152 xcrun simctl list devices --json
-          capture related-processes 15 524288 /bin/bash -c "ps -A -o pid,ppid,state,etime,%cpu,%mem,comm | /usr/bin/awk 'NR == 1 || /xctest|testmanagerd|Simulator|CoreSimulator|xcodebuild|simctl|Pokedex|Modules|DatabasePipelineTests/'"
-          capture disk-usage 15 65536 df -h "$RUNNER_TEMP" "$HOME"
-          capture memory-state 15 65536 /bin/bash -c 'vm_stat; memory_pressure'
-          capture unified-log 45 8388608 log show --last "${DIAGNOSTIC_WINDOW_MINUTES}m" --style compact --predicate 'process == "xctest" OR process == "testmanagerd" OR process == "xcodebuild" OR process == "launchd_sim" OR process CONTAINS[c] "Simulator" OR process CONTAINS[c] "Pokedex" OR process == "Modules" OR process == "DatabasePipelineTests" OR process == "PokedexConcurrencyTests"'
+          remaining_finalization_seconds() {
+            local now_epoch remaining_seconds
+            now_epoch="$(/bin/date +%s)"
+            remaining_seconds=$((finalization_deadline_epoch - now_epoch))
+            if [ "$remaining_seconds" -lt 0 ]; then
+              remaining_seconds=0
+            fi
+            printf '%s\n' "$remaining_seconds"
+          }
+
+          capture enumeration-result-publish 6 65536 \
+            python3 Scripts/capture_enumeration_xcresult.py "$build_root" --publish-staged
+          capture lifecycle-capture-publish 6 65536 \
+            python3 Scripts/capture_simulator_lifecycle.py "$build_root" \
+              --publish-staged --finalization-deadline-epoch "$finalization_deadline_epoch"
+          capture simulator-devices 5 2097152 xcrun simctl list devices --json
+          capture related-processes 3 524288 /bin/bash -c "ps -A -o pid,ppid,state,etime,%cpu,%mem,comm | /usr/bin/awk 'NR == 1 || /xctest|testmanagerd|Simulator|CoreSimulator|xcodebuild|simctl|Pokedex|Modules|DatabasePipelineTests/'"
+          capture disk-usage 3 65536 df -h "$RUNNER_TEMP" "$HOME"
+          capture memory-state 3 65536 /bin/bash -c 'vm_stat; memory_pressure'
+
+          if [ "$(remaining_finalization_seconds)" -le 0 ]; then
+            printf '::warning::Simulator diagnostic finalization deadline reached; stopping collection\n'
+            exit 0
+          fi
+
+          live_log_path="${diagnostics_dir}/simulator-lifecycle/live-unified-log.log"
+          if [ -f "$live_log_path" ] && [ ! -L "$live_log_path" ]; then
+            live_log_bytes="$(wc -c < "$live_log_path" | tr -d '[:space:]')"
+            printf 'live_unified_log_source=simulator-lifecycle/live-unified-log.log bytes=%s window=active_verification\n' "$live_log_bytes" >> "$status_file"
+          else
+            printf 'live_unified_log_source=unavailable\n' >> "$status_file"
+          fi
 
           # Copy recent reports only for XCTest and simulator processes.
           crash_source="${HOME}/Library/Logs/DiagnosticReports"
@@ -296,8 +473,11 @@ jobs:
           mkdir -p "$crash_dir"
           copied_reports=0
           copied_bytes=0
+          crash_scan_seconds="$(remaining_finalization_seconds)"
           if [ -d "$crash_source" ]; then
-            if find "$crash_source" -maxdepth 1 -type f -mmin "-${DIAGNOSTIC_WINDOW_MINUTES}" \( \
+            if [ "$crash_scan_seconds" -le 0 ]; then
+              printf 'crash_report_discovery=skipped reason=finalization_deadline\n' >> "$status_file"
+            elif /usr/bin/perl -e 'alarm shift; exec @ARGV' "$crash_scan_seconds" /usr/bin/find "$crash_source" -maxdepth 1 -type f -mmin "-${DIAGNOSTIC_WINDOW_MINUTES}" \( \
               -iname '*xctest*.ips' -o -iname '*xctest*.crash' \
               -o -iname '*testmanagerd*.ips' -o -iname '*testmanagerd*.crash' \
               -o -iname '*simulator*.ips' -o -iname '*simulator*.crash' \
@@ -314,7 +494,7 @@ jobs:
                   printf 'crash_report_copy_limit_reached=8\n' >> "$status_file"
                   break
                 fi
-                report_bytes="$(wc -c < "$report" | tr -d '[:space:]')"
+                report_bytes="$(/usr/bin/stat -f '%z' "$report")"
                 if [ "$report_bytes" -gt 2097152 ]; then
                   printf 'crash_report_skipped=%s reason=over_2097152_bytes bytes=%s\n' "$report_name" "$report_bytes" >> "$status_file"
                   printf '::warning::Skipping simulator crash report over 2 MiB: %s\n' "$report_name"
@@ -324,7 +504,12 @@ jobs:
                   printf 'crash_report_skipped=%s reason=total_copy_limit bytes=%s\n' "$report_name" "$report_bytes" >> "$status_file"
                   continue
                 fi
-                if cp "$report" "${crash_dir}/${report_name}"; then
+                copy_seconds="$(remaining_finalization_seconds)"
+                if [ "$copy_seconds" -le 0 ]; then
+                  printf 'crash_report_copy_skipped=%s reason=finalization_deadline\n' "$report_name" >> "$status_file"
+                  break
+                fi
+                if /usr/bin/perl -e 'alarm shift; exec @ARGV' "$copy_seconds" /bin/cp "$report" "${crash_dir}/${report_name}"; then
                   copied_reports=$((copied_reports + 1))
                   copied_bytes=$((copied_bytes + report_bytes))
                   printf 'crash_report_copied=%s bytes=%s\n' "$report_name" "$report_bytes" >> "$status_file"
