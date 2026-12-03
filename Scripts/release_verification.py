@@ -1442,7 +1442,7 @@ class VerificationRunner:
                 )
             return
 
-        command = [sys.executable, "-m", "unittest", *PYTHON_REGRESSION_TEST_MODULES]
+        command = [sys.executable, "-m", "unittest", "-v", *PYTHON_REGRESSION_TEST_MODULES]
         python_environment = os.environ.copy()
         python_environment["PYTHONDONTWRITEBYTECODE"] = "1"
         try:
@@ -2432,6 +2432,31 @@ class VerificationRunner:
         atomic_json(self.evidence / "provenance.json", self.provenance)
         self._write_manifest()
 
+    @staticmethod
+    def _installed_extension_catalogs(bundle: Path) -> list[dict]:
+        """Both extensions load PokedexCore from the containing app's Frameworks directory."""
+        records = []
+        for name in ("PokedexWidgetExtension", "TeamIntentHandler"):
+            extension = bundle / "PlugIns" / f"{name}.appex"
+            executable = extension / name
+            if not executable.is_file() or list(extension.rglob("Pokedex.sqlite")) or list(extension.rglob("PokedexCore.framework")):
+                raise GateFailure(f"Missing extension or duplicate catalog in {extension.name}", 2, "candidate_binding")
+            def load_commands(binary: Path) -> str:
+                result = subprocess.run(["/usr/bin/otool", "-l", str(binary)], capture_output=True, text=True)
+                if result.returncode:
+                    raise GateFailure(f"Cannot inspect installed binary {binary.name}", 2, "candidate_binding")
+                return result.stdout
+
+            commands = load_commands(executable)
+            debug_name = f"{name}.debug.dylib"
+            if f"name @rpath/{debug_name} (offset " in commands:
+                commands = load_commands(extension / debug_name)
+            if ("name @rpath/PokedexCore.framework/PokedexCore (offset " not in commands
+                    or "path @executable_path/../../Frameworks (offset " not in commands):
+                raise GateFailure(f"{extension.name} lacks the containing app catalog framework linkage", 2, "candidate_binding")
+            records.append({"extension": extension.name, "framework": "Frameworks/PokedexCore.framework"})
+        return records
+
     def _verify_installed_ui_catalog(self, log: Path) -> None:
         identifier = self.ui_simulator_info["identifier"]
         installed = self._run_simulator_command(
@@ -2449,6 +2474,8 @@ class VerificationRunner:
         atomic_json(self.evidence / "provenance.json", self.provenance)
         if observed != expected:
             raise GateFailure("Installed app catalog differs from the verified candidate", 2, "candidate_binding")
+        self.provenance["installedUICatalog"]["extensions"] = self._installed_extension_catalogs(bundle)
+        atomic_json(self.evidence / "provenance.json", self.provenance)
 
     def _export_xcresult(self, bundle: Path, kind: str, suite_name: str, log: Path) -> object | None:
         destination = self.evidence / "results" / f"{suite_name}-{kind}.json"

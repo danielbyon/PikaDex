@@ -155,7 +155,19 @@ final class PokedexUITests: XCTestCase {
         XCTAssertTrue(pikachu.waitForExistence(timeout: 10), app.debugDescription)
         pikachu.tap()
 
-        XCTAssertTrue(app.staticTexts["Pikachu"].waitForExistence(timeout: 10), app.debugDescription)
+        let addedMember = app.staticTexts["Pikachu"]
+        XCTAssertTrue(addedMember.waitForExistence(timeout: 10), app.debugDescription)
+        addedMember.tap()
+        app.buttons["Edit"].tap()
+        let nickname = app.textFields["Nickname"]
+        XCTAssertTrue(nickname.waitForExistence(timeout: 10), app.debugDescription)
+        nickname.tap()
+        let savedNickname = "Sparky"
+        let oldName = nickname.value as? String ?? ""
+        nickname.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: oldName.count) + savedNickname)
+        let editorBack = app.navigationBars["Edit Team Member"].buttons.firstMatch
+        XCTAssertTrue(editorBack.waitForExistence(timeout: 10), app.debugDescription)
+        editorBack.tap()
         returnHome(in: app)
         openHomeSection("Teams", in: app)
 
@@ -163,7 +175,12 @@ final class PokedexUITests: XCTestCase {
         XCTAssertTrue(savedTeam.waitForExistence(timeout: 10), app.debugDescription)
         savedTeam.tap()
         XCTAssertEqual(app.textFields["Name"].value as? String, teamName, app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Pikachu"].exists, app.debugDescription)
+        let savedMember = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", savedNickname)).firstMatch
+        XCTAssertTrue(savedMember.waitForExistence(timeout: 10), app.debugDescription)
+        savedMember.tap()
+        app.buttons["Edit"].tap()
+        XCTAssertTrue(nickname.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(nickname.value as? String, savedNickname, app.debugDescription)
     }
 
     func testDualTypeSelectionShowsCombinedEffectiveness() throws {

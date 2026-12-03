@@ -262,13 +262,26 @@ class DisposableSimulatorLifecycleTests(unittest.TestCase):
         catalog = bundle / "Frameworks/PokedexCore.framework/Pokedex.sqlite"
         catalog.parent.mkdir(parents=True)
         catalog.write_bytes(b"validated catalog")
+        for name in ("PokedexWidgetExtension", "TeamIntentHandler"):
+            extension = bundle / "PlugIns" / f"{name}.appex"
+            extension.mkdir(parents=True)
+            (extension / name).touch()
+        commands = SimpleNamespace(returncode=0, stdout="name @rpath/PokedexCore.framework/PokedexCore (offset 24)\npath @executable_path/../../Frameworks (offset 12)")
         expected = verification.sha256_file(catalog)
         with patch.object(self.runner, "_require_validated_candidate_hash", return_value=expected), patch.object(
             self.runner, "_run_simulator_command", return_value=str(bundle)
-        ) as resolve:
+        ) as resolve, patch.object(verification.subprocess, "run", return_value=commands):
             self.runner._verify_installed_ui_catalog(self.log)
             resolve.assert_called_once_with(["get_app_container", DISPOSABLE_IDENTIFIER, "com.danielbyon.pokepedia", "app"], self.log)
             self.assertEqual(expected, self.runner.provenance["installedUICatalog"]["sha256"])
+            shadow = extension / "Pokedex.sqlite"
+            shadow.touch()
+            with self.assertRaisesRegex(verification.GateFailure, "duplicate catalog"):
+                self.runner._verify_installed_ui_catalog(self.log)
+            shadow.unlink()
+            with patch.object(commands, "stdout", ""):
+                with self.assertRaisesRegex(verification.GateFailure, "linkage"):
+                    self.runner._verify_installed_ui_catalog(self.log)
             catalog.write_bytes(b"another catalog")
             with self.assertRaises(verification.GateFailure):
                 self.runner._verify_installed_ui_catalog(self.log)
@@ -453,8 +466,8 @@ class PythonRegressionGateTests(unittest.TestCase):
             runner._verify_python_regression_tests(self.log)
 
         args = run.call_args.args[0]
-        self.assertEqual(args[:3], [sys.executable, "-m", "unittest"])
-        self.assertEqual(tuple(args[3:]), verification.PYTHON_REGRESSION_TEST_MODULES)
+        self.assertEqual(args[:4], [sys.executable, "-m", "unittest", "-v"])
+        self.assertEqual(tuple(args[4:]), verification.PYTHON_REGRESSION_TEST_MODULES)
         self.assertEqual(run.call_args.kwargs["cwd"], verification.REPOSITORY_ROOT)
         self.assertEqual(run.call_args.kwargs["env"]["PYTHONDONTWRITEBYTECODE"], "1")
         self.assertIn("Ran tests", self.log.read_text(encoding="utf-8"))
@@ -505,7 +518,7 @@ class PythonRegressionGateTests(unittest.TestCase):
         block_start = workflow.index(run_marker, step_start) + len(run_marker)
         block_end = workflow.index("\n      - name:", block_start)
         command_lines = [line.strip() for line in workflow[block_start:block_end].splitlines() if line.strip()]
-        expected_lines = ["python3 -m unittest", *verification.PYTHON_REGRESSION_TEST_MODULES]
+        expected_lines = ["python3 -m unittest -v", *verification.PYTHON_REGRESSION_TEST_MODULES]
 
         self.assertEqual(command_lines, expected_lines)
 

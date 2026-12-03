@@ -61,7 +61,7 @@ try:
 except FileNotFoundError:
     state = {{}}
 
-if args[:5] == ["simctl", "list", "devices", "available", "--json"]:
+if args in (["simctl", "list", "devices", "available", "--json"], ["simctl", "list", "devices", "--json"]):
     devices = [{{
         "name": "iPhone 17",
         "udid": "{TEMPLATE_SIMULATOR_ID}",
@@ -69,8 +69,10 @@ if args[:5] == ["simctl", "list", "devices", "available", "--json"]:
         "isAvailable": True
     }}]
     if state.get("createdName"):
+        if os.environ.get("FAKE_RENAME_AFTER_TEST") and os.path.exists(os.environ["FAKE_XCODEBUILD_ARGS"]):
+            state["createdName"] = "Changed after verification"
         devices.append({{
-            "name": state["createdName"],
+            "name": os.environ.get("FAKE_OBSERVED_NAME", state["createdName"]),
             "udid": "{SIMULATOR_ID}",
             "deviceTypeIdentifier": state["deviceType"],
             "isAvailable": True
@@ -82,7 +84,7 @@ elif args[:2] == ["simctl", "create"]:
     state["runtime"] = args[4]
     with open(state_path, "w", encoding="utf-8") as output:
         json.dump(state, output)
-    print("{SIMULATOR_ID}")
+    print(os.environ.get("FAKE_RETURNED_ID", "{SIMULATOR_ID}"))
     sys.exit(int(os.environ.get("FAKE_CREATE_STATUS", "0")))
 elif args[:2] == ["simctl", "getenv"]:
     if args[-1] in ("SIMULATOR_DEVICE_NAME", "SIMULATOR_UDID"):
@@ -359,6 +361,27 @@ elif args[:1] == ["xcresulttool"]:
 
         self.assertEqual(result.returncode, 42, result.stderr)
         self._assert_simulator_deleted(case)
+
+    def test_cleanup_rechecks_identity_after_test_execution(self):
+        case, evidence, _, _, database = self._case("changed-after-boot")
+        with patch.dict(os.environ, {"FAKE_RENAME_AFTER_TEST": "1"}):
+            result = self._run(case, evidence, database=database, xcodebuild_status=42)
+        self.assertEqual(result.returncode, 42, result.stderr)
+        self.assertIn("Could not safely remove", result.stderr)
+        self.assertFalse(any(args[:2] == ["simctl", "delete"] for args in self._xcrun_calls(case)))
+
+    def test_unproven_create_identity_is_never_booted_or_deleted(self):
+        for case_name, overrides, status in (
+            ("failed-unrelated", {"FAKE_RETURNED_ID": TEMPLATE_SIMULATOR_ID}, 42),
+            ("success-unrelated", {"FAKE_RETURNED_ID": TEMPLATE_SIMULATOR_ID}, 0),
+            ("wrong-name", {"FAKE_OBSERVED_NAME": "Owner Simulator"}, 0),
+        ):
+            with self.subTest(case=case_name), patch.dict(os.environ, overrides):
+                case, evidence, _, _, database = self._case(case_name)
+                result = self._run(case, evidence, database=database, simulator_create_status=status)
+                self.assertNotEqual(result.returncode, 0)
+                actions = [args[1] for args in self._xcrun_calls(case) if args[0] == "simctl"]
+                self.assertFalse({"boot", "delete", "spawn"}.intersection(actions))
 
     def test_simulator_creation_failure_removes_a_returned_device_identity(self):
         case, evidence, _, _, database = self._case("simulator-create-failure")

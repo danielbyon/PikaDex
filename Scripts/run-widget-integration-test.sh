@@ -143,61 +143,54 @@ fi
 profile_token=$(uuidgen)
 simulator_name="PikaDex Widget Integration Disposable $(uuidgen)"
 simulator_id=
-simulator_created=0
+baseline="$evidence_root/simulators-before-create.json"
+xcrun simctl list devices --json > "$baseline"
+
+verify_owned_simulator() {
+    xcrun simctl list devices --json | python3 -c '
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+from release_verification import VerificationRunner
+
+identities = VerificationRunner._simulator_inventory_identities
+before = identities(json.loads(Path(sys.argv[2]).read_text()))
+after = identities(json.load(sys.stdin))
+identifier, name, runtime, device_type = sys.argv[3:]
+if any(d["identifierKey"] == identifier.lower() or d["name"] == name for d in before):
+    raise SystemExit("Disposable simulator identity already existed before creation")
+matches = [d for d in after if d["name"] == name]
+if len(matches) != 1 or (matches[0]["identifier"], matches[0]["runtime"], matches[0]["deviceTypeIdentifier"]) != (
+    identifier, runtime, device_type
+):
+    raise SystemExit("Disposable simulator ownership could not be verified")
+' "$script_dir" "$baseline" "$simulator_id" "$simulator_name" "$simulator_runtime" "$simulator_device_type"
+}
 
 cleanup_simulator() {
     local exit_status=$?
     trap - EXIT
-    if [[ "$simulator_created" -eq 1 && "$simulator_id" =~ ^[A-F0-9-]{36}$ ]]; then
-        if ! xcrun simctl delete "$simulator_id"; then
-            echo "Could not remove disposable simulator $simulator_id." >&2
-            if [[ "$exit_status" -eq 0 ]]; then
-                exit_status=1
-            fi
+    if [[ -n "$simulator_id" ]]; then
+        if ! verify_owned_simulator || ! xcrun simctl delete "$simulator_id"; then
+            echo "Could not safely remove disposable simulator $simulator_id." >&2
+            if [[ "$exit_status" -eq 0 ]]; then exit_status=1; fi
         fi
     fi
     exit "$exit_status"
 }
 trap cleanup_simulator EXIT
 
-if simulator_id=$(xcrun simctl create \
-    "$simulator_name" \
-    "$simulator_device_type" \
-    "$simulator_runtime"); then
-    simulator_created=1
-else
-    if [[ "$simulator_id" =~ ^[A-F0-9-]{36}$ ]]; then
-        simulator_created=1
-    fi
+if ! simulator_id=$(xcrun simctl create "$simulator_name" "$simulator_device_type" "$simulator_runtime"); then
     echo "Could not create the disposable simulator." >&2
     exit 1
 fi
 
-if [[ ! "$simulator_id" =~ ^[A-F0-9-]{36}$ ]]; then
-    echo "Simulator creation returned an invalid device identifier." >&2
-    exit 1
-fi
-
+verify_owned_simulator
 xcrun simctl boot "$simulator_id"
 xcrun simctl bootstatus "$simulator_id" -b
-
-xcrun simctl list devices available --json | python3 -c '
-import json
-import sys
-
-sys.path.insert(0, sys.argv[1])
-import release_verification
-
-descriptor = release_verification.resolve_simulator_descriptor(
-    "platform=iOS Simulator,id=" + sys.argv[2], json.load(sys.stdin)
-)
-expected = (sys.argv[3], sys.argv[4], sys.argv[5])
-observed = (
-    descriptor["name"], descriptor["deviceTypeIdentifier"], descriptor["runtime"]
-)
-if observed != expected:
-    raise SystemExit(f"Created simulator identity mismatch: {observed!r}")
-' "$script_dir" "$simulator_id" "$simulator_name" "$simulator_device_type" "$simulator_runtime"
+verify_owned_simulator
 
 xcrun simctl spawn "$simulator_id" launchctl setenv \
     PIKADEX_WIDGET_TEST_SIMULATOR_NAME "$simulator_name"

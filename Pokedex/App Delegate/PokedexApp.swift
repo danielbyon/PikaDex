@@ -86,6 +86,7 @@ struct PokedexApp: App {
             debugPrint(message)
             fatalError(message)
         }
+        appDelegate.recordsAppLaunchForReview = !appLaunchProfile.isIsolatedForTesting
     }
 
     private static var testProfileDataDirectoryURL: URL {
@@ -126,7 +127,7 @@ struct PokedexApp: App {
                             .colorSchemeModifier()
                     }
                     .onAppear {
-                        if !hasDisplayedUpdateMessage {
+                        if !appLaunchProfile.isIsolatedForTesting && !hasDisplayedUpdateMessage {
                             isShowingUpdateMessage = true
                         }
                     }
@@ -255,10 +256,11 @@ struct AppDependencyScope {
 class AppDelegate: UIResponder, UIApplicationDelegate {
 
     let widgetAdapter = WidgetAdapter()
+    var recordsAppLaunchForReview = true
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        DispatchQueue.main.async {
-            InAppReviewManager.recordAppLaunch()
+        if recordsAppLaunchForReview {
+            DispatchQueue.main.async { InAppReviewManager.recordAppLaunch() }
         }
 
         return true
