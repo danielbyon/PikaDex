@@ -254,11 +254,6 @@ final class WidgetIntegrationTests: XCTestCase {
         XCTAssertTrue(selectedTeamOption.waitForExistence(timeout: 10), springboard.debugDescription)
         selectedTeamOption.tap()
 
-        let cancelTeamPicker = springboard.buttons["Cancel"].firstMatch
-        if cancelTeamPicker.waitForExistence(timeout: 1) {
-            cancelTeamPicker.tap()
-        }
-
         let widgetConfigurationDescription = springboard.staticTexts[
             "Shows one of your teams."
         ].firstMatch
