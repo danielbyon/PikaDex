@@ -321,6 +321,7 @@ def _open_child_directory(
     *,
     create: bool = False,
     allow_existing: bool = True,
+    allow_readable: bool = False,
 ) -> int:
     if create:
         try:
@@ -332,7 +333,11 @@ def _open_child_directory(
             raise SamplerProblem(f"reason={name.replace('-', '_')}_create") from error
     try:
         descriptor = os.open(name, _directory_flags(), dir_fd=parent_fd)
-        _verify_private_directory(os.fstat(descriptor), name.replace("-", "_"))
+        _verify_private_directory(
+            os.fstat(descriptor),
+            name.replace("-", "_"),
+            allow_readable=allow_readable,
+        )
         return descriptor
     except SamplerProblem:
         raise
@@ -1011,6 +1016,7 @@ def collect_lifecycle(
     run_id: str,
     attempt: str,
     workflow_identity: dict[str, str] | None = None,
+    hosted: bool = False,
     process_command: Sequence[str] | None = PROCESS_COMMAND,
     devices_command: Sequence[str] | None = SIMULATOR_COMMAND,
     log_command: Sequence[str] | None = LOG_COMMAND,
@@ -1019,7 +1025,11 @@ def collect_lifecycle(
     max_log_bytes: int = MAX_LIVE_LOG_BYTES,
     stop_event: threading.Event | None = None,
 ) -> dict[str, object]:
-    """Record relevant process and simulator changes until a fixed deadline."""
+    """Record lifecycle changes using the selected local or hosted gate order.
+
+    Hosted collection follows the staged CI sequence; direct calls use the local
+    verifier sequence unless ``hosted`` is true.
+    """
     if deadline_epoch <= 0 or sample_interval_seconds <= 0 or simulator_interval_seconds <= 0:
         raise SamplerProblem("reason=invalid_sampler_arguments")
     if verifier_pid is None or verifier_pid <= 0:
@@ -1116,7 +1126,7 @@ def collect_lifecycle(
 
     try:
         configuration = _load_canonical_configuration()
-        gate_plan = canonical_gate_names(configuration)
+        gate_plan = canonical_gate_names(configuration, hosted=hosted)
         required_suites = required_simulator_suites(configuration)
     except VerificationError as error:
         gate_plan = []
@@ -1623,7 +1633,9 @@ def publish_lifecycle_capture(
                 raise
             try:
                 try:
-                    evidence_fd = _open_child_directory(root_fd, EVIDENCE_DIRECTORY)
+                    evidence_fd = _open_child_directory(
+                        root_fd, EVIDENCE_DIRECTORY, allow_readable=True
+                    )
                 except SamplerProblem as error:
                     raise SamplerProblem("reason=evidence_directory_missing") from error
                 try:
@@ -1698,6 +1710,11 @@ def main() -> int:
     parser.add_argument("--deadline-epoch", type=float)
     parser.add_argument("--watch-pid", type=int)
     parser.add_argument("--requested-destination", default="unknown")
+    parser.add_argument(
+        "--hosted",
+        action="store_true",
+        help="Use the staged hosted-verification gate order while collecting.",
+    )
     parser.add_argument("--publish-staged", action="store_true")
     parser.add_argument("--finalization-deadline-epoch", type=float)
     arguments = parser.parse_args()
@@ -1723,6 +1740,7 @@ def main() -> int:
                     deadline_epoch=arguments.deadline_epoch,
                     verifier_pid=arguments.watch_pid,
                     requested_destination=arguments.requested_destination,
+                hosted=arguments.hosted,
                     run_id=os.environ.get("GITHUB_RUN_ID", "unknown"),
                     attempt=os.environ.get("GITHUB_RUN_ATTEMPT", "unknown"),
                     stop_event=stopped,

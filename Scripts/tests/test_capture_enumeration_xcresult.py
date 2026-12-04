@@ -25,6 +25,7 @@ CAPTURE = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
 sys.modules[SPEC.name] = CAPTURE
 SPEC.loader.exec_module(CAPTURE)
+from Scripts import ci_catalog_verification as CI
 from Scripts import release_verification as RELEASE
 
 
@@ -133,7 +134,7 @@ class EnumerationResultSelectionTests(unittest.TestCase):
     ) -> tuple[list[dict], list[str], str | None]:
         configuration = RELEASE._load_config()
         suites = RELEASE.required_simulator_suites(configuration)
-        gate_names = RELEASE.canonical_gate_names(configuration)
+        gate_names = RELEASE.canonical_gate_names(configuration, hosted=True)
         target_gate = f"enumerate_{failed_suite}" if failed_suite else None
         terminal_gate = target_gate or blocking_gate or interrupted_gate
         if all_passed:
@@ -1098,6 +1099,77 @@ class EnumerationResultSelectionTests(unittest.TestCase):
         self.assertLess(gates.index("disposable_simulator_provision"), gates.index("enumerate_UserJourneyUITests"))
         self.assertIn("enumerate_DatabasePipelineTests", gates)
         self.assertNotIn("DatabasePipelineTests", [suite["name"] for suite in suites])
+
+        hosted_gates = RELEASE.canonical_gate_names(configuration, hosted=True)
+        hosted_runner = CI.CICatalogVerificationRunner.__new__(CI.CICatalogVerificationRunner)
+        hosted_runner.configuration = configuration
+        hosted_declared_gates = hosted_runner._planned_gate_names()
+        self.assertCountEqual(hosted_gates, hosted_declared_gates)
+        self.assertEqual(
+            hosted_gates[:11],
+            [
+                "preflight",
+                "toolchain_capture",
+                "catalog_fingerprint",
+                "crawler_provision",
+                "package_provision",
+                "network_isolation_probe",
+                "catalog_verify",
+                "candidate_database_binding",
+                "stage_handoff_write",
+                "stage_handoff_validation",
+                "pokedex_build",
+            ],
+        )
+        for gate_order in (hosted_gates, hosted_declared_gates):
+            self.assertLess(
+                gate_order.index("execute_DatabasePipelineTests"),
+                gate_order.index("disposable_simulator_provision"),
+            )
+            self.assertLess(
+                gate_order.index("disposable_simulator_provision"),
+                gate_order.index("enumerate_UserJourneyUITests"),
+            )
+
+    def test_canonical_observer_attributes_hosted_prerequisite_failures(self) -> None:
+        for gate in (
+            "catalog_fingerprint",
+            "stage_handoff_write",
+            "stage_handoff_validation",
+        ):
+            with self.subTest(blocking_gate=gate):
+                self._reset_fixture()
+                self.write_canonical_run(blocking_gate=gate)
+                outcome = CAPTURE.observe_canonical_enumeration_result(
+                    self.build_root,
+                    os.getpid(),
+                    workflow_identity=self.workflow_identity(),
+                    timeout_seconds=2,
+                    poll_seconds=0.001,
+                )
+
+                record = json.loads(
+                    (
+                        self.build_root
+                        / "diagnostic-staging"
+                        / "enumeration-capture"
+                        / "capture-record.json"
+                    ).read_text(encoding="utf-8")
+                )
+                self.assertIn("reason=canonical_gate_blocked", outcome)
+                self.assertEqual(record["blocking_gate"], gate)
+                self.assertEqual(record["gate_exit_code"], 65)
+                self.assertEqual(record["suite"], "Modules")
+                self.assertEqual(record["suite_disposition"], "not_reached")
+                self.assertFalse(
+                    list(
+                        (
+                            self.build_root
+                            / "diagnostic-staging"
+                            / "enumeration-capture"
+                        ).glob("*.xcresult")
+                    )
+                )
 
     def test_canonical_observer_captures_first_failed_simulator_suite(self) -> None:
         suites = RELEASE.required_simulator_suites(RELEASE._load_config())

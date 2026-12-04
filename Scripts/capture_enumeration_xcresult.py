@@ -2224,7 +2224,7 @@ def observe_canonical_enumeration_result(
         identity = _verified_workflow_identity(workflow_identity)
         configuration = _load_canonical_configuration()
         simulator_suites = required_simulator_suites(configuration)
-        gate_plan = canonical_gate_names(configuration)
+        gate_plan = canonical_gate_names(configuration, hosted=True)
     except (CaptureProblem, VerificationError) as error:
         reason = str(error) if isinstance(error, CaptureProblem) else (
             "inspection_failed reason=canonical_configuration_invalid"

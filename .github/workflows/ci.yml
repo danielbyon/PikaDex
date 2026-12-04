@@ -272,7 +272,8 @@ jobs:
           python3 Scripts/capture_simulator_lifecycle.py "$PIKADEX_RELEASE_BUILD_ROOT" \
             --watch-pid "$verifier_pid" \
             --deadline-epoch "$PIKADEX_DIAGNOSTIC_DEADLINE_EPOCH" \
-            --requested-destination "$PIKADEX_SIMULATOR_DESTINATION" &
+            --requested-destination "$PIKADEX_SIMULATOR_DESTINATION" \
+            --hosted &
           sampler_pid=$!
 
           wait "$verifier_pid"

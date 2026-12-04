@@ -777,21 +777,39 @@ def required_simulator_suites(configuration: dict) -> list[dict]:
     ]
 
 
-def canonical_gate_names(configuration: dict) -> list[str]:
-    """Build the verifier's ordered gate inventory from its suite configuration."""
+def canonical_gate_names(configuration: dict, *, hosted: bool = False) -> list[str]:
+    """Return gates in the configured local or staged CI execution order.
+
+    Hosted verification places catalog and handoff gates between stages.
+    """
     suites = configuration.get("suites")
     if not isinstance(suites, list):
         raise VerificationError("Suite configuration requires a suites array")
-    names = [
-        "preflight",
-        "crawler_provision",
-        "toolchain_capture",
-        "package_provision",
-        "network_isolation_probe",
-        "catalog_verify",
-        "candidate_database_binding",
-        "pokedex_build",
-    ]
+    if hosted:
+        names = [
+            "preflight",
+            "toolchain_capture",
+            "catalog_fingerprint",
+            "crawler_provision",
+            "package_provision",
+            "network_isolation_probe",
+            "catalog_verify",
+            "candidate_database_binding",
+            "stage_handoff_write",
+            "stage_handoff_validation",
+            "pokedex_build",
+        ]
+    else:
+        names = [
+            "preflight",
+            "crawler_provision",
+            "toolchain_capture",
+            "package_provision",
+            "network_isolation_probe",
+            "catalog_verify",
+            "candidate_database_binding",
+            "pokedex_build",
+        ]
     for suite in suites:
         if not isinstance(suite, dict) or not isinstance(suite.get("name"), str):
             raise VerificationError("Suite configuration contains a malformed gate entry")

@@ -16,6 +16,8 @@ import time
 import unittest
 from unittest.mock import MagicMock, patch
 
+from Scripts import release_verification as RELEASE
+
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 HELPER_PATH = REPOSITORY_ROOT / "Scripts" / "capture_simulator_lifecycle.py"
@@ -493,7 +495,8 @@ class PublicationTests(unittest.TestCase):
             build_root.mkdir(mode=0o700)
             (build_root / "diagnostic-staging").mkdir(mode=0o700)
             stage.mkdir(mode=0o700)
-            (build_root / "evidence").mkdir(mode=0o700)
+            (build_root / "evidence").mkdir(mode=0o755)
+            (build_root / "evidence").chmod(0o755)
             destination.mkdir(mode=0o700)
             (destination / "collection-status.txt").write_text(
                 "collection_started_at_utc=2026-12-03T00:00:00Z\n",
@@ -545,6 +548,28 @@ class PublicationTests(unittest.TestCase):
 
             self.assertEqual(external.read_text(encoding="utf-8"), "external evidence\n")
 
+    def test_publication_rejects_a_group_writable_evidence_parent(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            build_root = Path(temporary_directory) / "build"
+            stage = build_root / "diagnostic-staging" / "simulator-lifecycle"
+            evidence = build_root / "evidence"
+            destination = evidence / "hosted-simulator-diagnostics"
+            build_root.mkdir(mode=0o700)
+            (build_root / "diagnostic-staging").mkdir(mode=0o700)
+            stage.mkdir(mode=0o700)
+            evidence.mkdir(mode=0o700)
+            evidence.chmod(0o775)
+            destination.mkdir(mode=0o700)
+
+            with self.assertRaisesRegex(
+                SAMPLER.SamplerProblem, "reason=evidence_directory_missing"
+            ):
+                SAMPLER.publish_lifecycle_capture(
+                    build_root, finalization_deadline_epoch=time.time() + 10
+                )
+
+            self.assertTrue(stage.is_dir())
+
 
 class WorkflowRegistrationTests(unittest.TestCase):
     def test_sampler_tests_are_registered_in_the_canonical_python_command(self) -> None:
@@ -562,6 +587,11 @@ class WorkflowRegistrationTests(unittest.TestCase):
             encoding="utf-8"
         )
 
+        sampler_call = workflow.split(
+            'python3 Scripts/capture_simulator_lifecycle.py "$PIKADEX_RELEASE_BUILD_ROOT" \\\n',
+            1,
+        )[1].split("&", 1)[0]
+        self.assertIn("--hosted", sampler_call)
         self.assertIn("capture post-run-unified-log 45 8388608", workflow)
         self.assertIn("post-run-unified-log", workflow)
         self.assertIn("finalization_deadline", workflow)
@@ -612,6 +642,26 @@ class WorkflowRegistrationTests(unittest.TestCase):
 
 
 class LifecycleCorrelationTests(unittest.TestCase):
+    def test_canonical_evidence_reader_rejects_a_symlinked_parent_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            build_root = Path(temporary_directory) / "build"
+            evidence = build_root / "evidence"
+            outside = Path(temporary_directory) / "outside"
+            build_root.mkdir(mode=0o700)
+            evidence.mkdir(mode=0o700)
+            outside.mkdir(mode=0o700)
+            (outside / "ui-simulator-ownership.json").write_text(
+                json.dumps({"ownerToken": "external"}), encoding="utf-8"
+            )
+            (evidence / "inventory").symlink_to(outside, target_is_directory=True)
+
+            document, error = SAMPLER._read_canonical_json(
+                build_root, ("inventory", "ui-simulator-ownership.json")
+            )
+
+            self.assertIsNone(document)
+            self.assertEqual(error, "not_a_directory")
+
     def test_workflow_reference_must_match_the_runner_context(self) -> None:
         identity = {
             "eventSHA": "1" * 40,
@@ -756,9 +806,15 @@ class LifecycleCorrelationTests(unittest.TestCase):
             ordinary_id = "00000000-0000-4000-8000-000000000001"
             disposable_id = "00000000-0000-4000-8000-000000000002"
             manifest_path = evidence / "manifest.json"
+            hosted_gate_names = RELEASE.canonical_gate_names(
+                RELEASE._load_config(), hosted=True
+            )
             manifest = {
                 "configuredSimulatorDestination": "platform=iOS Simulator,name=iPhone 17,OS=27.0",
-                "gates": {"preflight": {"status": "running", "exitCode": None}},
+                "gates": {
+                    name: {"status": "running", "exitCode": None}
+                    for name in hosted_gate_names
+                },
                 "suites": {},
                 "uiSimulatorOwnership": {
                     "path": "inventory/ui-simulator-ownership.json",
@@ -792,7 +848,8 @@ class LifecycleCorrelationTests(unittest.TestCase):
             )
             updated_manifest = dict(manifest)
             updated_manifest["gates"] = {
-                "preflight": {"status": "passed", "exitCode": 0}
+                name: {"status": "passed", "exitCode": 0}
+                for name in hosted_gate_names
             }
             transition = threading.Timer(
                 0.05,
@@ -812,6 +869,7 @@ class LifecycleCorrelationTests(unittest.TestCase):
                     requested_destination="platform=iOS Simulator,name=iPhone 17,OS=27.0",
                     run_id="47023257448",
                     attempt="2",
+                    hosted=True,
                     workflow_identity={
                         "eventSHA": "1" * 40,
                         "checkoutHead": "1" * 40,
@@ -855,8 +913,20 @@ class LifecycleCorrelationTests(unittest.TestCase):
             interval_events = [event for event in process_events if event.get("event") == "sampling_interval"]
 
             self.assertEqual(status["runID"], "47023257448")
-            self.assertIn("running", [event["status"] for event in gate_events])
-            self.assertIn("passed", [event["status"] for event in gate_events])
+            running_gates = [
+                event["gate"] for event in gate_events if event["status"] == "running"
+            ]
+            passed_gates = [
+                event["gate"] for event in gate_events if event["status"] == "passed"
+            ]
+            self.assertEqual(running_gates, hosted_gate_names)
+            self.assertEqual(passed_gates, hosted_gate_names)
+            for hosted_only_gate in (
+                "catalog_fingerprint",
+                "stage_handoff_write",
+                "stage_handoff_validation",
+            ):
+                self.assertIn(hosted_only_gate, running_gates)
             identities = {(event["kind"], event["identifier"]) for event in identity_events}
             self.assertIn(("ordinary", ordinary_id), identities)
             self.assertIn(("disposable", disposable_id), identities)
