@@ -250,9 +250,30 @@ final class WidgetIntegrationTests: XCTestCase {
         XCTAssertTrue(chooseTeamButton.waitForExistence(timeout: 10), springboard.debugDescription)
         chooseTeamButton.tap()
 
-        let selectedTeamOption = springboard.staticTexts[teamName].firstMatch
-        XCTAssertTrue(selectedTeamOption.waitForExistence(timeout: 10), springboard.debugDescription)
-        selectedTeamOption.tap()
+        let selectedTeamCells = springboard.tables.cells
+            .containing(.staticText, identifier: teamName)
+        let selectedTeamCell = selectedTeamCells.firstMatch
+        let selectedTeamCellIsReady = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND hittable == true AND enabled == true"),
+            object: selectedTeamCell
+        )
+        guard XCTWaiter.wait(for: [selectedTeamCellIsReady], timeout: 10) == .completed else {
+            XCTFail(
+                "The selected team cell did not become enabled and hittable within 10 seconds.",
+                file: #filePath,
+                line: #line
+            )
+            return widget
+        }
+        guard selectedTeamCells.count == 1 else {
+            XCTFail(
+                "Expected exactly one selectable cell for team \(teamName).",
+                file: #filePath,
+                line: #line
+            )
+            return widget
+        }
+        selectedTeamCell.tap()
 
         let widgetConfigurationDescription = springboard.staticTexts[
             "Shows one of your teams."
