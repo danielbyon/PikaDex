@@ -123,9 +123,17 @@ final class PokedexUITests: XCTestCase {
         ensureSwordSelected(in: app)
         openHomeSection("Teams", in: app)
 
-        let toolbarButtons = app.navigationBars["Teams"].buttons
-        XCTAssertGreaterThan(toolbarButtons.count, 0, app.debugDescription)
-        toolbarButtons.element(boundBy: toolbarButtons.count - 1).tap()
+        let teamsNavigationBar = app.navigationBars["Teams"]
+        XCTAssertTrue(teamsNavigationBar.waitForExistence(timeout: 10), app.debugDescription)
+        let addTeamButtons = teamsNavigationBar.buttons.matching(identifier: "plus")
+        let addTeamButton = addTeamButtons.firstMatch
+        let addTeamButtonReady = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND enabled == true AND hittable == true"),
+            object: addTeamButton
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [addTeamButtonReady], timeout: 10), .completed, app.debugDescription)
+        XCTAssertEqual(addTeamButtons.count, 1, app.debugDescription)
+        addTeamButton.tap()
 
         let newTeam = app.staticTexts.matching(identifier: "New Team").firstMatch
         XCTAssertTrue(newTeam.waitForExistence(timeout: 10), app.debugDescription)
@@ -221,14 +229,22 @@ final class PokedexUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Move Type Recommendations"].waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.staticTexts["GROUND"].waitForExistence(timeout: 10), app.debugDescription)
 
-        let levelSlider = app.sliders.firstMatch
+        let levelSliders = app.sliders
+        let levelSlider = levelSliders.firstMatch
         XCTAssertTrue(levelSlider.waitForExistence(timeout: 10), app.debugDescription)
-        levelSlider.adjust(toNormalizedSliderPosition: 0.3)
-        let lowerLevelSelected = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value != %@", "100"),
+        XCTAssertEqual(levelSliders.count, 1, app.debugDescription)
+        let levelSliderReady = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND enabled == true AND hittable == true"),
             object: levelSlider
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [lowerLevelSelected], timeout: 10), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [levelSliderReady], timeout: 10), .completed, app.debugDescription)
+        levelSlider.adjust(toNormalizedSliderPosition: 0.094)
+        let levelTwelveSelected = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", "12"),
+            object: levelSlider
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [levelTwelveSelected], timeout: 10), .completed, app.debugDescription)
+        XCTAssertEqual(levelSlider.value as? String, "12", app.debugDescription)
 
         let possibleMoves = app.staticTexts["Possible Moves (based on level)"].firstMatch
         bringIntoView(possibleMoves, in: app)
