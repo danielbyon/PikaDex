@@ -60,6 +60,15 @@ Crawler and package provisioning may use the network. Catalog generation and
 validation run through `Scripts/run-with-network-denied` and write a candidate
 under the build root without installing it in the checkout.
 
+The app installs one catalog at
+`PikaDex.app/Frameworks/PokedexCore.framework/Pokedex.sqlite`. The team widget
+and intent handler load PokedexCore from the containing app through
+`@executable_path/../../Frameworks`. After the UI suite runs, the verifier
+hashes the installed catalog, checks both extension binaries for that framework
+link and search path, and rejects a second catalog or PokedexCore framework
+inside either extension. It records the result in `provenance.json` under
+`installedUICatalog`.
+
 CI uses the staged runner in `Scripts/ci_catalog_verification.py`. Its prepare
 stage fingerprints tracked generation sources, the catalog model, pinned
 configuration, and a finite set of toolchain scalars before crawler checkout

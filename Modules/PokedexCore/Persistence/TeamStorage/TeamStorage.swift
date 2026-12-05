@@ -30,6 +30,12 @@ final class AppGroupTeamStorage: TeamStorage, @unchecked Sendable {
     private let defaults: UserDefaults
 
     init(suiteName: String = UserDefaults.appGroupSuiteName) {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["PIKADEX_TEST_PROFILE"] == "isolated" {
+            let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName)
+            NSLog("Test team store process=%@ group=%@", ProcessInfo.processInfo.processName, container?.path ?? "unavailable")
+        }
+        #endif
         defaults = UserDefaults(suiteName: suiteName)!
     }
 

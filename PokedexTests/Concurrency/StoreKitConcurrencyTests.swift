@@ -219,6 +219,45 @@ final class StoreKitConcurrencyTests: XCTestCase {
         }
     }
 
+    func testStoreClientUsesInjectedPurchaseAndRestoreOperations() {
+        let product = SKProduct()
+        var purchasedProduct: SKProduct?
+        var restoreCount = 0
+        let client = StoreClient(
+            productIdentifiers: ["test.product"],
+            canMakePayments: { true },
+            observesPaymentQueue: false,
+            makeRequestHandle: { _ in
+                XCTFail("Product requests are outside this test")
+                return TestProductsRequest(productIdentifiers: [])
+            },
+            purchaseOperation: { purchasedProduct = $0 },
+            restoreOperation: { restoreCount += 1 }
+        )
+
+        client.purchaseProduct(product)
+        client.restorePurchases()
+
+        XCTAssertTrue(purchasedProduct === product)
+        XCTAssertEqual(restoreCount, 1)
+    }
+
+    @MainActor
+    func testIsolatedStoreClientRejectsProductRequestsBeforeCreatingARequest() async {
+        let client = StoreClient.makeIsolatedForTesting(productIdentifiers: ["test.product"])
+
+        do {
+            _ = try await client.requestProducts()
+            XCTFail("An isolated client must not request StoreKit products")
+        } catch StoreClientError.unableToMakePayments {
+            XCTAssertNil(client.coordinator.currentTerminalReason())
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        client.restorePurchases()
+    }
+
     private func coordinatorTask(
         _ coordinator: ProductRequestCoordinator,
         token: UUID

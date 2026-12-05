@@ -226,6 +226,13 @@ public enum PersistenceBootstrap {
         ))
     }
 
+    /// Loads the bundled catalog read-only and stores user data in the supplied directory.
+    public static func makeBundledCatalogForTesting(userDataDirectoryURL: URL) throws -> PersistenceStores {
+        try make(configuration: bundledCatalogConfiguration(
+            userDataStore: .sqlite(userDataDirectoryURL.appendingPathComponent("UserData.sqlite"))
+        ))
+    }
+
     /// Creates an uncached read-only catalog for integration tests.
     ///
     /// User data remains in memory, and this factory does not read or mutate the

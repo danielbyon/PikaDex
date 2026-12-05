@@ -57,6 +57,13 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertIn("printf 'workflow_file_sha=%s\\n' \"${GITHUB_WORKFLOW_SHA:-unknown}\"", workflow)
         self.assertIn("printf 'workflow_ref=%s\\n' \"${GITHUB_WORKFLOW_REF:-unknown}\"", workflow)
 
+    def test_ci_python_test_step_matches_the_local_preflight_inventory(self):
+        workflow_path = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
+        workflow = workflow_path.read_text(encoding="utf-8")
+
+        for module in release_verification.PYTHON_REGRESSION_TEST_MODULES:
+            self.assertIn(module, workflow)
+
     def _mark_catalog_prerequisites_passed(self):
         for name in ci_verification.CATALOG_PREREQUISITE_GATES:
             self.runner.gates[name] = {
@@ -1338,6 +1345,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         with (
             patch.object(self.runner, "_validate_stage_handoff", return_value=None),
             patch.object(self.runner, "_app_build", return_value=None),
+            patch.object(self.runner, "_provision_disposable_ui_simulator", return_value=None),
             patch.object(self.runner, "_enumerate_suite", return_value=None),
             patch.object(self.runner, "_build_for_testing", return_value=None),
             patch.object(self.runner, "_execute_suite", return_value=None),
@@ -1345,9 +1353,52 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             self.assertEqual(self.runner._app(), 0)
 
         self.assertEqual(self.runner.gates["stage_handoff_validation"]["status"], "passed")
+        self.assertEqual(self.runner.gates["disposable_simulator_provision"]["status"], "passed")
         for suite in self.runner.configuration["suites"]:
             self.assertEqual(self.runner.gates[f"enumerate_{suite['name']}"]["status"], "passed")
             self.assertEqual(self.runner.gates[f"execute_{suite['name']}"]["status"], "passed")
+
+    def test_stage_state_retains_disposable_simulator_ownership_fields(self):
+        self._initialize_with_stage_state()
+        self.runner.ui_simulator_destination = "platform=iOS Simulator,id=B3DFF729-23BC-4A48-91D4-6DF11BDA04F4"
+        self.runner.ui_simulator_info = {
+            "name": "PikaDex User Journey Disposable test",
+            "identifier": "B3DFF729-23BC-4A48-91D4-6DF11BDA04F4",
+            "runtime": "com.apple.CoreSimulator.SimRuntime.iOS-27-0",
+            "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17",
+        }
+        self.runner.ui_simulator_owner_token = "owner-token"
+        self.runner._save_stage_state()
+
+        resumed = ci_verification.CICatalogVerificationRunner()
+        resumed._load_stage_state()
+
+        self.assertEqual(resumed.ui_simulator_destination, self.runner.ui_simulator_destination)
+        self.assertEqual(resumed.ui_simulator_info, self.runner.ui_simulator_info)
+        self.assertEqual(resumed.ui_simulator_owner_token, "owner-token")
+
+    def test_finalize_runs_simulator_cleanup_without_replacing_app_failure(self):
+        self._initialize_with_stage_state()
+        self.runner.first_failure = {
+            "gate": "execute_UserJourneyUITests",
+            "exitCode": 2,
+            "failureKind": "test_failure",
+            "message": "UI assertion failed",
+        }
+        self.runner._save_stage_state()
+
+        with (
+            patch.object(self.runner, "_cleanup_disposable_ui_simulator", return_value=None) as cleanup,
+            patch.object(self.runner, "_record_cache_action_outcomes", return_value=None),
+            patch.object(self.runner, "_source_database_integrity", return_value=None),
+            patch.object(self.runner, "_evidence_completeness", return_value=None),
+            patch.object(self.runner, "_release_failure_reserve", return_value=None),
+        ):
+            result = self.runner._finalize()
+
+        cleanup.assert_called_once()
+        self.assertEqual(result, 2)
+        self.assertEqual(self.runner.first_failure["gate"], "execute_UserJourneyUITests")
 
     def test_app_stage_rejects_missing_catalog_prerequisite_gate_without_running_build(self):
         self._initialize_with_stage_state()

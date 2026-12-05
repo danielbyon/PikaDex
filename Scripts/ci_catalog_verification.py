@@ -19,7 +19,7 @@ else:
     import release_verification as release
 
 
-STAGE_STATE_SCHEMA_VERSION = 1
+STAGE_STATE_SCHEMA_VERSION = 2
 STAGE_HANDOFF_SCHEMA_VERSION = 2
 VERIFICATION_PURPOSE = "CI catalog verification"
 CATALOG_PREREQUISITE_GATES = (
@@ -334,6 +334,9 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             "initialWorkspaceLock": self.initial_workspace_lock,
             "simulatorDestination": self.simulator_destination,
             "simulatorInfo": self.simulator_info,
+            "uiSimulatorDestination": self.ui_simulator_destination,
+            "uiSimulatorInfo": self.ui_simulator_info,
+            "uiSimulatorOwnerToken": self.ui_simulator_owner_token,
             "cacheFingerprint": self.cache_fingerprint,
             "cacheRestore": self.cache_restore,
             "cacheDecision": self.cache_decision,
@@ -453,6 +456,21 @@ class CICatalogVerificationRunner(release.VerificationRunner):
         self.initial_workspace_lock = state["initialWorkspaceLock"]
         self.simulator_destination = state["simulatorDestination"]
         self.simulator_info = state["simulatorInfo"]
+        ui_destination = state.get("uiSimulatorDestination", "")
+        ui_info = state.get("uiSimulatorInfo", {})
+        self.ui_simulator_owner_token = state.get("uiSimulatorOwnerToken")
+        if (
+            not isinstance(ui_destination, str)
+            or not isinstance(ui_info, dict)
+            or (self.ui_simulator_owner_token is not None and not isinstance(self.ui_simulator_owner_token, str))
+        ):
+            raise release.VerificationError("Catalog verification stage state has invalid disposable simulator fields")
+        self.ui_simulator_destination = ui_destination
+        self.ui_simulator_info = ui_info
+        if self.ui_simulator_owner_token is None:
+            ownership = self.manifest.get("uiSimulatorOwnership")
+            if isinstance(ownership, dict):
+                self.ui_simulator_owner_token = ownership.get("ownerToken")
         self.cache_fingerprint = state["cacheFingerprint"]
         self.cache_restore = state["cacheRestore"]
         self.cache_decision = state["cacheDecision"]
@@ -660,6 +678,9 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                     pass
         self.suite_records = self.manifest.get("suites", {})
         self.first_failure = self.manifest.get("firstFailure")
+        ownership = self.manifest.get("uiSimulatorOwnership")
+        if isinstance(ownership, dict):
+            self.ui_simulator_owner_token = ownership.get("ownerToken")
         if self.first_failure is not None and (
             not isinstance(self.first_failure, dict)
             or not isinstance(self.first_failure.get("gate"), str)
@@ -1445,6 +1466,8 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                 return 0
             actions = [("stage_handoff_validation", self._validate_stage_handoff), ("pokedex_build", self._app_build)]
             for suite in self.configuration["suites"]:
+                if suite.get("disposableSimulator") is True:
+                    actions.append(("disposable_simulator_provision", self._provision_disposable_ui_simulator))
                 actions.append((f"enumerate_{suite['name']}", lambda log, suite=suite: self._enumerate_suite(suite, log)))
                 if suite["platform"] == "macos":
                     actions.append((f"build_for_testing_{suite['name']}", lambda log, suite=suite: self._build_for_testing(suite, log)))
@@ -1545,11 +1568,13 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                     "message": f"Could not record cache action outcomes: {error}",
                 }
         for name, action in (
+            ("disposable_simulator_cleanup", self._cleanup_disposable_ui_simulator),
             ("source_database_integrity", self._source_database_integrity),
             ("evidence_completeness", self._evidence_completeness),
         ):
-            self._gate(name, action)
-            self._save_stage_state()
+            if name in self.gates:
+                self._gate(name, action)
+                self._save_stage_state()
         self._release_failure_reserve()
         self.manifest["finishedAt"] = release.utc_now()
         self.manifest["runState"] = "failed" if self.first_failure else "passed"

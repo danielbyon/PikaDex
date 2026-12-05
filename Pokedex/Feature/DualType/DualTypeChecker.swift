@@ -24,7 +24,9 @@ public struct DualTypeChecker: View {
         Form {
             Section {
                 TypeSelector(title: "First Type", selectedType: $firstType)
+                    .accessibilityIdentifier("dual-type.first")
                 TypeSelector(title: "Second Type", selectedType: $secondType)
+                    .accessibilityIdentifier("dual-type.second")
             }
 
             Section {

@@ -9,6 +9,7 @@ final class WidgetIntegrationTests: XCTestCase {
 
     func testWidgetRendersSelectedTeamAndOpensTeamsSection() throws {
         try requireDisposableSimulator()
+        try requireAuthorizedTestProfile()
 
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         XCUIDevice.shared.press(.home)
@@ -17,7 +18,9 @@ final class WidgetIntegrationTests: XCTestCase {
         assertNoExistingWidgets(in: springboard)
 
         let app = XCUIApplication()
+        app.launchEnvironment = try applicationEnvironment(includeInitializationToken: true)
         app.launch()
+        assertTestProfileActive(in: app)
 
         let doneButton = app.buttons["Done"]
         if doneButton.waitForExistence(timeout: 3) {
@@ -34,21 +37,49 @@ final class WidgetIntegrationTests: XCTestCase {
         let selectedTeamName = "Widget Selected \(fixtureID)"
         createTeam(named: baselineTeamName, containing: "Pikachu", in: app)
         createTeam(named: selectedTeamName, containing: "Eevee", in: app)
+        XCTAssertTrue(app.staticTexts[baselineTeamName].exists, app.debugDescription)
+        XCTAssertTrue(app.staticTexts[selectedTeamName].exists, app.debugDescription)
 
         let homeButton = app.buttons["Home"]
         XCTAssertTrue(homeButton.waitForExistence(timeout: 10), app.debugDescription)
         homeButton.tap()
         XCTAssertTrue(app.buttons["Pokémon"].waitForExistence(timeout: 10), app.debugDescription)
-        app.terminate()
-
         XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10), app.debugDescription)
         XCTAssertTrue(homeScreen.waitForExistence(timeout: 10), springboard.debugDescription)
 
-        let widget = addWidget(
-            baselineTeamName: baselineTeamName,
-            on: homeScreen,
-            springboard: springboard
-        )
+        app.terminate()
+        app.launchEnvironment = try applicationEnvironment(includeInitializationToken: false)
+        app.launch()
+        assertTestProfileActive(in: app)
+        let postRelaunchDoneButton = app.buttons["Done"]
+        if postRelaunchDoneButton.waitForExistence(timeout: 3) {
+            postRelaunchDoneButton.tap()
+        }
+        let postRelaunchNotNowButton = app.buttons["Not Now"]
+        if postRelaunchNotNowButton.waitForExistence(timeout: 3) {
+            postRelaunchNotNowButton.tap()
+        }
+        let teamsButton = app.buttons["Teams"]
+        XCTAssertTrue(teamsButton.waitForExistence(timeout: 10), app.debugDescription)
+        teamsButton.tap()
+        XCTAssertTrue(app.navigationBars["Teams"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts[baselineTeamName].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts[selectedTeamName].waitForExistence(timeout: 10), app.debugDescription)
+        app.staticTexts[selectedTeamName].tap()
+        XCTAssertTrue(app.staticTexts["Eevee"].waitForExistence(timeout: 10), app.debugDescription)
+
+        let reopenedHomeButton = app.buttons["Home"]
+        XCTAssertTrue(reopenedHomeButton.waitForExistence(timeout: 10), app.debugDescription)
+        reopenedHomeButton.tap()
+        XCTAssertTrue(app.buttons["Pokémon"].waitForExistence(timeout: 10), app.debugDescription)
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10), app.debugDescription)
+        XCTAssertTrue(homeScreen.waitForExistence(timeout: 10), springboard.debugDescription)
+
+        app.terminate()
+        let widget = addWidget(on: homeScreen, springboard: springboard)
+        XCTAssertTrue(springboard.staticTexts[baselineTeamName].waitForExistence(timeout: 15), springboard.debugDescription)
         let selectedTeam = configure(widget, toShow: selectedTeamName, in: springboard)
         XCTAssertTrue(
             springboard.staticTexts["Eevee"].waitForExistence(timeout: 10),
@@ -58,7 +89,11 @@ final class WidgetIntegrationTests: XCTestCase {
 
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), app.debugDescription)
         XCTAssertTrue(app.navigationBars["Teams"].waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(app.staticTexts[selectedTeamName].exists, app.debugDescription)
+        assertTestProfileActive(in: app)
+        XCTAssertTrue(app.staticTexts[baselineTeamName].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts[selectedTeamName].waitForExistence(timeout: 10), app.debugDescription)
+        app.staticTexts[selectedTeamName].tap()
+        XCTAssertTrue(app.staticTexts["Eevee"].exists, app.debugDescription)
     }
 
     private func requireDisposableSimulator() throws {
@@ -79,6 +114,52 @@ final class WidgetIntegrationTests: XCTestCase {
         }
     }
 
+    private func requireAuthorizedTestProfile() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["PIKADEX_TEST_PROFILE"] == "isolated",
+              let token = environment["PIKADEX_TEST_PROFILE_TOKEN"],
+              UUID(uuidString: token) != nil,
+              environment["PIKADEX_TEST_SIMULATOR_UDID"] == environment["SIMULATOR_UDID"],
+              environment["PIKADEX_TEST_SIMULATOR_NAME"] == environment["SIMULATOR_DEVICE_NAME"] else {
+            XCTFail("The widget test did not receive a complete isolated profile authorization.")
+            throw TestEnvironmentError.missingProfileAuthorization
+        }
+    }
+
+    private func applicationEnvironment(includeInitializationToken: Bool) throws -> [String: String] {
+        let environment = ProcessInfo.processInfo.environment
+        guard let simulatorIdentifier = environment["SIMULATOR_UDID"],
+              let simulatorName = environment["SIMULATOR_DEVICE_NAME"],
+              simulatorIdentifier == environment["PIKADEX_TEST_SIMULATOR_UDID"],
+              simulatorName == environment["PIKADEX_TEST_SIMULATOR_NAME"] else {
+            XCTFail("The widget test is missing its disposable simulator identity.")
+            throw TestEnvironmentError.missingProfileAuthorization
+        }
+
+        var appEnvironment = [
+            "PIKADEX_TEST_PROFILE": "isolated",
+            "PIKADEX_TEST_SIMULATOR_UDID": simulatorIdentifier,
+            "PIKADEX_TEST_SIMULATOR_NAME": simulatorName,
+            "SIMULATOR_UDID": simulatorIdentifier,
+            "SIMULATOR_DEVICE_NAME": simulatorName
+        ]
+        guard let token = environment["PIKADEX_TEST_PROFILE_TOKEN"],
+              UUID(uuidString: token) != nil else {
+            XCTFail("The widget test is missing its initialization token.")
+            throw TestEnvironmentError.missingProfileAuthorization
+        }
+        appEnvironment["PIKADEX_TEST_PROFILE_TOKEN"] = token
+        if includeInitializationToken {
+            appEnvironment["PIKADEX_TEST_RESET_TOKEN"] = UUID().uuidString
+        }
+        return appEnvironment
+    }
+
+    private func assertTestProfileActive(in app: XCUIApplication) {
+        let marker = app.staticTexts["pokedex.appLaunchProfile.active"].firstMatch
+        XCTAssertTrue(marker.waitForExistence(timeout: 15), app.debugDescription)
+    }
+
     private func assertNoExistingWidgets(in springboard: XCUIApplication) {
         let widgets = springboard.icons.matching(
             NSPredicate(format: "identifier == %@ AND value == %@", "PikaDex", "Widget")
@@ -91,7 +172,6 @@ final class WidgetIntegrationTests: XCTestCase {
     }
 
     private func addWidget(
-        baselineTeamName: String,
         on homeScreen: XCUIElement,
         springboard: XCUIApplication
     ) -> XCUIElement {
@@ -149,9 +229,11 @@ final class WidgetIntegrationTests: XCTestCase {
             doneEditingButton.tap()
         }
 
-        let baselineTeam = springboard.staticTexts[baselineTeamName].firstMatch
-        XCTAssertTrue(baselineTeam.waitForExistence(timeout: 15), springboard.debugDescription)
-        return baselineTeam
+        let widget = springboard.icons.matching(
+            NSPredicate(format: "identifier == %@ AND value == %@", "PikaDex", "Widget")
+        ).firstMatch
+        XCTAssertTrue(widget.waitForExistence(timeout: 15), springboard.debugDescription)
+        return widget
     }
 
     private func configure(
@@ -168,14 +250,30 @@ final class WidgetIntegrationTests: XCTestCase {
         XCTAssertTrue(chooseTeamButton.waitForExistence(timeout: 10), springboard.debugDescription)
         chooseTeamButton.tap()
 
-        let selectedTeamOption = springboard.staticTexts[teamName].firstMatch
-        XCTAssertTrue(selectedTeamOption.waitForExistence(timeout: 10), springboard.debugDescription)
-        selectedTeamOption.tap()
-
-        let cancelTeamPicker = springboard.buttons["Cancel"].firstMatch
-        if cancelTeamPicker.waitForExistence(timeout: 1) {
-            cancelTeamPicker.tap()
+        let selectedTeamCells = springboard.tables.cells
+            .containing(.staticText, identifier: teamName)
+        let selectedTeamCell = selectedTeamCells.firstMatch
+        let selectedTeamCellIsReady = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND hittable == true AND enabled == true"),
+            object: selectedTeamCell
+        )
+        guard XCTWaiter.wait(for: [selectedTeamCellIsReady], timeout: 10) == .completed else {
+            XCTFail(
+                "The selected team cell did not become enabled and hittable within 10 seconds.",
+                file: #filePath,
+                line: #line
+            )
+            return widget
         }
+        guard selectedTeamCells.count == 1 else {
+            XCTFail(
+                "Expected exactly one selectable cell for team \(teamName).",
+                file: #filePath,
+                line: #line
+            )
+            return widget
+        }
+        selectedTeamCell.tap()
 
         let widgetConfigurationDescription = springboard.staticTexts[
             "Shows one of your teams."
@@ -251,5 +349,10 @@ final class WidgetIntegrationTests: XCTestCase {
         XCTAssertTrue(teamsButton.waitForExistence(timeout: 10), app.debugDescription)
         teamsButton.tap()
         XCTAssertTrue(app.navigationBars["Teams"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts[teamName].waitForExistence(timeout: 10), app.debugDescription)
+    }
+
+    private enum TestEnvironmentError: Error {
+        case missingProfileAuthorization
     }
 }
