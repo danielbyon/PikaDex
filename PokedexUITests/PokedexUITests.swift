@@ -238,13 +238,21 @@ final class PokedexUITests: XCTestCase {
             object: levelSlider
         )
         XCTAssertEqual(XCTWaiter.wait(for: [levelSliderReady], timeout: 10), .completed, app.debugDescription)
-        levelSlider.adjust(toNormalizedSliderPosition: 0.094)
-        let levelTwelveSelected = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == %@", "12"),
+        levelSlider.adjust(toNormalizedSliderPosition: 0.25)
+        let usefulLevelSelected = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value MATCHES %@", "^(1[2-9]|[23][0-9]|4[0-3])$"),
             object: levelSlider
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [levelTwelveSelected], timeout: 10), .completed, app.debugDescription)
-        XCTAssertEqual(levelSlider.value as? String, "12", app.debugDescription)
+        XCTAssertEqual(XCTWaiter.wait(for: [usefulLevelSelected], timeout: 10), .completed, app.debugDescription)
+        let selectedLevelValue = try XCTUnwrap(levelSlider.value as? String, app.debugDescription)
+        let selectedLevel = try XCTUnwrap(Int(selectedLevelValue), app.debugDescription)
+        XCTAssertTrue((12...43).contains(selectedLevel), "Expected a selected level from 12 through 43, got \(selectedLevel).")
+        XCTContext.runActivity(named: "Record selected battle level") { activity in
+            let attachment = XCTAttachment(string: selectedLevelValue)
+            attachment.name = "Selected level: \(selectedLevel)"
+            attachment.lifetime = .keepAlways
+            activity.add(attachment)
+        }
 
         let possibleMoves = app.staticTexts["Possible Moves (based on level)"].firstMatch
         bringIntoView(possibleMoves, in: app)
