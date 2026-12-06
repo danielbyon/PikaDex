@@ -102,7 +102,6 @@ jobs:
           Scripts.tests.test_catalog_cache
           Scripts.tests.test_ci_catalog_verification
           Scripts.tests.test_generated_database_selection
-          Scripts.tests.test_widget_integration_script
           Scripts.tests.test_disposable_simulator
 
       - name: Prepare catalog cache fingerprint

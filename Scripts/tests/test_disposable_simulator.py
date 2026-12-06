@@ -191,7 +191,7 @@ class DisposableSimulatorLifecycleTests(unittest.TestCase):
 
         create = next(call for call in self.simulator_state["calls"] if call[:1] == ["create"])
         self.assertEqual(create[2:], [DEVICE_TYPE, RUNTIME])
-        self.assertTrue(create[1].startswith("PikaDex Widget Integration Disposable "))
+        self.assertTrue(create[1].startswith("PikaDex Test Disposable "))
         self.assertEqual(self.runner.simulator_destination, f"platform=iOS Simulator,id={TEMPLATE_IDENTIFIER}")
         self.assertEqual(self.runner.ui_simulator_destination, f"platform=iOS Simulator,id={DISPOSABLE_IDENTIFIER}")
         self.assertEqual(self.runner.ui_simulator_info["deviceTypeIdentifier"], DEVICE_TYPE)

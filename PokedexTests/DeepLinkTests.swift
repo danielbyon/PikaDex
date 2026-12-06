@@ -1,4 +1,5 @@
 import XCTest
+import PokedexCore
 
 @testable import PikaDex
 
@@ -67,5 +68,62 @@ final class DeepLinkTests: XCTestCase {
 
         XCTAssertEqual(pokemon.pokemon, "")
         XCTAssertEqual(team.teamID, "")
+    }
+
+    func testPokemonDeepLinkSelectsGameAndOpensPokemonSection() throws {
+        let url = try XCTUnwrap(URL(string: "pikadex://pokemon/Pikachu?game=shield"))
+        var events: [String] = []
+
+        AppURLHandler.handle(
+            url,
+            selectGame: { events.append("game:\($0.rawValue)") },
+            openPokemon: { events.append("pokemon") },
+            openTeams: { events.append("teams") }
+        )
+
+        XCTAssertEqual(events, ["game:shield", "pokemon"])
+    }
+
+    func testTeamDeepLinkSelectsGameAndOpensTeamsSection() throws {
+        let url = try XCTUnwrap(URL(string: "pikadex://teams/00000000-0000-0000-0000-000000000021?game=shield"))
+        var events: [String] = []
+
+        AppURLHandler.handle(
+            url,
+            selectGame: { events.append("game:\($0.rawValue)") },
+            openPokemon: { events.append("pokemon") },
+            openTeams: { events.append("teams") }
+        )
+
+        XCTAssertEqual(events, ["game:shield", "teams"])
+    }
+
+    func testUnsupportedAndInvalidDeepLinksPreserveCurrentBehavior() throws {
+        var selectedGames: [Game] = []
+        var destinations: [String] = []
+        let unsupportedHost = try XCTUnwrap(URL(string: "pikadex://settings/account?game=shield"))
+
+        AppURLHandler.handle(
+            unsupportedHost,
+            selectGame: { selectedGames.append($0) },
+            openPokemon: { destinations.append("pokemon") },
+            openTeams: { destinations.append("teams") }
+        )
+
+        XCTAssertEqual(selectedGames, [.shield])
+        XCTAssertTrue(destinations.isEmpty)
+
+        selectedGames.removeAll()
+        let unsupportedScheme = try XCTUnwrap(URL(string: "https://teams?game=violet"))
+
+        AppURLHandler.handle(
+            unsupportedScheme,
+            selectGame: { selectedGames.append($0) },
+            openPokemon: { destinations.append("pokemon") },
+            openTeams: { destinations.append("teams") }
+        )
+
+        XCTAssertTrue(selectedGames.isEmpty)
+        XCTAssertTrue(destinations.isEmpty)
     }
 }

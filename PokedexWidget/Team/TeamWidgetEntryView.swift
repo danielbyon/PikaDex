@@ -11,39 +11,41 @@ import SwiftUI
 import PokedexUI
 
 struct TeamWidgetEntryView : View {
-    var entry: TeamProvider.Entry
+    var entry: TeamEntry
 
     var body: some View {
-        if let teamName = entry.teamName {
-            VStack(alignment: .leading) {
-                Text(teamName)
-                    .monospacedHeadline()
-                Spacer()
-                LazyVGrid(columns: [.init(), .init()], alignment: .leading, spacing: 4.0) {
-                    ForEach(0..<entry.teamMemberSpriteNames.count, id: \.self) { i in
-                        HStack {
-                            Sprite(entry.teamMemberSpriteNames[i], bundle: .resources, width: 32.0)
-                            Text(entry.teamMemberNames[i])
-                                .monospacedCaption()
-                            Spacer()
+        Group {
+            if let teamName = entry.teamName {
+                VStack(alignment: .leading) {
+                    Text(teamName)
+                        .monospacedHeadline()
+                    Spacer()
+                    LazyVGrid(columns: [.init(), .init()], alignment: .leading, spacing: 4.0) {
+                        ForEach(0..<entry.teamMemberSpriteNames.count, id: \.self) { i in
+                            HStack {
+                                Sprite(entry.teamMemberSpriteNames[i], bundle: .resources, width: 32.0)
+                                Text(entry.teamMemberNames[i])
+                                    .monospacedCaption()
+                                Spacer()
+                            }
+                            .contentShape(Rectangle())
+//                            .background(
+//                                ContainerRelativeShape()
+//                                    .stroke(Color(AppConstants.tintColor), style: StrokeStyle(lineWidth: 1)))
                         }
-                        .contentShape(Rectangle())
-//                        .background(
-//                            ContainerRelativeShape()
-//                                .stroke(Color(AppConstants.tintColor), style: StrokeStyle(lineWidth: 1)))
                     }
+                    .padding(4)
+                    .background(ContainerRelativeShape()
+                                    .fill(Color(UIColor.systemGray6)))
                 }
-                .padding(4)
-                .background(ContainerRelativeShape()
-                                .fill(Color(UIColor.systemGray6)))
-            }
-            .padding()
-            .edgesIgnoringSafeArea(.all)
-            .widgetURL(URL(teamID: entry.teamID, game: entry.game))
-        } else {
-            Text("No team selected")
                 .padding()
+                .edgesIgnoringSafeArea(.all)
+            } else {
+                Text("No team selected")
+                    .padding()
+            }
         }
+        .widgetURL(entry.widgetURL)
     }
 }
 

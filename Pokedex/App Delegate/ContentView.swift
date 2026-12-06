@@ -441,26 +441,43 @@ struct ContentView: View {
     }
 
     private func handleURL(_ url: URL) {
+        AppURLHandler.handle(
+            url,
+            selectGame: { settings.currentGame = $0 },
+            openPokemon: { navigationStore.path = .init([Route.tab(.pokemon)]) },
+            openTeams: { navigationStore.path = .init([Route.tab(.teams)]) }
+        )
+    }
+
+}
+
+/// Applies the game and section changes used when the app opens a URL.
+enum AppURLHandler {
+
+    static func handle(
+        _ url: URL,
+        selectGame: (Game) -> Void,
+        openPokemon: () -> Void,
+        openTeams: () -> Void
+    ) {
         guard url.isDeepLink else {
             debugPrint("Unsupported URL: \(url)")
             return
         }
 
         if let game = url.game {
-            settings.currentGame = game
+            selectGame(game)
         }
 
         switch url.supportedHost {
         case .pokemon:
-            navigationStore.path = .init([Route.tab(.pokemon)])
+            openPokemon()
         case .teams:
-            navigationStore.path = .init([Route.tab(.teams)])
+            openTeams()
         default:
             debugPrint("Unsupported host: \(url)")
-            break
         }
     }
-
 }
 
 /// Reports root state while leaving its navigation and presentation models owned by SwiftUI.

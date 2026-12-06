@@ -46,12 +46,15 @@ struct TeamProvider: IntentTimelineProvider {
     }
 
     func getTimeline(for configuration: TeamConfigurationIntent, in context: Context, completion: @escaping (Timeline<TeamEntry>) -> ()) {
-        let entry = entryResolver.configuredEntry(
+        completion(makeTimeline(for: configuration))
+    }
+
+    /// Builds the single entry and refresh policy used for a configuration.
+    func makeTimeline(for configuration: TeamConfigurationIntent) -> Timeline<TeamEntry> {
+        entryResolver.timeline(
             gameRawValue: configuration.team?.game,
             teamIdentifier: configuration.team?.identifier
         )
-        let timeline = Timeline(entries: [entry], policy: .never)
-        completion(timeline)
     }
 
     private static func loadPersistedCurrentGame() -> Game {

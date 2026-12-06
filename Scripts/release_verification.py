@@ -51,7 +51,6 @@ PYTHON_REGRESSION_TEST_MODULES = (
     "Scripts.tests.test_catalog_cache",
     "Scripts.tests.test_ci_catalog_verification",
     "Scripts.tests.test_generated_database_selection",
-    "Scripts.tests.test_widget_integration_script",
     "Scripts.tests.test_disposable_simulator",
 )
 
@@ -1715,7 +1714,7 @@ class VerificationRunner:
         )):
             raise GateFailure("Resolved catalog simulator is missing the runtime or device type", 2, "simulator_identity")
 
-        name = f"PikaDex Widget Integration Disposable {uuid.uuid4()}"
+        name = f"PikaDex Test Disposable {uuid.uuid4()}"
         preexisting_devices = self._simulator_inventory_identities(self._simulator_inventory(log))
         if any(identity["name"] == name for identity in preexisting_devices):
             raise GateFailure("Disposable simulator name already exists before creation", 2, "simulator_identity")
@@ -1780,8 +1779,6 @@ class VerificationRunner:
             ("PIKADEX_TEST_PROFILE_TOKEN", owner_token),
             ("PIKADEX_TEST_SIMULATOR_UDID", identifier),
             ("PIKADEX_TEST_SIMULATOR_NAME", name),
-            ("PIKADEX_WIDGET_TEST_SIMULATOR_UDID", identifier),
-            ("PIKADEX_WIDGET_TEST_SIMULATOR_NAME", name),
         ):
             self._run_simulator_command(["spawn", identifier, "launchctl", "setenv", key, value], log)
             observed = self._run_simulator_command(["spawn", identifier, "launchctl", "getenv", key], log).strip()
@@ -2290,8 +2287,6 @@ class VerificationRunner:
                 "PIKADEX_TEST_PROFILE_TOKEN": token,
                 "PIKADEX_TEST_SIMULATOR_UDID": simulator["identifier"],
                 "PIKADEX_TEST_SIMULATOR_NAME": simulator["name"],
-                "PIKADEX_WIDGET_TEST_SIMULATOR_UDID": simulator["identifier"],
-                "PIKADEX_WIDGET_TEST_SIMULATOR_NAME": simulator["name"],
             }
         )
         return test_environment

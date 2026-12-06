@@ -1,5 +1,6 @@
 import Foundation
 import PokedexCore
+import WidgetKit
 
 /// Builds immutable widget entries from saved teams and the persisted game.
 ///
@@ -38,6 +39,22 @@ struct TeamEntryResolver: Sendable {
 
         let firstTeam = storage.loadTeams(forGame: currentGame)?.first
         return TeamEntry(date: date ?? Date(), team: firstTeam, game: nil)
+    }
+
+    /// Builds the single-entry timeline used by the widget provider.
+    func timeline(
+        gameRawValue: String?,
+        teamIdentifier: String?,
+        date: Date? = nil
+    ) -> Timeline<TeamEntry> {
+        Timeline(
+            entries: [configuredEntry(
+                gameRawValue: gameRawValue,
+                teamIdentifier: teamIdentifier,
+                date: date
+            )],
+            policy: .never
+        )
     }
 
     /// Decodes the saved game value, using Sword when it is missing or invalid.
