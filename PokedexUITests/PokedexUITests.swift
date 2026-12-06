@@ -308,6 +308,15 @@ final class PokedexUITests: XCTestCase {
             return
         }
 
+        recordAdjustment(
+            "Observed isolated initial level: \(initialLevel); required initial level: 100.",
+            number: 0
+        )
+        guard initialLevel == 100 else {
+            XCTFail("The isolated Battle Assistant slider must start at level 100 before adjustment; observed \(initialLevel).\n\(app.debugDescription)")
+            return
+        }
+
         // Later positions use observed levels to bracket the target instead of guessed slider geometry.
         var observations: [(position: Double, level: Int)] = [
             (position: Double(initialLevel - 1) / 99, level: initialLevel)

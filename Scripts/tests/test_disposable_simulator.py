@@ -81,6 +81,12 @@ class SimulatorDestinationTests(unittest.TestCase):
             TEMPLATE_IDENTIFIER,
         )
 
+        inventory["devices"][RUNTIME][0]["isAvailable"] = False
+        with self.assertRaisesRegex(verification.VerificationError, "resolved to 0 available devices"):
+            verification.resolve_simulator_descriptor(
+                "platform=iOS Simulator,name=iPhone 17,OS=27.0", inventory
+            )
+
 
 class DisposableSimulatorLifecycleTests(unittest.TestCase):
     def setUp(self):
@@ -123,8 +129,13 @@ class DisposableSimulatorLifecycleTests(unittest.TestCase):
     def _fake_simulator_command(self, command, **kwargs):
         args = command[2:]
         self.simulator_state["calls"].append(args)
-        if args[:2] == ["create", "PikaDex User Journey Disposable"]:
-            raise AssertionError("simctl create arguments were not passed as separate values")
+        if args[:1] == ["create"] and (
+            len(args) != 4
+            or not args[1].startswith("PikaDex Test Disposable ")
+            or args[2] != DEVICE_TYPE
+            or args[3] != RUNTIME
+        ):
+            raise AssertionError("simctl create arguments do not match the expected separate values")
         if args[:1] == ["create"]:
             mode = self.simulator_state.get("createMode")
             if mode == "no_device_failure":
@@ -431,7 +442,36 @@ class DisposableSimulatorLifecycleTests(unittest.TestCase):
     def test_cleanup_refuses_a_device_that_conflicts_with_deleted_evidence(self):
         self._provision()
         record = json.loads(self.runner.ui_simulator_owner_path.read_text(encoding="utf-8"))
+        original_state = record["state"]
+        original_identifier = record["deviceIdentifier"]
         record["state"] = "deleted"
+        self.runner.ui_simulator_owner_path.write_text(json.dumps(record) + "\n", encoding="utf-8")
+
+        with patch.object(verification.subprocess, "run", side_effect=self._fake_simulator_command):
+            with self.assertRaisesRegex(verification.VerificationError, "does not match this verifier run"):
+                self.runner._cleanup_disposable_ui_simulator(self.log)
+
+        record["state"] = original_state
+        record["deviceIdentifier"] = TEMPLATE_IDENTIFIER
+        record["device"]["identifier"] = TEMPLATE_IDENTIFIER
+        self.runner.ui_simulator_owner_path.write_text(json.dumps(record) + "\n", encoding="utf-8")
+
+        with patch.object(verification.subprocess, "run", side_effect=self._fake_simulator_command):
+            with self.assertRaisesRegex(verification.VerificationError, "does not match this verifier run"):
+                self.runner._cleanup_disposable_ui_simulator(self.log)
+
+        self.assertIsNotNone(self.simulator_state["device"])
+        self.assertFalse(any(call[:1] == ["delete"] for call in self.simulator_state["calls"]))
+
+        record["state"] = "deleted"
+        record["deviceIdentifier"] = original_identifier
+        record["device"]["identifier"] = original_identifier
+        self.runner._write_ui_simulator_ownership(record)
+        self.assertIsNotNone(self.simulator_state["device"])
+        self.assertFalse(any(call[:1] == ["delete"] for call in self.simulator_state["calls"]))
+
+        record["deviceIdentifier"] = DISPOSABLE_IDENTIFIER
+        record["device"]["identifier"] = DISPOSABLE_IDENTIFIER
         self.runner._write_ui_simulator_ownership(record)
 
         with patch.object(verification.subprocess, "run", side_effect=self._fake_simulator_command):

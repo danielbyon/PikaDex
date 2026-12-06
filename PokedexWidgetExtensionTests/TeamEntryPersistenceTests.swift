@@ -1,7 +1,10 @@
+import Dependencies
 import Foundation
+import Intents
 import XCTest
 
 @testable import PokedexCore
+@testable import PikaDex
 
 /// Checks widget entries built from isolated, persisted team data.
 final class TeamEntryPersistenceTests: XCTestCase {
@@ -22,17 +25,18 @@ final class TeamEntryPersistenceTests: XCTestCase {
             identifier: "00000000-0000-0000-0000-000000000122",
             pokemon: "Eevee"
         )
-        AppGroupTeamStorage(suiteName: suiteName).saveTeams([selectedTeam], forGame: .shield)
-        AppGroupTeamStorage(suiteName: suiteName).saveTeams([otherGameTeam], forGame: .sword)
+        let persistedStorage = AppGroupTeamStorage(suiteName: suiteName)
+        persistedStorage.saveTeams([selectedTeam], forGame: .shield)
+        persistedStorage.saveTeams([otherGameTeam], forGame: .sword)
 
-        let timeline = TeamEntryResolver(
-            storage: AppGroupTeamStorage(suiteName: suiteName),
-            loadCurrentGame: { .sword }
-        ).timeline(
-            gameRawValue: Game.shield.rawValue,
-            teamIdentifier: selectedTeam.internalID.uuidString,
-            date: fixedDate
-        )
+        let configuration = TeamConfigurationIntent()
+        configuration.team = DynamicTeam(identifier: selectedTeam.internalID.uuidString, display: selectedTeam.name)
+        configuration.team?.game = Game.shield.rawValue
+        let timeline = withDependencies {
+            $0.teamStorage = AppGroupTeamStorage(suiteName: suiteName)
+        } operation: {
+            TeamProvider(loadCurrentGame: { .sword }).makeTimeline(for: configuration)
+        }
         let entry = try XCTUnwrap(timeline.entries.first)
 
         XCTAssertEqual(timeline.entries.count, 1)
@@ -60,11 +64,12 @@ final class TeamEntryPersistenceTests: XCTestCase {
         )
         AppGroupTeamStorage(suiteName: suiteName).saveTeams([currentGameTeam], forGame: .shield)
 
-        let resolver = TeamEntryResolver(
-            storage: AppGroupTeamStorage(suiteName: suiteName),
-            loadCurrentGame: { .shield }
-        )
-        let timeline = resolver.timeline(gameRawValue: nil, teamIdentifier: nil, date: fixedDate)
+        let configuration = TeamConfigurationIntent()
+        let timeline = withDependencies {
+            $0.teamStorage = AppGroupTeamStorage(suiteName: suiteName)
+        } operation: {
+            TeamProvider(loadCurrentGame: { .shield }).makeTimeline(for: configuration)
+        }
         let entry = try XCTUnwrap(timeline.entries.first)
 
         XCTAssertEqual(timeline.entries.count, 1)
@@ -79,7 +84,11 @@ final class TeamEntryPersistenceTests: XCTestCase {
         )
 
         AppGroupTeamStorage(suiteName: suiteName).saveTeams([], forGame: .shield)
-        let emptyTimeline = resolver.timeline(gameRawValue: nil, teamIdentifier: nil, date: fixedDate)
+        let emptyTimeline = withDependencies {
+            $0.teamStorage = AppGroupTeamStorage(suiteName: suiteName)
+        } operation: {
+            TeamProvider(loadCurrentGame: { .shield }).makeTimeline(for: configuration)
+        }
         let emptyEntry = try XCTUnwrap(emptyTimeline.entries.first)
 
         XCTAssertEqual(emptyTimeline.entries.count, 1)
@@ -87,8 +96,6 @@ final class TeamEntryPersistenceTests: XCTestCase {
         XCTAssertNil(emptyEntry.teamName)
         XCTAssertNil(emptyEntry.widgetURL)
     }
-
-    private var fixedDate: Date { Date(timeIntervalSince1970: 456) }
 
     private func makeTeam(name: String, identifier: String, pokemon: String) -> Team {
         var member = Team.stub1.members[0]

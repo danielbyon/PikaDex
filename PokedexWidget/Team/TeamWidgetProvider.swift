@@ -13,6 +13,11 @@ import WidgetKit
 import Intents
 import PokedexCore
 
+#if WIDGET_INTENT_HANDLER_TESTS
+// Hosted tests use the intent types generated in the app target.
+@testable import PikaDex
+#endif
+
 struct TeamProvider: IntentTimelineProvider {
 
     @Dependency(\.teamStorage) var storage

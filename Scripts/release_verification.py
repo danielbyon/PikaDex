@@ -1543,6 +1543,8 @@ class VerificationRunner:
             not isinstance(manifest_record, dict)
             or manifest_record.get("path") != str(path.relative_to(self.evidence))
             or manifest_record.get("ownerToken") != record.get("ownerToken")
+            or manifest_record.get("state") != record.get("state")
+            or manifest_record.get("deviceIdentifier") != record.get("deviceIdentifier")
             or self.ui_simulator_owner_token != record.get("ownerToken")
             or record.get("verificationRoot") != str(self.root)
         ):

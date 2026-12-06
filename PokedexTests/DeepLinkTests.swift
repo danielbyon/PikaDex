@@ -99,31 +99,31 @@ final class DeepLinkTests: XCTestCase {
     }
 
     func testUnsupportedAndInvalidDeepLinksPreserveCurrentBehavior() throws {
-        var selectedGames: [Game] = []
-        var destinations: [String] = []
-        let unsupportedHost = try XCTUnwrap(URL(string: "pikadex://settings/account?game=shield"))
+        let cases: [(input: String, expectedGame: Game, expectedEvents: [String])] = [
+            ("pikadex://pokemon/Pikachu?game=not-a-game", .sword, ["pokemon"]),
+            ("pikadex://teams/00000000-0000-0000-0000-000000000021?game=not-a-game", .sword, ["teams"]),
+            ("pikadex://teams/00000000-0000-0000-0000-000000000021?game=", .sword, ["teams"]),
+            ("https://teams?game=violet", .sword, []),
+            ("pikadex://settings/account?game=shield", .shield, ["game:shield"])
+        ]
 
-        AppURLHandler.handle(
-            unsupportedHost,
-            selectGame: { selectedGames.append($0) },
-            openPokemon: { destinations.append("pokemon") },
-            openTeams: { destinations.append("teams") }
-        )
+        for testCase in cases {
+            var selectedGame = Game.sword
+            var events: [String] = []
+            let url = try XCTUnwrap(URL(string: testCase.input))
 
-        XCTAssertEqual(selectedGames, [.shield])
-        XCTAssertTrue(destinations.isEmpty)
+            AppURLHandler.handle(
+                url,
+                selectGame: {
+                    selectedGame = $0
+                    events.append("game:\($0.rawValue)")
+                },
+                openPokemon: { events.append("pokemon") },
+                openTeams: { events.append("teams") }
+            )
 
-        selectedGames.removeAll()
-        let unsupportedScheme = try XCTUnwrap(URL(string: "https://teams?game=violet"))
-
-        AppURLHandler.handle(
-            unsupportedScheme,
-            selectGame: { selectedGames.append($0) },
-            openPokemon: { destinations.append("pokemon") },
-            openTeams: { destinations.append("teams") }
-        )
-
-        XCTAssertTrue(selectedGames.isEmpty)
-        XCTAssertTrue(destinations.isEmpty)
+            XCTAssertEqual(selectedGame, testCase.expectedGame, testCase.input)
+            XCTAssertEqual(events, testCase.expectedEvents, testCase.input)
+        }
     }
 }
