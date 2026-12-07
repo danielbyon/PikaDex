@@ -229,55 +229,42 @@ final class PokedexUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Move Type Recommendations"].waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.staticTexts["GROUND"].waitForExistence(timeout: 10), app.debugDescription)
 
-        let sliderSelectionDeadline = ProcessInfo.processInfo.systemUptime + 10
-        let levelSliders = app.sliders
-        let levelSlider = levelSliders.firstMatch
-        guard levelSlider.waitForExistence(
-            timeout: max(0, sliderSelectionDeadline - ProcessInfo.processInfo.systemUptime)
-        ), ProcessInfo.processInfo.systemUptime <= sliderSelectionDeadline else {
-            XCTFail("The battle level slider did not appear within 10 seconds.\n\(app.debugDescription)")
-            return
-        }
-        guard levelSliders.count == 1 else {
-            XCTFail("Expected one battle level slider, found \(levelSliders.count).\n\(app.debugDescription)")
-            return
-        }
-        guard ProcessInfo.processInfo.systemUptime <= sliderSelectionDeadline else {
-            XCTFail("The battle level slider was not unique within the 10-second selection deadline.\n\(app.debugDescription)")
-            return
-        }
-        let levelSliderReady = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == true AND enabled == true AND hittable == true"),
-            object: levelSlider
-        )
-        let readinessResult = XCTWaiter.wait(
-            for: [levelSliderReady],
-            timeout: max(0, sliderSelectionDeadline - ProcessInfo.processInfo.systemUptime)
-        )
-        guard readinessResult == .completed,
-              ProcessInfo.processInfo.systemUptime <= sliderSelectionDeadline else {
-            XCTFail("The unique battle level slider did not become enabled and hittable within 10 seconds.\n\(app.debugDescription)")
-            return
-        }
-
         let usefulLevelRange = 12...43
         let targetLevel = 27.5
-        let interactionDeadline = sliderSelectionDeadline
+        let sliderReadinessBudget: TimeInterval = 10
+        // Three calls at the observed 3.315 seconds take just under ten seconds, leaving ten seconds for accessibility queries and a bounded value-change wait.
+        let sliderInteractionBudget: TimeInterval = 20
+        var diagnosticRecords: [String] = []
+
+        func retainDiagnostics() {
+            guard !diagnosticRecords.isEmpty else { return }
+            XCTContext.runActivity(named: "Battle level selection diagnostics") { activity in
+                let attachment = XCTAttachment(string: diagnosticRecords.joined(separator: "\n\n"))
+                attachment.name = "Battle level selection diagnostics"
+                attachment.lifetime = .keepAlways
+                activity.add(attachment)
+            }
+        }
+
+        func failReadiness(_ reason: String, startedAt: TimeInterval) {
+            let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
+            diagnosticRecords.append(
+                "Slider readiness failed after \(String(format: "%.3f", elapsed)) seconds.\nReason: \(reason)"
+            )
+            retainDiagnostics()
+            XCTFail(reason)
+        }
+
+        func parsedLevel(_ value: String?) -> Int? {
+            guard let value, let level = Int(value), (1...100).contains(level) else { return nil }
+            return level
+        }
 
         func distanceFromUsefulRange(_ level: Int) -> Int {
             if usefulLevelRange.contains(level) { return 0 }
             return level < usefulLevelRange.lowerBound
                 ? usefulLevelRange.lowerBound - level
                 : level - usefulLevelRange.upperBound
-        }
-
-        func recordAdjustment(_ details: String, number: Int) {
-            XCTContext.runActivity(named: "Record battle level adjustment \(number)") { activity in
-                let attachment = XCTAttachment(string: details)
-                attachment.name = "Battle level adjustment \(number)"
-                attachment.lifetime = .keepAlways
-                activity.add(attachment)
-            }
         }
 
         func positionBracketedByObservedLevels(
@@ -297,32 +284,113 @@ final class PokedexUITests: XCTestCase {
             return nil
         }
 
-        guard let initialLevelValue = levelSlider.value as? String,
-              let initialLevel = Int(initialLevelValue),
-              (1...100).contains(initialLevel) else {
-            recordAdjustment(
-                "Initial slider value was missing, malformed, or outside 1...100: \(String(describing: levelSlider.value))",
-                number: 0
-            )
-            XCTFail("Expected the battle level slider to expose an integer value from 1 through 100.\n\(app.debugDescription)")
-            return
+        func requestedPosition(
+            forAdjustment adjustmentNumber: Int,
+            currentLevel: Int,
+            observations: [(position: Double, level: Int)]
+        ) -> Double? {
+            if adjustmentNumber == 1 { return 0.25 }
+            if let bracketedPosition = positionBracketedByObservedLevels(in: observations) {
+                return bracketedPosition
+            }
+            if currentLevel > usefulLevelRange.upperBound { return 0.0 }
+            if currentLevel < usefulLevelRange.lowerBound { return 1.0 }
+            return nil
         }
 
-        recordAdjustment(
-            "Observed isolated initial level: \(initialLevel); required initial level: 100.",
-            number: 0
+        let recordedFollowUpPosition = requestedPosition(
+            forAdjustment: 2,
+            currentLevel: 68,
+            observations: [
+                (position: 1.0, level: 100),
+                (position: 0.25, level: 68)
+            ]
+        )
+        guard let recordedFollowUpPosition else {
+            XCTFail("The level adjustment strategy could not derive a follow-up position after observed progress.")
+            return
+        }
+        XCTAssertEqual(recordedFollowUpPosition, 0.0, accuracy: 0.000_001)
+        diagnosticRecords.append(
+            "Follow-up strategy check: observed levels 100 at position 1.0 and 68 at 0.25; next position was \(recordedFollowUpPosition)."
+        )
+
+        let readinessStartedAt = ProcessInfo.processInfo.systemUptime
+        let readinessDeadline = readinessStartedAt + sliderReadinessBudget
+        let levelSliders = app.sliders
+        let levelSlider = levelSliders.firstMatch
+        guard levelSlider.waitForExistence(
+            timeout: max(0, readinessDeadline - ProcessInfo.processInfo.systemUptime)
+        ) else {
+            failReadiness("The battle level slider did not appear within the readiness budget.", startedAt: readinessStartedAt)
+            return
+        }
+        guard ProcessInfo.processInfo.systemUptime <= readinessDeadline else {
+            failReadiness("The battle level slider appeared after the readiness budget expired.", startedAt: readinessStartedAt)
+            return
+        }
+        let sliderCount = levelSliders.count
+        guard sliderCount == 1 else {
+            failReadiness("Expected one battle level slider, found \(sliderCount).", startedAt: readinessStartedAt)
+            return
+        }
+        guard ProcessInfo.processInfo.systemUptime <= readinessDeadline else {
+            failReadiness("The slider uniqueness check exceeded the readiness budget.", startedAt: readinessStartedAt)
+            return
+        }
+        let levelSliderReady = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND enabled == true AND hittable == true"),
+            object: levelSlider
+        )
+        let readinessWaitStartedAt = ProcessInfo.processInfo.systemUptime
+        let readinessResult = XCTWaiter.wait(
+            for: [levelSliderReady],
+            timeout: max(0, readinessDeadline - readinessWaitStartedAt)
+        )
+        let readinessWaitDuration = ProcessInfo.processInfo.systemUptime - readinessWaitStartedAt
+        guard readinessResult == .completed else {
+            failReadiness("The unique slider did not become enabled and hittable within the readiness budget.", startedAt: readinessStartedAt)
+            return
+        }
+        guard ProcessInfo.processInfo.systemUptime <= readinessDeadline else {
+            failReadiness("The slider readiness predicate completed after the readiness budget expired.", startedAt: readinessStartedAt)
+            return
+        }
+        let initialLevelValue = levelSlider.value as? String
+        let readinessDuration = ProcessInfo.processInfo.systemUptime - readinessStartedAt
+        guard ProcessInfo.processInfo.systemUptime <= readinessDeadline else {
+            failReadiness("Slider state checks exceeded the readiness budget.", startedAt: readinessStartedAt)
+            return
+        }
+        guard let initialLevel = parsedLevel(initialLevelValue) else {
+            failReadiness(
+                "The slider exposed a missing, malformed, or out-of-range initial level value: \(initialLevelValue ?? "<missing or non-string>").",
+                startedAt: readinessStartedAt
+            )
+            return
+        }
+        diagnosticRecords.append(
+            "Slider readiness duration: \(String(format: "%.3f", readinessDuration)) seconds (budget \(sliderReadinessBudget)).\nReadiness wait duration: \(String(format: "%.3f", readinessWaitDuration)) seconds; result: \(readinessResult).\nThe readiness predicate confirmed existence, enabled state, and hittability.\nInitial observed level: \(initialLevel)."
         )
         guard initialLevel == 100 else {
-            XCTFail("The isolated Battle Assistant slider must start at level 100 before adjustment; observed \(initialLevel).\n\(app.debugDescription)")
+            failReadiness(
+                "The isolated Battle Assistant slider must start at level 100; observed \(initialLevel).",
+                startedAt: readinessStartedAt
+            )
             return
         }
 
-        // Later positions use observed levels to bracket the target instead of guessed slider geometry.
+        // Later positions interpolate observed levels, then use the track end in the direction of the target when observations do not bracket it.
+        let interactionStartedAt = ProcessInfo.processInfo.systemUptime
+        let interactionDeadline = interactionStartedAt + sliderInteractionBudget
+
         var observations: [(position: Double, level: Int)] = [
             (position: Double(initialLevel - 1) / 99, level: initialLevel)
         ]
         var currentLevel = initialLevel
         var selectedLevel: Int?
+        var actualAdjustmentCount = 0
+        var interactionFailure: String?
 
         for adjustmentNumber in 1...3 {
             if usefulLevelRange.contains(currentLevel) {
@@ -330,89 +398,123 @@ final class PokedexUITests: XCTestCase {
                 break
             }
 
-            let requestedPosition: Double
-            if adjustmentNumber == 1 {
-                requestedPosition = 0.25
-            } else if let bracketedPosition = positionBracketedByObservedLevels(in: observations) {
-                requestedPosition = bracketedPosition
-            } else if currentLevel > usefulLevelRange.upperBound {
-                requestedPosition = 0.0
-            } else {
-                requestedPosition = 1.0
+            guard let requestedSliderPosition = requestedPosition(
+                forAdjustment: adjustmentNumber,
+                currentLevel: currentLevel,
+                observations: observations
+            ) else {
+                interactionFailure = "No new slider position could be derived from the observed levels."
+                break
             }
 
-            if observations.contains(where: { abs($0.position - requestedPosition) < 0.000_001 }) {
-                recordAdjustment(
-                    "Requested position \(requestedPosition) was already observed; current level was \(currentLevel).",
-                    number: adjustmentNumber
+            guard (0.0...1.0).contains(requestedSliderPosition) else {
+                interactionFailure = "No valid normalized slider position could be derived from the observed levels."
+                diagnosticRecords.append(
+                    "Adjustment \(adjustmentNumber): derived position \(requestedSliderPosition) outside 0...1."
                 )
-                XCTFail("No new slider position could be derived from the observed levels.\n\(app.debugDescription)")
-                return
+                break
             }
 
-            let remainingTime = interactionDeadline - ProcessInfo.processInfo.systemUptime
-            guard remainingTime > 0 else {
-                recordAdjustment(
-                    "No interaction time remained before requesting position \(requestedPosition); current level was \(currentLevel).",
-                    number: adjustmentNumber
+            if observations.contains(where: { abs($0.position - requestedSliderPosition) < 0.000_001 }) {
+                interactionFailure = "No new adjustment position could be derived; the requested position was already observed."
+                diagnosticRecords.append(
+                    "Adjustment \(adjustmentNumber): requested position \(requestedSliderPosition) was already observed at current level \(currentLevel)."
                 )
-                XCTFail("The battle level selection exceeded its 10-second interaction deadline.\n\(app.debugDescription)")
-                return
+                break
             }
 
+            let remainingBeforeGesture = interactionDeadline - ProcessInfo.processInfo.systemUptime
+            guard remainingBeforeGesture > 0 else {
+                interactionFailure = "The interaction deadline expired before adjustment \(adjustmentNumber)."
+                diagnosticRecords.append(
+                    "Adjustment \(adjustmentNumber) was not attempted. Requested position: \(requestedSliderPosition); current level: \(currentLevel); remaining budget: \(String(format: "%.3f", max(0, remainingBeforeGesture))) seconds."
+                )
+                break
+            }
+
+            actualAdjustmentCount += 1
             let previousLevel = currentLevel
-            let previousValue = String(previousLevel)
             let adjustmentStartedAt = ProcessInfo.processInfo.systemUptime
-            levelSlider.adjust(toNormalizedSliderPosition: requestedPosition)
+            levelSlider.adjust(toNormalizedSliderPosition: requestedSliderPosition)
             let adjustmentDuration = ProcessInfo.processInfo.systemUptime - adjustmentStartedAt
-            let remainingWait = interactionDeadline - ProcessInfo.processInfo.systemUptime
-            var valueChangeObserved = false
-            var waitResultDescription = "not awaited; adjustment consumed the remaining deadline"
-            if remainingWait > 0 {
+            let immediateReadStartedAt = ProcessInfo.processInfo.systemUptime
+            let immediateValue = levelSlider.value as? String
+            let immediateReadDuration = ProcessInfo.processInfo.systemUptime - immediateReadStartedAt
+            var resultingValue = immediateValue
+            var resultingLevel = parsedLevel(immediateValue)
+            let predicateWaitNeeded = resultingLevel == nil || resultingLevel == previousLevel
+            var predicateWaitDuration: TimeInterval = 0
+            var predicateWaitOutcome = predicateWaitNeeded
+                ? "pending; immediate value was unchanged or invalid"
+                : "not needed; immediate value changed"
+            var resultingReadDuration = immediateReadDuration
+
+            if predicateWaitNeeded {
                 let valueChanged = XCTNSPredicateExpectation(
-                    predicate: NSPredicate(format: "value != %@", previousValue),
+                    predicate: NSPredicate(
+                        format: "value MATCHES %@ AND value != %@",
+                        "^(?:0?[1-9]|[1-9][0-9]|100)$",
+                        String(previousLevel)
+                    ),
                     object: levelSlider
                 )
-                let waitResult = XCTWaiter.wait(for: [valueChanged], timeout: remainingWait)
-                valueChangeObserved = waitResult == .completed
-                waitResultDescription = String(describing: waitResult)
-            }
-            let observedValue = levelSlider.value as? String
-            let parsedLevel = observedValue.flatMap { Int($0) }
-            let afterDistance = parsedLevel.map(distanceFromUsefulRange) ?? -1
-            let details = [
-                "Requested normalized position: \(requestedPosition)",
-                "Previous level: \(previousLevel)",
-                "Adjustment call seconds: \(String(format: "%.3f", adjustmentDuration))",
-                "Observed value: \(observedValue ?? "<missing or non-string>")",
-                "Parsed level: \(parsedLevel.map { String($0) } ?? "<invalid>")",
-                "Distance before: \(distanceFromUsefulRange(previousLevel))",
-                "Distance after: \(afterDistance >= 0 ? String(afterDistance) : "<invalid>")",
-                "Value change wait: \(waitResultDescription)"
-            ].joined(separator: "\n")
-            recordAdjustment(details, number: adjustmentNumber)
-
-            guard valueChangeObserved,
-                  ProcessInfo.processInfo.systemUptime <= interactionDeadline else {
-                XCTFail("The slider value did not change within the shared 10-second interaction deadline.\n\(app.debugDescription)")
-                return
-            }
-            guard let observedValue,
-                  let nextLevel = Int(observedValue),
-                  (1...100).contains(nextLevel) else {
-                XCTFail("The slider exposed a missing, malformed, or out-of-range level value.\n\(app.debugDescription)")
-                return
-            }
-            guard nextLevel != previousLevel else {
-                XCTFail("The slider value did not change after adjustment.\n\(app.debugDescription)")
-                return
-            }
-            guard distanceFromUsefulRange(nextLevel) < distanceFromUsefulRange(previousLevel) else {
-                XCTFail("The slider adjustment did not move the selected level toward 12...43.\n\(app.debugDescription)")
-                return
+                let predicateWaitStartedAt = ProcessInfo.processInfo.systemUptime
+                let remainingForWait = interactionDeadline - ProcessInfo.processInfo.systemUptime
+                if remainingForWait > 0 {
+                    let waitResult = XCTWaiter.wait(for: [valueChanged], timeout: remainingForWait)
+                    predicateWaitDuration = ProcessInfo.processInfo.systemUptime - predicateWaitStartedAt
+                    predicateWaitOutcome = String(describing: waitResult)
+                    let resultingReadStartedAt = ProcessInfo.processInfo.systemUptime
+                    resultingValue = levelSlider.value as? String
+                    resultingLevel = parsedLevel(resultingValue)
+                    resultingReadDuration = ProcessInfo.processInfo.systemUptime - resultingReadStartedAt
+                } else {
+                    predicateWaitOutcome = "not started; interaction deadline had expired"
+                }
             }
 
-            observations.append((position: requestedPosition, level: nextLevel))
+            let resultingDistance = resultingLevel.map(distanceFromUsefulRange)
+            let remainingAfterObservation = interactionDeadline - ProcessInfo.processInfo.systemUptime
+            var observationOutcome = "accepted"
+            if resultingLevel == nil {
+                if remainingAfterObservation <= 0 {
+                    observationOutcome = "malformed or out-of-range slider value; interaction deadline exhausted before a valid value was observed"
+                    interactionFailure = "The slider exposed a missing, malformed, or out-of-range value, and the interaction deadline expired before a valid level was observed."
+                } else {
+                    observationOutcome = "malformed or out-of-range slider value after the bounded predicate wait"
+                    interactionFailure = "The slider exposed a missing, malformed, or out-of-range value after adjustment \(adjustmentNumber)."
+                }
+            } else if resultingLevel == previousLevel {
+                if remainingAfterObservation <= 0 {
+                    observationOutcome = "slider value unchanged; interaction deadline exhausted while waiting"
+                    interactionFailure = "The slider value remained unchanged and the interaction deadline expired."
+                } else {
+                    observationOutcome = "slider value unchanged after the bounded predicate wait"
+                    interactionFailure = "The slider value did not change after adjustment \(adjustmentNumber)."
+                }
+            } else if let resultingDistance,
+                      resultingDistance >= distanceFromUsefulRange(previousLevel) {
+                observationOutcome = "adjustment moved away from the target range or made no measurable progress"
+                interactionFailure = "Adjustment \(adjustmentNumber) did not move the selected level toward 12...43."
+            } else if remainingAfterObservation <= 0 {
+                observationOutcome = "progress observed after the interaction deadline"
+                interactionFailure = "The interaction deadline expired before the new level could be accepted."
+            }
+
+            diagnosticRecords.append([
+                "Adjustment \(adjustmentNumber) of at most three; actual adjustments so far: \(actualAdjustmentCount).",
+                "Requested normalized position: \(requestedSliderPosition).",
+                "Previous level: \(previousLevel); distance before: \(distanceFromUsefulRange(previousLevel)).",
+                "Gesture duration: \(String(format: "%.3f", adjustmentDuration)) seconds.",
+                "Immediate accessibility value: \(immediateValue ?? "<missing or non-string>"); read duration: \(String(format: "%.3f", immediateReadDuration)) seconds.",
+                "Predicate wait needed: \(predicateWaitNeeded); duration: \(String(format: "%.3f", predicateWaitDuration)) seconds; outcome: \(predicateWaitOutcome).",
+                "Resulting accessibility value: \(resultingValue ?? "<missing or non-string>"); resulting level: \(resultingLevel.map(String.init) ?? "<invalid>"); final read duration: \(String(format: "%.3f", resultingReadDuration)) seconds.",
+                "Distance after: \(resultingDistance.map(String.init) ?? "<invalid>"); remaining interaction budget: \(String(format: "%.3f", max(0, remainingAfterObservation))) seconds.",
+                "Outcome: \(observationOutcome)."
+            ].joined(separator: "\n"))
+
+            guard interactionFailure == nil, let nextLevel = resultingLevel else { break }
+            observations.append((position: requestedSliderPosition, level: nextLevel))
             currentLevel = nextLevel
             if usefulLevelRange.contains(nextLevel) {
                 selectedLevel = nextLevel
@@ -420,20 +522,32 @@ final class PokedexUITests: XCTestCase {
             }
         }
 
-        guard let selectedLevel else {
-            XCTFail("The slider did not select a level from 12 through 43 within three adjustments.\n\(app.debugDescription)")
+        if selectedLevel == nil, interactionFailure == nil {
+            interactionFailure = "The target range was not reached within three actual adjustment attempts; the last observed level was \(currentLevel)."
+        }
+        if let interactionFailure {
+            diagnosticRecords.append("Selection failure: \(interactionFailure)")
+            retainDiagnostics()
+            XCTFail(interactionFailure)
             return
         }
+
+        guard let selectedLevel else {
+            diagnosticRecords.append("Selection failure: no selected level was recorded.")
+            retainDiagnostics()
+            XCTFail("The target range was not selected.")
+            return
+        }
+        diagnosticRecords.append(
+            "Selected level: \(selectedLevel); interaction duration: \(String(format: "%.3f", ProcessInfo.processInfo.systemUptime - interactionStartedAt)) seconds; actual adjustments: \(actualAdjustmentCount)."
+        )
+        retainDiagnostics()
         let selectedLevelValue = String(selectedLevel)
         XCTContext.runActivity(named: "Record selected battle level") { activity in
             let attachment = XCTAttachment(string: selectedLevelValue)
             attachment.name = "Selected level: \(selectedLevel)"
             attachment.lifetime = .keepAlways
             activity.add(attachment)
-        }
-        guard ProcessInfo.processInfo.systemUptime <= interactionDeadline else {
-            XCTFail("The battle level selection exceeded its shared 10-second deadline.\n\(app.debugDescription)")
-            return
         }
 
         let possibleMoves = app.staticTexts["Possible Moves (based on level)"].firstMatch
