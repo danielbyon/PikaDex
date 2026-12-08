@@ -5,15 +5,22 @@
 //  Created by Daniel Byon on 10/26/22.
 //
 
+import PokedexCore
 import PokedexUI
 import SwiftUI
 
 struct BattleAssistantDetail: View {
 
     let pokemonForm: PokemonDetailForm
-    let level: Int
+    let entries: QueryResults<LearnsetEntry>
 
-    @Query private var entries: QueryResults<LearnsetEntry>
+    init(
+        pokemonForm: PokemonDetailForm,
+        entries: QueryResults<LearnsetEntry>
+    ) {
+        self.pokemonForm = pokemonForm
+        self.entries = entries
+    }
 
     private var movesFooter: String {
         """
@@ -28,12 +35,6 @@ struct BattleAssistantDetail: View {
                 Text("View Pokémon details")
                     .monospacedBody()
             }
-        }
-        .onAppear {
-            $entries.wrappedValue = .level(pokemonForm: pokemonForm, maxLevel: level)
-        }
-        .onChange(of: level) { _, newValue in
-            $entries.wrappedValue = .level(pokemonForm: pokemonForm, maxLevel: newValue)
         }
 
         Section {
