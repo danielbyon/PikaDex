@@ -41,6 +41,8 @@ final class StoreClient: NSObject, StoreClientProtocol {
     let coordinator: ProductRequestCoordinator
     private let canMakePayments: () -> Bool
     private let observesPaymentQueue: Bool
+    private let purchaseOperation: (SKProduct) -> Void
+    private let restoreOperation: () -> Void
 
     convenience init(
         productIdentifiers: Set<ProductIdentifier>,
@@ -59,11 +61,19 @@ final class StoreClient: NSObject, StoreClientProtocol {
         productIdentifiers: Set<ProductIdentifier>,
         canMakePayments: @escaping () -> Bool,
         observesPaymentQueue: Bool,
-        makeRequestHandle: @escaping (Set<ProductIdentifier>) -> ProductRequestHandle
+        makeRequestHandle: @escaping (Set<ProductIdentifier>) -> ProductRequestHandle,
+        purchaseOperation: @escaping (SKProduct) -> Void = {
+            SKPaymentQueue.default().add(SKPayment(product: $0))
+        },
+        restoreOperation: @escaping () -> Void = {
+            SKPaymentQueue.default().restoreCompletedTransactions()
+        }
     ) {
         self.productIdentifiers = productIdentifiers
         self.canMakePayments = canMakePayments
         self.observesPaymentQueue = observesPaymentQueue
+        self.purchaseOperation = purchaseOperation
+        self.restoreOperation = restoreOperation
         self.coordinator = ProductRequestCoordinator(makeRequest: makeRequestHandle)
         super.init()
         coordinator.setDelegate(self)
@@ -117,12 +127,25 @@ final class StoreClient: NSObject, StoreClientProtocol {
     }
 
     func purchaseProduct(_ product: SKProduct) {
-        let payment = SKPayment(product: product)
-        SKPaymentQueue.default().add(payment)
+        purchaseOperation(product)
     }
 
     func restorePurchases() {
-        SKPaymentQueue.default().restoreCompletedTransactions()
+        restoreOperation()
+    }
+
+    /// Builds a client that cannot contact StoreKit or submit transactions.
+    static func makeIsolatedForTesting(
+        productIdentifiers: Set<ProductIdentifier>
+    ) -> StoreClient {
+        StoreClient(
+            productIdentifiers: productIdentifiers,
+            canMakePayments: { false },
+            observesPaymentQueue: false,
+            makeRequestHandle: { _ in DisabledProductRequestHandle() },
+            purchaseOperation: { _ in },
+            restoreOperation: { }
+        )
     }
 
     /// Cancels active product loading and prevents new product requests.
@@ -137,6 +160,17 @@ final class StoreClient: NSObject, StoreClientProtocol {
         }
         return product.isTip
     }
+}
+
+private final class DisabledProductRequestHandle: ProductRequestHandle {
+
+    var delegate: SKProductsRequestDelegate?
+
+    func start() { }
+
+    func cancel() { }
+
+    func matches(_ request: SKProductsRequest) -> Bool { false }
 }
 
 // MARK: - SKPaymentTransactionObserver

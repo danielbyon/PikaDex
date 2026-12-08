@@ -2267,6 +2267,259 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         }
     }
 
+    func testBattleAssistantLevelChangesPublishProductionLearnsetResults() async throws {
+        let isolatedDefaults = IsolatedUserDefaults()
+        defer { isolatedDefaults.cleanUp() }
+        let settings = AppSettings(userDefaults: isolatedDefaults.defaults)
+        settings.currentGame = .sword
+        let purchaseHarness = PurchasedProductStateTestHarness()
+        defer { purchaseHarness.cleanUp() }
+        let persistenceStores = try PersistenceBootstrap.makeBundledCatalogForTesting()
+        let pikachuForm = try XCTUnwrap(
+            try persistenceStores.pokedex.fetch(
+                PokemonDetailForm.self,
+                filter: PokemonDetailFormFilter(
+                    pokemonName: "Pikachu",
+                    formName: "Pikachu",
+                    game: .sword
+                )
+            ).first
+        )
+        let teamStore = DefaultTeamStore(storage: VolatileTeamStorage(), debounceInterval: 60)
+        let dependencyScope = AppDependencyScope(
+            storeClientReference: StoreClientReference(TestStoreClient())
+        )
+        let recorder = AdaptiveContinuityRecorder()
+        var didConfigureRoot = false
+        var didConfigureAssistant = false
+        let level100Filter = LearnsetEntryFilter.level(pokemonForm: pikachuForm, maxLevel: 100)
+        let initialQuery = recorder.expectBattleAssistantLearnsetSnapshot(filter: level100Filter)
+        let actionsReady = expectation(description: "Battle Assistant exposes its app-owned state actions")
+        var transitionEvidence: [String] = []
+
+        defer {
+            let queryEvents = recorder.battleAssistantLearnsetSnapshots.map { snapshot in
+                let shownMoves = ["Electro Ball", "Thunder"].filter(snapshot.moveNames.contains)
+                let filter = String(reflecting: snapshot.appliedFilter)
+                let store = String(describing: snapshot.dataStoreIdentifier)
+                let error = snapshot.underlyingErrorDescription ?? "none"
+                let source = snapshot.mountedViewLevel.map { "mounted-view(level:\($0))" } ?? "query-evaluation"
+                return "recordedAt=\(snapshot.recordedAt), source=\(source), mountedViewLevel=\(String(describing: snapshot.mountedViewLevel)), appliedFilter=\(filter), dataStore=\(store), state=\(snapshot.state), generation=\(snapshot.generation), observer=\(snapshot.observerIdentifier), controller=\(String(describing: snapshot.controllerIdentifier)), underlyingError=\(error), applied move results=\(shownMoves)"
+            }
+            let attachmentText = (transitionEvidence + queryEvents).joined(separator: "\n")
+            XCTContext.runActivity(named: "Battle Assistant query transition evidence") { activity in
+                let attachment = XCTAttachment(string: attachmentText)
+                attachment.name = "Battle Assistant query transitions"
+                attachment.lifetime = .keepAlways
+                activity.add(attachment)
+            }
+        }
+
+        let continuity = ContentViewContinuityProbe(
+            onRootSnapshot: recorder.record,
+            onRootActionsReady: { actions in
+                guard !didConfigureRoot else { return }
+                didConfigureRoot = true
+                Task { @MainActor in
+                    await Task.yield()
+                    recorder.navigationStore = actions.navigationOwner
+                    recorder.sheetState = actions.sheetOwner
+                    actions.setNavigationPath([.tab(.battleAssistant)])
+                }
+            },
+            onBattleAssistantSnapshot: recorder.record,
+            onBattleAssistantActionsReady: { actions in
+                guard !didConfigureAssistant else { return }
+                didConfigureAssistant = true
+                recorder.battleAssistantViewModel = actions.viewModel
+                recorder.battleAssistantActions = actions
+                Task { @MainActor in
+                    await Task.yield()
+                    actions.setPokemonForm(pikachuForm)
+                    actions.setLevel(100)
+                    actionsReady.fulfill()
+                }
+            },
+            onBattleAssistantLearnsetSnapshot: recorder.record,
+            battleAssistantUserDefaults: isolatedDefaults.defaults
+        )
+        let rootView = dependencyScope.rootView(
+            appSettings: settings,
+            purchasedProductState: purchaseHarness.state,
+            teamStore: teamStore,
+            persistenceStores: persistenceStores
+        ) {
+            ContentView(continuity: continuity)
+        }
+        let compactSize = CGSize(width: 390, height: 844)
+        let hostedContent = try HostedContentView(rootView: rootView, size: compactSize)
+        let _ = hostedContent.window
+        defer { hostedContent.remove() }
+
+        let rootReady = recorder.expectRootSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            pathCount: 1,
+            sheet: nil,
+            selectedGame: .sword
+        )
+        let assistantReady = recorder.expectBattleAssistantSnapshot(
+            generation: 0,
+            sizeClass: .compact,
+            game: .sword,
+            level: 100,
+            pokemonName: "Pikachu",
+            formIndex: 0
+        )
+        let transitionDeadline = ProcessInfo.processInfo.systemUptime + 60
+        await fulfillment(
+            of: [rootReady, assistantReady, actionsReady, initialQuery],
+            timeout: min(10, max(0, transitionDeadline - ProcessInfo.processInfo.systemUptime))
+        )
+
+        var previous = try XCTUnwrap(
+            recorder.latestBattleAssistantLearnsetSnapshot(matching: level100Filter),
+            "The mounted Battle Assistant must consume a terminal level-100 query snapshot."
+        )
+        XCTAssertEqual(previous.appliedFilter, level100Filter)
+        guard let initialMountedLevel = previous.mountedViewLevel else {
+            XCTFail("The level-100 query result was not reported from the mounted Battle Assistant view.")
+            return
+        }
+        XCTAssertEqual(initialMountedLevel, 100)
+        XCTAssertEqual(previous.dataStoreIdentifier, ObjectIdentifier(persistenceStores.pokedex))
+        let initialOwnerLevel = try XCTUnwrap(recorder.battleAssistantActions?.viewModel.level)
+        let initialStateSnapshot = try XCTUnwrap(recorder.latestBattleAssistantSnapshot(for: 0))
+        XCTAssertEqual(initialOwnerLevel, 100)
+        XCTAssertEqual(initialStateSnapshot.level, 100)
+        guard previous.state == .loaded else {
+            XCTFail("Level 100 query failed: \(diagnosticDescription(for: previous))")
+            return
+        }
+        guard let initialEvaluation = recorder.latestBattleAssistantLearnsetEvaluation(
+            matching: level100Filter,
+            generation: previous.generation
+        ) else {
+            XCTFail("The mounted level-100 results arrived without a Query evaluation observation.")
+            return
+        }
+        XCTAssertEqual(initialEvaluation.observerIdentifier, previous.observerIdentifier)
+        XCTAssertEqual(initialEvaluation.state, previous.state)
+        XCTAssertEqual(initialEvaluation.moveNames, previous.moveNames)
+        XCTAssertNotNil(previous.controllerIdentifier)
+        XCTAssertNil(previous.underlyingErrorDescription)
+        XCTAssertTrue(previous.moveNames.contains("Electro Ball"))
+        XCTAssertTrue(previous.moveNames.contains("Thunder"))
+        let initialFilter = String(reflecting: previous.appliedFilter)
+        let initialStore = String(describing: previous.dataStoreIdentifier)
+        transitionEvidence.append(
+            "requested actions=setPokemonForm(Pikachu, Sword) and setLevel(100), state-owner level=\(initialOwnerLevel), mounted Battle Assistant level=\(initialStateSnapshot.level), consumed view level=\(initialMountedLevel), appliedFilter=\(initialFilter), dataStore=\(initialStore), generation=\(previous.generation), observer=\(previous.observerIdentifier), controller=\(String(describing: previous.controllerIdentifier)), state=\(previous.state), underlyingError=none, move count=\(previous.moveNames.count), Electro Ball=true, Thunder=true"
+        )
+
+        let levels = [24, 43, 44, 55, 24]
+        for level in levels {
+            let expectedFilter = LearnsetEntryFilter.level(pokemonForm: pikachuForm, maxLevel: level)
+            let stateReady = recorder.expectBattleAssistantSnapshot(
+                generation: 0,
+                sizeClass: .compact,
+                game: .sword,
+                level: Double(level),
+                pokemonName: "Pikachu",
+                formIndex: 0
+            )
+            let queryReady = recorder.expectBattleAssistantLearnsetSnapshot(
+                filter: expectedFilter,
+                afterGeneration: previous.generation
+            )
+            let actions = try XCTUnwrap(recorder.battleAssistantActions)
+            let stateSnapshotStartIndex = recorder.battleAssistantSnapshots.count
+            let ownerLevelBefore = actions.viewModel.level
+            transitionEvidence.append(
+                "requested action=setLevel(\(level)); state-owner before=\(ownerLevelBefore), previous query generation=\(previous.generation)"
+            )
+            actions.setLevel(Double(level))
+            let ownerLevelAfter = actions.viewModel.level
+            transitionEvidence.append("state-owner immediately after action=\(ownerLevelAfter)")
+            guard ownerLevelAfter == Double(level) else {
+                XCTFail("State owner did not accept requested level \(level); observed \(ownerLevelAfter).")
+                break
+            }
+            let remaining = max(0, transitionDeadline - ProcessInfo.processInfo.systemUptime)
+            await fulfillment(of: [stateReady], timeout: min(10, remaining))
+            guard let stateSnapshot = recorder.battleAssistantSnapshots
+                .dropFirst(stateSnapshotStartIndex)
+                .last(where: { $0.level == Double(level) })
+            else {
+                XCTFail("State owner reached level \(level), but the mounted Battle Assistant did not observe the change.")
+                break
+            }
+            XCTAssertEqual(stateSnapshot.level, Double(level))
+            transitionEvidence.append(
+                "mounted Battle Assistant observed owner level=\(stateSnapshot.level), viewModel=\(stateSnapshot.viewModelID), game=\(stateSnapshot.game), Pokémon=\(String(describing: stateSnapshot.pokemonName))/\(String(describing: stateSnapshot.formIndex))"
+            )
+
+            let queryRemaining = max(0, transitionDeadline - ProcessInfo.processInfo.systemUptime)
+            await fulfillment(of: [queryReady], timeout: min(10, queryRemaining))
+            guard let snapshot = recorder.latestBattleAssistantLearnsetSnapshot(
+                matching: expectedFilter,
+                afterGeneration: previous.generation
+            ) else {
+                let evaluation = recorder.latestBattleAssistantLearnsetEvaluation(
+                    matching: expectedFilter,
+                    afterGeneration: previous.generation
+                )
+                if let evaluation {
+                    XCTFail("Query evaluation reached \(diagnosticDescription(for: evaluation)) but the mounted view did not consume level \(level) results.")
+                } else {
+                    XCTFail("The mounted state changed to level \(level), but no query evaluation for \(expectedFilter) was observed. Query refresh or evaluation observation failed.")
+                }
+                break
+            }
+            XCTAssertEqual(snapshot.appliedFilter, expectedFilter)
+            guard let mountedViewLevel = snapshot.mountedViewLevel else {
+                XCTFail("The terminal query result for level \(level) was not reported from the mounted Battle Assistant view.")
+                break
+            }
+            XCTAssertEqual(mountedViewLevel, level)
+            XCTAssertEqual(snapshot.dataStoreIdentifier, ObjectIdentifier(persistenceStores.pokedex))
+            guard snapshot.state == .loaded else {
+                XCTFail("Level \(level) query failed: \(diagnosticDescription(for: snapshot))")
+                break
+            }
+            guard let evaluation = recorder.latestBattleAssistantLearnsetEvaluation(
+                matching: expectedFilter,
+                generation: snapshot.generation
+            ) else {
+                XCTFail("The mounted view consumed generation \(snapshot.generation), but the Query evaluation observer did not report it.")
+                break
+            }
+            XCTAssertEqual(evaluation.observerIdentifier, snapshot.observerIdentifier)
+            XCTAssertEqual(evaluation.state, snapshot.state)
+            XCTAssertEqual(evaluation.moveNames, snapshot.moveNames)
+            let hasElectroBall = snapshot.moveNames.contains("Electro Ball")
+            let hasThunder = snapshot.moveNames.contains("Thunder")
+            XCTAssertEqual(snapshot.observerIdentifier, previous.observerIdentifier)
+            XCTAssertGreaterThan(snapshot.generation, previous.generation)
+            XCTAssertNotNil(snapshot.controllerIdentifier)
+            XCTAssertNil(snapshot.underlyingErrorDescription)
+            XCTAssertTrue(hasElectroBall, "Electro Ball is learned by level 12 at selected level \(level).")
+            XCTAssertEqual(hasThunder, level >= 44, "Thunder's Sword Pikachu threshold is level 44.")
+            let appliedFilter = String(reflecting: snapshot.appliedFilter)
+            let store = String(describing: snapshot.dataStoreIdentifier)
+            transitionEvidence.append(
+                "requested=\(level), owner level=\(ownerLevelAfter), mounted view level=\(mountedViewLevel), appliedFilter=\(appliedFilter), dataStore=\(store), generation=\(snapshot.generation), observer=\(snapshot.observerIdentifier), controller=\(String(describing: snapshot.controllerIdentifier)), state=\(snapshot.state), underlyingError=none, consumed move count=\(snapshot.moveNames.count), Electro Ball=\(hasElectroBall), Thunder=\(hasThunder)"
+            )
+            previous = snapshot
+        }
+    }
+
+    private func diagnosticDescription(for snapshot: BattleAssistantLearnsetSnapshot) -> String {
+        let filter = String(reflecting: snapshot.appliedFilter)
+        let store = String(describing: snapshot.dataStoreIdentifier)
+        let error = snapshot.underlyingErrorDescription ?? "none"
+        return "mountedViewLevel=\(String(describing: snapshot.mountedViewLevel)), appliedFilter=\(filter), dataStore=\(store), state=\(snapshot.state), generation=\(snapshot.generation), observer=\(snapshot.observerIdentifier), controller=\(String(describing: snapshot.controllerIdentifier)), underlyingError=\(error), moveNames=\(snapshot.moveNames)"
+    }
+
     func testDeferredTeamMemberEditPersistsAfterDependencyScopeEnds() async throws {
         let settings = AppSettings()
         let purchaseHarness = PurchasedProductStateTestHarness()
@@ -3025,6 +3278,12 @@ private final class AdaptiveContinuityRecorder {
         let expectation: XCTestExpectation
     }
 
+    private struct BattleAssistantLearnsetWaiter {
+        let filter: LearnsetEntryFilter
+        let afterGeneration: Int?
+        let expectation: XCTestExpectation
+    }
+
     private struct PokemonListWaiter {
         let generation: Int
         let sizeClass: UserInterfaceSizeClass
@@ -3147,6 +3406,7 @@ private final class AdaptiveContinuityRecorder {
     weak var teamMemberViewModel: AnyObject?
     weak var teamMemberEditorViewModel: AnyObject?
     weak var battleAssistantViewModel: AnyObject?
+    var battleAssistantActions: BattleAssistantContinuityActions?
     private(set) var rootSnapshots: [ContentViewRootSnapshot] = []
     private(set) var navigationDestinationIdentities: Set<ContentViewRouteIdentity> = []
     private(set) var routeIdentitiesByGeneration: [Int: Set<ContentViewRouteIdentity>] = [:]
@@ -3161,6 +3421,8 @@ private final class AdaptiveContinuityRecorder {
     private(set) var teamMemberSnapshots: [TeamMemberContinuitySnapshot] = []
     private(set) var dualTypeSnapshots: [DualTypeContinuitySnapshot] = []
     private(set) var battleAssistantSnapshots: [BattleAssistantContinuitySnapshot] = []
+    private(set) var battleAssistantLearnsetSnapshots: [BattleAssistantLearnsetSnapshot] = []
+    private var battleAssistantLearnsetWaiters: [BattleAssistantLearnsetWaiter] = []
     private(set) var isRootSheetVisible = false
     private(set) var isPokemonFilterVisible = false
     private(set) var isTeamMemberEditorVisible = false
@@ -3353,6 +3615,65 @@ private final class AdaptiveContinuityRecorder {
         }
         battleAssistantWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
         fulfilled.forEach { $0.expectation.fulfill() }
+    }
+
+    func record(_ snapshot: BattleAssistantLearnsetSnapshot) {
+        battleAssistantLearnsetSnapshots.append(snapshot)
+        let fulfilled = battleAssistantLearnsetWaiters.filter {
+            snapshot.mountedViewLevel != nil
+            && snapshot.state != .loading
+            && snapshot.appliedFilter == $0.filter
+            && ($0.afterGeneration.map { snapshot.generation > $0 } ?? true)
+        }
+        battleAssistantLearnsetWaiters.removeAll { waiter in
+            fulfilled.contains { $0.expectation === waiter.expectation }
+        }
+        fulfilled.forEach { $0.expectation.fulfill() }
+    }
+
+    func expectBattleAssistantLearnsetSnapshot(
+        filter: LearnsetEntryFilter,
+        afterGeneration: Int? = nil
+    ) -> XCTestExpectation {
+        let result = XCTestExpectation(description: "Battle Assistant query publishes a terminal requested filter")
+        if battleAssistantLearnsetSnapshots.contains(where: { snapshot in
+            snapshot.mountedViewLevel != nil
+            && snapshot.state != .loading
+            && snapshot.appliedFilter == filter
+            && (afterGeneration.map { snapshot.generation > $0 } ?? true)
+        }) {
+            result.fulfill()
+        } else {
+            battleAssistantLearnsetWaiters.append(
+                .init(filter: filter, afterGeneration: afterGeneration, expectation: result)
+            )
+        }
+        return result
+    }
+
+    func latestBattleAssistantLearnsetSnapshot(
+        matching filter: LearnsetEntryFilter,
+        afterGeneration: Int? = nil
+    ) -> BattleAssistantLearnsetSnapshot? {
+        battleAssistantLearnsetSnapshots.last { snapshot in
+            snapshot.mountedViewLevel != nil
+            && snapshot.state != .loading
+            && snapshot.appliedFilter == filter
+            && (afterGeneration.map { snapshot.generation > $0 } ?? true)
+        }
+    }
+
+    func latestBattleAssistantLearnsetEvaluation(
+        matching filter: LearnsetEntryFilter,
+        generation: Int? = nil,
+        afterGeneration: Int? = nil
+    ) -> BattleAssistantLearnsetSnapshot? {
+        battleAssistantLearnsetSnapshots.last { snapshot in
+            snapshot.mountedViewLevel == nil
+            && snapshot.appliedFilter == filter
+            && (generation == nil || snapshot.generation == generation)
+            && (afterGeneration.map { snapshot.generation > $0 } ?? true)
+        }
     }
 
     func recordSheetVisibility(_ isVisible: Bool) {

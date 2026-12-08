@@ -1,4 +1,5 @@
 import XCTest
+import PokedexCore
 
 @testable import PikaDex
 
@@ -67,5 +68,62 @@ final class DeepLinkTests: XCTestCase {
 
         XCTAssertEqual(pokemon.pokemon, "")
         XCTAssertEqual(team.teamID, "")
+    }
+
+    func testPokemonDeepLinkSelectsGameAndOpensPokemonSection() throws {
+        let url = try XCTUnwrap(URL(string: "pikadex://pokemon/Pikachu?game=shield"))
+        var events: [String] = []
+
+        AppURLHandler.handle(
+            url,
+            selectGame: { events.append("game:\($0.rawValue)") },
+            openPokemon: { events.append("pokemon") },
+            openTeams: { events.append("teams") }
+        )
+
+        XCTAssertEqual(events, ["game:shield", "pokemon"])
+    }
+
+    func testTeamDeepLinkSelectsGameAndOpensTeamsSection() throws {
+        let url = try XCTUnwrap(URL(string: "pikadex://teams/00000000-0000-0000-0000-000000000021?game=shield"))
+        var events: [String] = []
+
+        AppURLHandler.handle(
+            url,
+            selectGame: { events.append("game:\($0.rawValue)") },
+            openPokemon: { events.append("pokemon") },
+            openTeams: { events.append("teams") }
+        )
+
+        XCTAssertEqual(events, ["game:shield", "teams"])
+    }
+
+    func testUnsupportedAndInvalidDeepLinksPreserveCurrentBehavior() throws {
+        let cases: [(input: String, expectedGame: Game, expectedEvents: [String])] = [
+            ("pikadex://pokemon/Pikachu?game=not-a-game", .sword, ["pokemon"]),
+            ("pikadex://teams/00000000-0000-0000-0000-000000000021?game=not-a-game", .sword, ["teams"]),
+            ("pikadex://teams/00000000-0000-0000-0000-000000000021?game=", .sword, ["teams"]),
+            ("https://teams?game=violet", .sword, []),
+            ("pikadex://settings/account?game=shield", .shield, ["game:shield"])
+        ]
+
+        for testCase in cases {
+            var selectedGame = Game.sword
+            var events: [String] = []
+            let url = try XCTUnwrap(URL(string: testCase.input))
+
+            AppURLHandler.handle(
+                url,
+                selectGame: {
+                    selectedGame = $0
+                    events.append("game:\($0.rawValue)")
+                },
+                openPokemon: { events.append("pokemon") },
+                openTeams: { events.append("teams") }
+            )
+
+            XCTAssertEqual(selectedGame, testCase.expectedGame, testCase.input)
+            XCTAssertEqual(events, testCase.expectedEvents, testCase.input)
+        }
     }
 }

@@ -1,0 +1,567 @@
+import json
+import os
+import sys
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from Scripts import release_verification as verification
+
+
+TEMPLATE_IDENTIFIER = "A2CFE618-12AB-4937-B260-5CE009AC93E3"
+DISPOSABLE_IDENTIFIER = "B3DFF729-23BC-4A48-91D4-6DF11BDA04F4"
+RUNTIME = "com.apple.CoreSimulator.SimRuntime.iOS-27-0"
+DEVICE_TYPE = "com.apple.CoreSimulator.SimDeviceType.iPhone-17"
+
+
+class SimulatorDestinationTests(unittest.TestCase):
+    def test_required_user_journey_suite_is_a_shared_disposable_ui_target(self):
+        configuration = verification._load_config()
+        required = set(configuration["requiredSuites"])
+
+        self.assertTrue(
+            {
+                "Modules",
+                "PokedexTests",
+                "PokedexConcurrencyTests",
+                "DatabasePipelineTests",
+                "UserJourneyUITests",
+            }.issubset(required)
+        )
+        suite = next(item for item in configuration["suites"] if item["name"] == "UserJourneyUITests")
+        self.assertEqual(suite["scheme"], "UserJourneyUITests")
+        self.assertEqual(suite["targetName"], "PokedexUITests")
+        self.assertEqual(suite["platform"], "ios-simulator")
+        self.assertIs(suite["disposableSimulator"], True)
+
+    def test_destination_resolves_unique_runtime_and_device_type(self):
+        descriptor = verification.resolve_simulator_descriptor(
+            "platform=iOS Simulator,name=iPhone 17,OS=27.0",
+            {
+                "devices": {
+                    RUNTIME: [
+                        {
+                            "name": "iPhone 17",
+                            "udid": TEMPLATE_IDENTIFIER,
+                            "deviceTypeIdentifier": DEVICE_TYPE,
+                            "isAvailable": True,
+                        }
+                    ]
+                }
+            },
+        )
+
+        self.assertEqual(descriptor["identifier"], TEMPLATE_IDENTIFIER)
+        self.assertEqual(descriptor["runtime"], RUNTIME)
+        self.assertEqual(descriptor["deviceTypeIdentifier"], DEVICE_TYPE)
+
+    def test_destination_rejects_ambiguous_and_unavailable_matches(self):
+        inventory = {
+            "devices": {
+                RUNTIME: [
+                    {"name": "iPhone 17", "udid": TEMPLATE_IDENTIFIER, "deviceTypeIdentifier": DEVICE_TYPE},
+                    {"name": "iPhone 17", "udid": DISPOSABLE_IDENTIFIER, "deviceTypeIdentifier": DEVICE_TYPE},
+                ]
+            }
+        }
+
+        with self.assertRaisesRegex(verification.VerificationError, "resolved to 2"):
+            verification.resolve_simulator_descriptor(
+                "platform=iOS Simulator,name=iPhone 17,OS=27.0", inventory
+            )
+
+        inventory["devices"][RUNTIME][1]["isAvailable"] = False
+        self.assertEqual(
+            verification.resolve_simulator_descriptor(
+                "platform=iOS Simulator,name=iPhone 17,OS=27.0", inventory
+            )["identifier"],
+            TEMPLATE_IDENTIFIER,
+        )
+
+        inventory["devices"][RUNTIME][0]["isAvailable"] = False
+        with self.assertRaisesRegex(verification.VerificationError, "resolved to 0 available devices"):
+            verification.resolve_simulator_descriptor(
+                "platform=iOS Simulator,name=iPhone 17,OS=27.0", inventory
+            )
+
+
+class DisposableSimulatorLifecycleTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary_directory = tempfile.TemporaryDirectory(prefix="pikadex-disposable-simulator-")
+        self.root = Path(self.temporary_directory.name) / "verification"
+        self.evidence = self.root / "evidence"
+        self.evidence.mkdir(parents=True)
+        self.log = self.evidence / "simulator.log"
+        self.log.touch()
+        self.runner = object.__new__(verification.VerificationRunner)
+        self.runner.root = self.root
+        self.runner.evidence = self.evidence
+        self.runner.configuration = {
+            "suites": [{"name": "UserJourneyUITests", "disposableSimulator": True}]
+        }
+        self.runner.simulator_info = {
+            "name": "iPhone 17",
+            "identifier": TEMPLATE_IDENTIFIER,
+            "runtime": RUNTIME,
+            "deviceTypeIdentifier": DEVICE_TYPE,
+        }
+        self.runner.simulator_destination = f"platform=iOS Simulator,id={TEMPLATE_IDENTIFIER}"
+        self.runner.ui_simulator_destination = ""
+        self.runner.ui_simulator_info = {}
+        self.runner.ui_simulator_owner_token = None
+        self.runner.ui_simulator_owner_path = self.evidence / "inventory" / "ui-simulator-ownership.json"
+        self.runner.manifest = {"task": "verification test", "uiSimulatorOwnership": None}
+        self.runner.provenance = {}
+        self.runner.gates = {
+            "disposable_simulator_provision": {"status": "running"},
+            "disposable_simulator_cleanup": {"status": "not_run"},
+        }
+        self.runner.suite_records = {}
+        self.runner.first_failure = None
+        self.simulator_state = {"device": None, "launchEnvironment": {}, "calls": []}
+
+    def tearDown(self):
+        self.temporary_directory.cleanup()
+
+    def _fake_simulator_command(self, command, **kwargs):
+        args = command[2:]
+        self.simulator_state["calls"].append(args)
+        if args[:1] == ["create"] and (
+            len(args) != 4
+            or not args[1].startswith("PikaDex Test Disposable ")
+            or args[2] != DEVICE_TYPE
+            or args[3] != RUNTIME
+        ):
+            raise AssertionError("simctl create arguments do not match the expected separate values")
+        if args[:1] == ["create"]:
+            mode = self.simulator_state.get("createMode")
+            if mode == "no_device_failure":
+                return SimpleNamespace(returncode=1, stdout="", stderr="simctl create failed")
+            self.simulator_state["device"] = {
+                "name": args[1],
+                "udid": DISPOSABLE_IDENTIFIER,
+                "deviceTypeIdentifier": args[2],
+                "state": "Shutdown",
+            }
+            if mode == "ambiguous_failure":
+                self.simulator_state["extraDevices"] = [
+                    {
+                        "name": args[1],
+                        "udid": "C4E0083A-34DF-4C59-8A2E-1E2B26B9BEE5",
+                        "deviceTypeIdentifier": args[2],
+                        "state": "Shutdown",
+                    }
+                ]
+            if mode == "reported_failure":
+                return SimpleNamespace(returncode=1, stdout="", stderr="simctl create failed after creation")
+            if mode == "timeout_after_create":
+                raise subprocess.TimeoutExpired(command, kwargs.get("timeout", 0))
+            if mode == "invalid_output":
+                return SimpleNamespace(returncode=0, stdout="not-a-simulator-identifier\n", stderr="")
+            return SimpleNamespace(returncode=0, stdout=f"{DISPOSABLE_IDENTIFIER}\n", stderr="")
+        if args[:3] == ["list", "devices", "--json"]:
+            devices = [] if self.simulator_state["device"] is None else [dict(self.simulator_state["device"])]
+            devices.extend(dict(device) for device in self.simulator_state.get("extraDevices", []))
+            inventory_devices = {RUNTIME: devices}
+            if self.simulator_state.get("duplicateIdentifier"):
+                inventory_devices["com.apple.CoreSimulator.SimRuntime.iOS-26-0"] = [
+                    dict(self.simulator_state["device"])
+                ]
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({"devices": inventory_devices}),
+                stderr="",
+            )
+        if args[:1] == ["boot"]:
+            self.simulator_state["device"]["state"] = "Booted"
+        elif args[:1] == ["bootstatus"]:
+            pass
+        elif args[:2] == ["spawn", DISPOSABLE_IDENTIFIER]:
+            operation = args[2:4]
+            if operation == ["launchctl", "setenv"]:
+                if args[4] not in self.simulator_state.get("unretainedLaunchEnvironmentKeys", set()):
+                    self.simulator_state["launchEnvironment"][args[4]] = args[5]
+            elif operation == ["launchctl", "getenv"]:
+                value = self.simulator_state["launchEnvironment"].get(args[4], "")
+                return SimpleNamespace(returncode=0, stdout=value + "\n", stderr="")
+        elif args[:1] == ["delete"]:
+            self.simulator_state["device"] = None
+        else:
+            raise AssertionError(f"Unexpected simulator command: {args}")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    def _provision(self):
+        with patch.object(verification.subprocess, "run", side_effect=self._fake_simulator_command):
+            self.runner._provision_disposable_ui_simulator(self.log)
+
+    def test_provision_uses_resolved_runtime_and_type_and_sets_isolation(self):
+        self._provision()
+
+        create = next(call for call in self.simulator_state["calls"] if call[:1] == ["create"])
+        self.assertEqual(create[2:], [DEVICE_TYPE, RUNTIME])
+        self.assertTrue(create[1].startswith("PikaDex Test Disposable "))
+        self.assertEqual(self.runner.simulator_destination, f"platform=iOS Simulator,id={TEMPLATE_IDENTIFIER}")
+        self.assertEqual(self.runner.ui_simulator_destination, f"platform=iOS Simulator,id={DISPOSABLE_IDENTIFIER}")
+        self.assertEqual(self.runner.ui_simulator_info["deviceTypeIdentifier"], DEVICE_TYPE)
+        self.assertEqual(self.simulator_state["launchEnvironment"]["PIKADEX_TEST_PROFILE"], "isolated")
+        self.assertEqual(
+            self.simulator_state["launchEnvironment"]["PIKADEX_TEST_PROFILE_TOKEN"],
+            self.runner.ui_simulator_owner_token,
+        )
+        self.assertNotIn("PIKADEX_TEST_RESET_TOKEN", self.simulator_state["launchEnvironment"])
+        self.assertNotIn("SIMULATOR_UDID", self.simulator_state["launchEnvironment"])
+        self.assertNotIn("SIMULATOR_DEVICE_NAME", self.simulator_state["launchEnvironment"])
+        self.assertEqual(
+            self.simulator_state["launchEnvironment"]["PIKADEX_TEST_SIMULATOR_UDID"],
+            DISPOSABLE_IDENTIFIER,
+        )
+        ownership = json.loads(self.runner.ui_simulator_owner_path.read_text(encoding="utf-8"))
+        self.assertEqual(ownership["state"], "booted")
+        self.assertEqual(ownership["deviceIdentifier"], DISPOSABLE_IDENTIFIER)
+
+    def test_provision_does_not_require_simulator_udid_in_launchd(self):
+        self.simulator_state["unretainedLaunchEnvironmentKeys"] = {"SIMULATOR_UDID"}
+
+        self._provision()
+
+        self.assertEqual(
+            self.runner.ui_simulator_destination,
+            f"platform=iOS Simulator,id={DISPOSABLE_IDENTIFIER}",
+        )
+        self.assertNotIn("PIKADEX_TEST_RESET_TOKEN", self.simulator_state["launchEnvironment"])
+        self.assertNotIn("SIMULATOR_UDID", self.simulator_state["launchEnvironment"])
+        self.assertEqual(
+            self.simulator_state["launchEnvironment"]["PIKADEX_TEST_SIMULATOR_UDID"],
+            DISPOSABLE_IDENTIFIER,
+        )
+
+    def test_xctest_and_simulator_receive_the_same_run_bound_profile_token(self):
+        self._provision()
+
+        environment = self.runner._disposable_ui_test_environment()
+
+        self.assertEqual(environment["PIKADEX_TEST_PROFILE_TOKEN"], self.runner.ui_simulator_owner_token)
+        self.assertEqual(
+            self.simulator_state["launchEnvironment"]["PIKADEX_TEST_PROFILE_TOKEN"],
+            environment["PIKADEX_TEST_PROFILE_TOKEN"],
+        )
+
+    def test_ui_build_verifies_packaged_catalog_before_compiled_enumeration(self):
+        suite = next(item for item in verification._load_config()["suites"] if item["name"] == "UserJourneyUITests")
+        self.runner.ui_simulator_destination = f"platform=iOS Simulator,id={DISPOSABLE_IDENTIFIER}"
+        self.runner.ui_simulator_info = {"identifier": DISPOSABLE_IDENTIFIER}
+        self.runner.derived_data = self.root / "DerivedData"
+        self.runner.candidate = self.root / "candidate.sqlite"
+        with patch.object(self.runner, "_require_process") as build, patch.object(
+            self.runner, "_verify_packaged_candidate", side_effect=verification.GateFailure("hash mismatch", 2)
+        ) as verify:
+            with self.assertRaisesRegex(verification.GateFailure, "hash mismatch"):
+                self.runner._enumerate_suite(suite, self.log)
+        verify.assert_called_once_with(self.log, "ios-simulator", require_app_bundle=True)
+        self.assertEqual(build.call_count, 1)
+        args = build.call_args.args[0]
+        self.assertIn("build-for-testing", args)
+        self.assertIn(self.runner.ui_simulator_destination, args)
+        self.assertNotIn("CODE_SIGNING_ALLOWED=NO", args)
+
+    def test_installed_catalog_is_bound_to_ui_destination_and_validated_contents(self):
+        self.runner.ui_simulator_info = {"identifier": DISPOSABLE_IDENTIFIER}
+        bundle = self.root / "PikaDex.app"
+        catalog = bundle / "Frameworks/PokedexCore.framework/Pokedex.sqlite"
+        catalog.parent.mkdir(parents=True)
+        catalog.write_bytes(b"validated catalog")
+        for name in ("PokedexWidgetExtension", "TeamIntentHandler"):
+            extension = bundle / "PlugIns" / f"{name}.appex"
+            extension.mkdir(parents=True)
+            (extension / name).touch()
+        commands = SimpleNamespace(returncode=0, stdout="name @rpath/PokedexCore.framework/PokedexCore (offset 24)\npath @executable_path/../../Frameworks (offset 12)")
+        expected = verification.sha256_file(catalog)
+        with patch.object(self.runner, "_require_validated_candidate_hash", return_value=expected), patch.object(
+            self.runner, "_run_simulator_command", return_value=str(bundle)
+        ) as resolve, patch.object(verification.subprocess, "run", return_value=commands):
+            self.runner._verify_installed_ui_catalog(self.log)
+            resolve.assert_called_once_with(["get_app_container", DISPOSABLE_IDENTIFIER, "com.danielbyon.pokepedia", "app"], self.log)
+            self.assertEqual(expected, self.runner.provenance["installedUICatalog"]["sha256"])
+            shadow = extension / "Pokedex.sqlite"
+            shadow.touch()
+            with self.assertRaisesRegex(verification.GateFailure, "duplicate catalog"):
+                self.runner._verify_installed_ui_catalog(self.log)
+            shadow.unlink()
+            with patch.object(commands, "stdout", ""):
+                with self.assertRaisesRegex(verification.GateFailure, "linkage"):
+                    self.runner._verify_installed_ui_catalog(self.log)
+            catalog.write_bytes(b"another catalog")
+            with self.assertRaises(verification.GateFailure):
+                self.runner._verify_installed_ui_catalog(self.log)
+            catalog.unlink()
+            with self.assertRaises(verification.GateFailure):
+                self.runner._verify_installed_ui_catalog(self.log)
+
+    def test_cleanup_deletes_only_the_exact_recorded_device(self):
+        self._provision()
+
+        with patch.object(verification.subprocess, "run", side_effect=self._fake_simulator_command):
+            self.runner._cleanup_disposable_ui_simulator(self.log)
+
+        deletes = [call for call in self.simulator_state["calls"] if call[:1] == ["delete"]]
+        self.assertEqual(deletes, [["delete", DISPOSABLE_IDENTIFIER]])
+        ownership = json.loads(self.runner.ui_simulator_owner_path.read_text(encoding="utf-8"))
+        self.assertEqual(ownership["state"], "deleted")
+        self.assertIsNone(self.simulator_state["device"])
+
+    def test_create_failure_recovers_and_cleans_device_without_passing_provision(self):
+        self.simulator_state["createMode"] = "reported_failure"
+
+        with self.assertRaisesRegex(verification.GateFailure, "exited with status 1"):
+            self._provision()
+
+        ownership = json.loads(self.runner.ui_simulator_owner_path.read_text(encoding="utf-8"))
+        self.assertEqual(ownership["state"], "created")
+        self.assertEqual(ownership["deviceIdentifier"], DISPOSABLE_IDENTIFIER)
+        self.assertEqual(ownership["preexistingDevices"], [])
+
+        with patch.object(verification.subprocess, "run", side_effect=self._fake_simulator_command):
+            self.runner._cleanup_disposable_ui_simulator(self.log)
+
+        self.assertIsNone(self.simulator_state["device"])
+        self.assertTrue(any(call[:1] == ["delete"] for call in self.simulator_state["calls"]))
+
+    def test_invalid_create_output_recovers_exact_device_before_failing(self):
+        self.simulator_state["createMode"] = "invalid_output"
+
+        with self.assertRaisesRegex(verification.GateFailure, "invalid device identifier"):
+            self._provision()
+
+        ownership = json.loads(self.runner.ui_simulator_owner_path.read_text(encoding="utf-8"))
+        self.assertEqual(ownership["state"], "created")
+        self.assertEqual(ownership["deviceIdentifier"], DISPOSABLE_IDENTIFIER)
+
+    def test_create_timeout_recovers_and_cleans_the_created_device(self):
+        self.simulator_state["createMode"] = "timeout_after_create"
+
+        with self.assertRaisesRegex(verification.GateFailure, "TimeoutExpired"):
+            self._provision()
+
+        ownership = json.loads(self.runner.ui_simulator_owner_path.read_text(encoding="utf-8"))
+        self.assertEqual(ownership["state"], "created")
+        self.assertEqual(ownership["deviceIdentifier"], DISPOSABLE_IDENTIFIER)
+
+        with patch.object(verification.subprocess, "run", side_effect=self._fake_simulator_command):
+            self.runner._cleanup_disposable_ui_simulator(self.log)
+
+        self.assertIsNone(self.simulator_state["device"])
+
+    def test_failed_create_without_device_remains_unresolved_and_never_deletes(self):
+        self.simulator_state["createMode"] = "no_device_failure"
+
+        with self.assertRaisesRegex(verification.GateFailure, "ownership recovery failed"):
+            self._provision()
+
+        with patch.object(verification.subprocess, "run", side_effect=self._fake_simulator_command):
+            with self.assertRaisesRegex(verification.GateFailure, "resolved to 0 exact new devices"):
+                self.runner._cleanup_disposable_ui_simulator(self.log)
+
+        self.assertIsNone(self.simulator_state["device"])
+        self.assertFalse(any(call[:1] == ["delete"] for call in self.simulator_state["calls"]))
+
+    def test_failed_create_with_ambiguous_devices_leaves_all_untouched(self):
+        self.simulator_state["createMode"] = "ambiguous_failure"
+
+        with self.assertRaisesRegex(verification.GateFailure, "ownership recovery failed"):
+            self._provision()
+
+        with patch.object(verification.subprocess, "run", side_effect=self._fake_simulator_command):
+            with self.assertRaisesRegex(verification.GateFailure, "resolved to 2 exact new devices"):
+                self.runner._cleanup_disposable_ui_simulator(self.log)
+
+        self.assertIsNotNone(self.simulator_state["device"])
+        self.assertEqual(len(self.simulator_state["extraDevices"]), 1)
+        self.assertFalse(any(call[:1] == ["delete"] for call in self.simulator_state["calls"]))
+
+    def test_cleanup_recovers_incomplete_create_state_only_from_exact_new_device(self):
+        self._provision()
+        record = json.loads(self.runner.ui_simulator_owner_path.read_text(encoding="utf-8"))
+        record["state"] = "creating"
+        record["deviceIdentifier"] = None
+        record["device"]["identifier"] = None
+        self.runner._write_ui_simulator_ownership(record)
+
+        with patch.object(verification.subprocess, "run", side_effect=self._fake_simulator_command):
+            self.runner._cleanup_disposable_ui_simulator(self.log)
+
+        self.assertIsNone(self.simulator_state["device"])
+        self.assertTrue(any(call[:1] == ["delete"] for call in self.simulator_state["calls"]))
+
+    def test_cleanup_refuses_a_missing_owner_record_after_creation_started(self):
+        self.runner.manifest["uiSimulatorOwnership"] = None
+
+        with self.assertRaisesRegex(verification.GateFailure, "ownership proof is missing"):
+            self.runner._cleanup_disposable_ui_simulator(self.log)
+
+        self.assertFalse(any(call[:1] == ["delete"] for call in self.simulator_state["calls"]))
+
+    def test_cleanup_refuses_changed_or_ambiguous_device_identity(self):
+        self._provision()
+        self.simulator_state["device"]["name"] = "Owner Simulator"
+
+        with patch.object(verification.subprocess, "run", side_effect=self._fake_simulator_command):
+            with self.assertRaisesRegex(verification.GateFailure, "no longer matches"):
+                self.runner._cleanup_disposable_ui_simulator(self.log)
+
+        self.assertFalse(any(call[:1] == ["delete"] for call in self.simulator_state["calls"]))
+        self.assertTrue(self.runner.ui_simulator_owner_path.exists())
+
+    def test_cleanup_refuses_duplicate_live_device_identifiers(self):
+        self._provision()
+        self.simulator_state["duplicateIdentifier"] = True
+
+        with patch.object(verification.subprocess, "run", side_effect=self._fake_simulator_command):
+            with self.assertRaisesRegex(verification.GateFailure, "resolved to 2 devices"):
+                self.runner._cleanup_disposable_ui_simulator(self.log)
+
+        self.assertFalse(any(call[:1] == ["delete"] for call in self.simulator_state["calls"]))
+
+    def test_cleanup_refuses_creation_intent_without_a_matching_new_device(self):
+        self._provision()
+        record = json.loads(self.runner.ui_simulator_owner_path.read_text(encoding="utf-8"))
+        record["state"] = "creating"
+        record["deviceIdentifier"] = None
+        record["device"]["identifier"] = None
+        self.runner._write_ui_simulator_ownership(record)
+        self.simulator_state["device"] = None
+
+        with patch.object(verification.subprocess, "run", side_effect=self._fake_simulator_command):
+            with self.assertRaisesRegex(verification.GateFailure, "resolved to 0 exact new devices"):
+                self.runner._cleanup_disposable_ui_simulator(self.log)
+
+        self.assertFalse(any(call[:1] == ["delete"] for call in self.simulator_state["calls"]))
+
+    def test_cleanup_refuses_a_device_that_conflicts_with_deleted_evidence(self):
+        self._provision()
+        record = json.loads(self.runner.ui_simulator_owner_path.read_text(encoding="utf-8"))
+        original_state = record["state"]
+        original_identifier = record["deviceIdentifier"]
+        record["state"] = "deleted"
+        self.runner.ui_simulator_owner_path.write_text(json.dumps(record) + "\n", encoding="utf-8")
+
+        with patch.object(verification.subprocess, "run", side_effect=self._fake_simulator_command):
+            with self.assertRaisesRegex(verification.VerificationError, "does not match this verifier run"):
+                self.runner._cleanup_disposable_ui_simulator(self.log)
+
+        record["state"] = original_state
+        record["deviceIdentifier"] = TEMPLATE_IDENTIFIER
+        record["device"]["identifier"] = TEMPLATE_IDENTIFIER
+        self.runner.ui_simulator_owner_path.write_text(json.dumps(record) + "\n", encoding="utf-8")
+
+        with patch.object(verification.subprocess, "run", side_effect=self._fake_simulator_command):
+            with self.assertRaisesRegex(verification.VerificationError, "does not match this verifier run"):
+                self.runner._cleanup_disposable_ui_simulator(self.log)
+
+        self.assertIsNotNone(self.simulator_state["device"])
+        self.assertFalse(any(call[:1] == ["delete"] for call in self.simulator_state["calls"]))
+
+        record["state"] = "deleted"
+        record["deviceIdentifier"] = original_identifier
+        record["device"]["identifier"] = original_identifier
+        self.runner._write_ui_simulator_ownership(record)
+        self.assertIsNotNone(self.simulator_state["device"])
+        self.assertFalse(any(call[:1] == ["delete"] for call in self.simulator_state["calls"]))
+
+        record["deviceIdentifier"] = DISPOSABLE_IDENTIFIER
+        record["device"]["identifier"] = DISPOSABLE_IDENTIFIER
+        self.runner._write_ui_simulator_ownership(record)
+
+        with patch.object(verification.subprocess, "run", side_effect=self._fake_simulator_command):
+            with self.assertRaisesRegex(verification.GateFailure, "marks.*deleted.*still present"):
+                self.runner._cleanup_disposable_ui_simulator(self.log)
+
+        self.assertIsNotNone(self.simulator_state["device"])
+        self.assertFalse(any(call[:1] == ["delete"] for call in self.simulator_state["calls"]))
+
+    def test_cleanup_refuses_missing_retained_proof_after_successful_creation(self):
+        self._provision()
+        self.runner.ui_simulator_owner_path.unlink()
+
+        with self.assertRaisesRegex(verification.GateFailure, "ownership proof is missing"):
+            self.runner._cleanup_disposable_ui_simulator(self.log)
+
+        self.assertIsNotNone(self.simulator_state["device"])
+        self.assertFalse(any(call[:1] == ["delete"] for call in self.simulator_state["calls"]))
+
+
+class PythonRegressionGateTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary_directory = tempfile.TemporaryDirectory(prefix="pikadex-python-regression-gate-")
+        self.addCleanup(self.temporary_directory.cleanup)
+        self.log = Path(self.temporary_directory.name) / "preflight.log"
+
+    def test_local_preflight_executes_and_retains_all_python_regression_modules(self):
+        runner = object.__new__(verification.VerificationRunner)
+        result = SimpleNamespace(returncode=0, stdout="Ran tests\n", stderr="")
+
+        with patch.object(verification.subprocess, "run", return_value=result) as run:
+            runner._verify_python_regression_tests(self.log)
+
+        args = run.call_args.args[0]
+        self.assertEqual(args[:4], [sys.executable, "-m", "unittest", "-v"])
+        self.assertEqual(tuple(args[4:]), verification.PYTHON_REGRESSION_TEST_MODULES)
+        self.assertEqual(run.call_args.kwargs["cwd"], verification.REPOSITORY_ROOT)
+        self.assertEqual(run.call_args.kwargs["env"]["PYTHONDONTWRITEBYTECODE"], "1")
+        self.assertIn("Ran tests", self.log.read_text(encoding="utf-8"))
+
+    def test_local_preflight_fails_when_a_python_regression_module_fails(self):
+        runner = object.__new__(verification.VerificationRunner)
+        result = SimpleNamespace(returncode=1, stdout="failure details", stderr="")
+
+        with patch.object(verification.subprocess, "run", return_value=result):
+            with self.assertRaisesRegex(verification.GateFailure, "exited with status 1"):
+                runner._verify_python_regression_tests(self.log)
+
+        self.assertIn("failure details", self.log.read_text(encoding="utf-8"))
+
+    def test_hosted_preflight_fails_closed_without_successful_python_step(self):
+        runner = object.__new__(verification.VerificationRunner)
+        runner._workflow_identity = lambda: {"runId": "123", "runAttempt": "1"}
+        runner._workflow_identity_is_complete = lambda _identity: True
+
+        with patch.dict(os.environ, {"PIKADEX_PYTHON_TEST_STEP_OUTCOME": "failure"}), patch.object(
+            verification.subprocess, "run"
+        ) as run:
+            with self.assertRaisesRegex(verification.GateFailure, "did not report success"):
+                runner._verify_python_regression_tests(self.log)
+
+        run.assert_not_called()
+        self.assertIn("failure", self.log.read_text(encoding="utf-8"))
+
+    def test_hosted_preflight_accepts_only_the_recorded_python_test_success(self):
+        runner = object.__new__(verification.VerificationRunner)
+        runner._workflow_identity = lambda: {"runId": "123", "runAttempt": "1"}
+        runner._workflow_identity_is_complete = lambda _identity: True
+
+        with patch.dict(os.environ, {"PIKADEX_PYTHON_TEST_STEP_OUTCOME": "success"}), patch.object(
+            verification.subprocess, "run"
+        ) as run:
+            runner._verify_python_regression_tests(self.log)
+
+        run.assert_not_called()
+        self.assertIn("success", self.log.read_text(encoding="utf-8"))
+
+    def test_ci_runs_each_local_regression_module_in_one_unittest_command(self):
+        workflow_path = Path(verification.__file__).resolve().parents[1] / ".github/workflows/ci.yml"
+        workflow = workflow_path.read_text(encoding="utf-8")
+        step_start = workflow.index("id: python_tests")
+        run_marker = "run: >-"
+        self.assertEqual(workflow.find(run_marker, step_start), workflow.find("run:", step_start))
+        block_start = workflow.index(run_marker, step_start) + len(run_marker)
+        block_end = workflow.index("\n      - name:", block_start)
+        command_lines = [line.strip() for line in workflow[block_start:block_end].splitlines() if line.strip()]
+        expected_lines = ["python3 -m unittest -v", *verification.PYTHON_REGRESSION_TEST_MODULES]
+
+        self.assertEqual(command_lines, expected_lines)
+
+
+if __name__ == "__main__":
+    unittest.main()

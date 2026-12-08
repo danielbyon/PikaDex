@@ -5,13 +5,23 @@
 	};
 	objectVersion = 54;
 	objects = {
+		D12600000000000000000001 /* TeamEntryPersistenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeamEntryPersistenceTests.swift; sourceTree = "<group>"; };
+		D12600000000000000000002 /* TeamWidgetRenderingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeamWidgetRenderingTests.swift; sourceTree = "<group>"; };
+		D12600000000000000000003 /* ReferenceImages */ = {isa = PBXFileReference; lastKnownFileType = folder; path = ReferenceImages; sourceTree = "<group>"; };
+		D12600000000000000000010 /* TeamEntryPersistenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D12600000000000000000001 /* TeamEntryPersistenceTests.swift */; };
+		D12600000000000000000011 /* TeamWidgetRenderingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D12600000000000000000002 /* TeamWidgetRenderingTests.swift */; };
+		D12600000000000000000012 /* TeamWidgetEntryView.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = 65BB4BA2257F739100298D10 /* TeamWidgetEntryView.swift */; };
+		D12600000000000000000014 /* ReferenceImages in Resources */ = {isa = PBXBuildFile; fileRef = D12600000000000000000003 /* ReferenceImages */; };
+		D12600000000000000000015 /* URL+DeepLinks.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = 6594F7C72588EF5700150E4A /* URL+DeepLinks.swift */; };
+		D12600000000000000000016 /* TeamWidgetProvider.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = 65BB4BBE257F73CA00298D10 /* TeamWidgetProvider.swift */; };
+
 A20A00000000000000000001 /* PokedexWidgetExtensionTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PokedexWidgetExtensionTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 A20A00000000000000000002 /* TeamEntryResolverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeamEntryResolverTests.swift; sourceTree = "<group>"; };
 A20A00000000000000000003 /* TeamEntryResolverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20A00000000000000000002 /* TeamEntryResolverTests.swift */; };
 A20A00000000000000000004 /* PokedexWidgetExtensionTests */ = {isa = PBXGroup; children = (A20A00000000000000000002 /* TeamEntryResolverTests.swift */, ); path = PokedexWidgetExtensionTests; sourceTree = "<group>"; };
-A20A00000000000000000005 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A20A00000000000000000003 /* TeamEntryResolverTests.swift in Sources */, A20A00000000000000000010 /* TeamEntry.swift in Sources */, A20A00000000000000000011 /* PokemonImageNameFormatter+HardcodedIndices.swift in Sources */, A20A0000000000000000001A /* TeamEntryResolver.swift in Sources */, A21A00000000000000000002 /* TeamIntentHandlerTests.swift in Sources */, A21A00000000000000000003 /* IntentHandler.swift in Test Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
+		A20A00000000000000000005 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A20A00000000000000000003 /* TeamEntryResolverTests.swift in Sources */, A20A00000000000000000010 /* TeamEntry.swift in Sources */, A20A00000000000000000011 /* PokemonImageNameFormatter+HardcodedIndices.swift in Sources */, A20A0000000000000000001A /* TeamEntryResolver.swift in Sources */, A21A00000000000000000002 /* TeamIntentHandlerTests.swift in Sources */, A21A00000000000000000003 /* IntentHandler.swift in Test Sources */, D12600000000000000000010 /* TeamEntryPersistenceTests.swift in Sources */, D12600000000000000000011 /* TeamWidgetRenderingTests.swift in Sources */, D12600000000000000000012 /* TeamWidgetEntryView.swift in Test Sources */, D12600000000000000000015 /* URL+DeepLinks.swift in Test Sources */, D12600000000000000000016 /* TeamWidgetProvider.swift in Test Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
 A20A00000000000000000006 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A20A00000000000000000012 /* PokedexCore.framework in Frameworks */, A20A00000000000000000013 /* PokedexUI.framework in Frameworks */, A21A00000000000000000006 /* AppSupport in Frameworks */, A21A00000000000000000007 /* Dependencies in Frameworks */, ); runOnlyForDeploymentPostprocessing = 0; };
-A20A00000000000000000007 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A20A00000000000000000007 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (D12600000000000000000014 /* ReferenceImages in Resources */, ); runOnlyForDeploymentPostprocessing = 0; };
 A20A00000000000000000008 /* Pokedex app test host proxy */ = {isa = PBXContainerItemProxy; containerPortal = 6547F7EA237968D20091A083 /* Project object */; proxyType = 1; remoteGlobalIDString = 6547F7F1237968D20091A083; remoteInfo = Pokedex; };
 A20A00000000000000000009 /* Pokedex app test host dependency */ = {isa = PBXTargetDependency; target = 6547F7F1237968D20091A083 /* Pokedex */; targetProxy = A20A00000000000000000008 /* Pokedex app test host proxy */; };
 A20A0000000000000000000A /* Widget extension test dependency proxy */ = {isa = PBXContainerItemProxy; containerPortal = 6547F7EA237968D20091A083 /* Project object */; proxyType = 1; remoteGlobalIDString = 65FC40832574636700E64BD0; remoteInfo = PokedexWidgetExtension; };
@@ -294,6 +304,8 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 		6540236A2979101A005BF4DC /* TeamListViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 654023662979101A005BF4DC /* TeamListViewModelTests.swift */; };
 		F70000000000000000000002 /* Game+BitwiseValue.swift in Sources */ = {isa = PBXBuildFile; fileRef = F70000000000000000000001 /* Game+BitwiseValue.swift */; };
 		F70000000000000000000004 /* DeepLinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F70000000000000000000003 /* DeepLinkTests.swift */; };
+		D26000000000000000000002 /* AppLaunchProfileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D26000000000000000000001 /* AppLaunchProfileTests.swift */; };
+		D26000000000000000000004 /* AppLaunchProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = D26000000000000000000003 /* AppLaunchProfile.swift */; };
 		F70000000000000000000006 /* StatCalculatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F70000000000000000000005 /* StatCalculatorTests.swift */; };
 		F70000000000000000000008 /* TeamTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F70000000000000000000007 /* TeamTests.swift */; };
 		F7000000000000000000000A /* GameBitwiseValueTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F70000000000000000000009 /* GameBitwiseValueTests.swift */; };
@@ -366,7 +378,6 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 		65881A89247FE88300526CBD /* StoreCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65881A88247FE88200526CBD /* StoreCell.swift */; };
 		65881A8B247FE8AE00526CBD /* StoreSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65881A8A247FE8AE00526CBD /* StoreSection.swift */; };
 		658C085329793503009D50A1 /* PokedexUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 658C085229793503009D50A1 /* PokedexUITests.swift */; };
-		A20A00000000000000000020 /* WidgetIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20A00000000000000000021 /* WidgetIntegrationTests.swift */; };
 		658C0855297936A6009D50A1 /* CombineSchedulers in Frameworks */ = {isa = PBXBuildFile; productRef = 658C0854297936A6009D50A1 /* CombineSchedulers */; };
 		658C08572979416F009D50A1 /* PokemonImageNameFormatter+HardcodedIndices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 658C08562979416E009D50A1 /* PokemonImageNameFormatter+HardcodedIndices.swift */; };
 		658D0A6C2726ADB60054A6B1 /* UpdateMessageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 658D0A6B2726ADB60054A6B1 /* UpdateMessageView.swift */; };
@@ -1002,6 +1013,7 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 		654023782979114B005BF4DC /* View+Fonts.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "View+Fonts.swift"; sourceTree = "<group>"; };
 		F70000000000000000000001 /* Game+BitwiseValue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Game+BitwiseValue.swift"; sourceTree = "<group>"; };
 		F70000000000000000000003 /* DeepLinkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepLinkTests.swift; sourceTree = "<group>"; };
+		D26000000000000000000001 /* AppLaunchProfileTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLaunchProfileTests.swift; sourceTree = "<group>"; };
 		F70000000000000000000005 /* StatCalculatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatCalculatorTests.swift; sourceTree = "<group>"; };
 		F70000000000000000000007 /* TeamTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeamTests.swift; sourceTree = "<group>"; };
 		F70000000000000000000009 /* GameBitwiseValueTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameBitwiseValueTests.swift; sourceTree = "<group>"; };
@@ -1009,6 +1021,7 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 		6547B3F5290275770092EE2F /* Items.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Items.xcassets; sourceTree = "<group>"; };
 		6547F7F2237968D20091A083 /* PikaDex.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PikaDex.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		6547F7F5237968D20091A083 /* PokedexApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PokedexApp.swift; sourceTree = "<group>"; };
+		D26000000000000000000003 /* AppLaunchProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLaunchProfile.swift; sourceTree = "<group>"; };
 		6547F7FC237968D20091A083 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		6547F7FE237968D50091A083 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		6547F801237968D50091A083 /* Preview Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Preview Assets.xcassets"; sourceTree = "<group>"; };
@@ -1056,7 +1069,6 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 		65881A88247FE88200526CBD /* StoreCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreCell.swift; sourceTree = "<group>"; };
 		65881A8A247FE8AE00526CBD /* StoreSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreSection.swift; sourceTree = "<group>"; };
 		658C085229793503009D50A1 /* PokedexUITests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PokedexUITests.swift; sourceTree = "<group>"; };
-		A20A00000000000000000021 /* WidgetIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetIntegrationTests.swift; sourceTree = "<group>"; };
 		658C08562979416E009D50A1 /* PokemonImageNameFormatter+HardcodedIndices.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "PokemonImageNameFormatter+HardcodedIndices.swift"; sourceTree = "<group>"; };
 		658D0A6B2726ADB60054A6B1 /* UpdateMessageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateMessageView.swift; sourceTree = "<group>"; };
 		6594F7C72588EF5700150E4A /* URL+DeepLinks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "URL+DeepLinks.swift"; path = "Pokedex/Utilities/URL+DeepLinks.swift"; sourceTree = SOURCE_ROOT; };
@@ -1375,6 +1387,7 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			children = (
 				6547F7FC237968D20091A083 /* ContentView.swift */,
 				6547F7F5237968D20091A083 /* PokedexApp.swift */,
+				D26000000000000000000003 /* AppLaunchProfile.swift */,
 				658D0A6B2726ADB60054A6B1 /* UpdateMessageView.swift */,
 				6562BFF0274A60FA00A9C0F9 /* UpdateMessages.swift */,
 			);
@@ -1884,7 +1897,6 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			isa = PBXGroup;
 			children = (
 				658C085229793503009D50A1 /* PokedexUITests.swift */,
-				A20A00000000000000000021 /* WidgetIntegrationTests.swift */,
 			);
 			path = PokedexUITests;
 			sourceTree = "<group>";
@@ -2155,6 +2167,7 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			isa = PBXGroup;
 			children = (
 				F70000000000000000000003 /* DeepLinkTests.swift */,
+				D26000000000000000000001 /* AppLaunchProfileTests.swift */,
 				6547F811237968D50091A083 /* Info.plist */,
 			);
 			path = PokedexTests;
@@ -2165,6 +2178,9 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			children = (
 				A20A00000000000000000002 /* TeamEntryResolverTests.swift */,
 				B7E6C4A1D29F4782A03E05C1 /* TeamIntentHandlerTests.swift */,
+				D12600000000000000000001 /* TeamEntryPersistenceTests.swift */,
+				D12600000000000000000002 /* TeamWidgetRenderingTests.swift */,
+				D12600000000000000000003 /* ReferenceImages */,
 			);
 			path = PokedexWidgetExtensionTests;
 			sourceTree = "<group>";
@@ -3831,6 +3847,7 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D26000000000000000000004 /* AppLaunchProfile.swift in Sources */,
 				65EE7DC8297A516000CBA045 /* LocationAreaViewModel.swift in Sources */,
 				65EE7DFA297A516000CBA045 /* SelectAbility.swift in Sources */,
 				65EE7DD9297A516000CBA045 /* LearnsetCell.swift in Sources */,
@@ -3970,6 +3987,7 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			buildActionMask = 2147483647;
 			files = (
 				F70000000000000000000004 /* DeepLinkTests.swift in Sources */,
+				D26000000000000000000002 /* AppLaunchProfileTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -3978,7 +3996,6 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			buildActionMask = 2147483647;
 			files = (
 				658C085329793503009D50A1 /* PokedexUITests.swift in Sources */,
-				A20A00000000000000000020 /* WidgetIntegrationTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

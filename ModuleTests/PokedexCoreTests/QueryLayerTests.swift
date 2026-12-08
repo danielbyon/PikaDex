@@ -5,14 +5,17 @@
 //  Verifies the request/execution boundary and the observable query lifecycle.
 //
 
+import Combine
 import CoreData
 import XCTest
 
-@testable import PokedexCore
+@_spi(QueryEvaluationTesting) @testable import PokedexCore
 
 final class QueryLayerTests: XCTestCase {
 
-    fileprivate struct FixtureError: Error { }
+    fileprivate struct FixtureError: LocalizedError {
+        var errorDescription: String? { "The query layer fixture store is unavailable." }
+    }
 
     func testInitialFetchAndFilterChangePublishDeterministicStates() throws {
         let stores = try PersistenceBootstrap.makeInMemoryForTesting()
@@ -20,22 +23,61 @@ final class QueryLayerTests: XCTestCase {
         try stores.userData.save(caughtPokemon(name: "Sprigatito", index: 906, game: .scarlet))
         let observer = QueryObserver<CaughtPokemon>()
         var states: [QueryState] = []
+        var evaluations: [QueryEvaluationSnapshot<CaughtPokemon>] = []
+        var observableNotifications = 0
+        let notificationCancellable = observer.objectWillChange.sink { _ in
+            observableNotifications += 1
+        }
+        defer { notificationCancellable.cancel() }
         observer.stateDidChange = { states.append($0) }
+        observer.evaluationDidChange = { evaluations.append($0) }
+        XCTAssertEqual(observableNotifications, 0, "Registering query observers must not invalidate the view.")
 
-        observer.update(filter: CaughtPokemonFilter(game: .national), dataStore: stores.userData)
+        observer.update(
+            filter: CaughtPokemonFilter(game: .national),
+            dataStore: stores.userData,
+            sendObjectWillChange: false
+        )
 
         XCTAssertEqual(states, [.loading, .loaded])
+        XCTAssertEqual(evaluations.map(\.state), [.loading, .loaded])
         XCTAssertEqual(observer.results.state, .loaded)
         XCTAssertEqual(observer.results.map(\.pokemonName), ["Bulbasaur"])
+        XCTAssertEqual(observableNotifications, 0)
         let nationalController = try XCTUnwrap(observer.controller)
+        let nationalEvaluation = observer.evaluationSnapshot
+
+        XCTAssertEqual(nationalEvaluation.appliedFilter, CaughtPokemonFilter(game: .national))
+        XCTAssertEqual(nationalEvaluation.observerIdentifier, ObjectIdentifier(observer))
+        XCTAssertEqual(nationalEvaluation.controllerIdentifier, ObjectIdentifier(nationalController))
+        XCTAssertEqual(nationalEvaluation.dataStoreIdentifier, ObjectIdentifier(stores.userData))
+        XCTAssertNil(nationalEvaluation.underlyingErrorDescription)
+        XCTAssertEqual(nationalEvaluation.state, .loaded)
+        XCTAssertEqual(nationalEvaluation.results.map(\.pokemonName), ["Bulbasaur"])
 
         states.removeAll()
-        observer.update(filter: CaughtPokemonFilter(game: .scarlet), dataStore: stores.userData)
+        evaluations.removeAll()
+        observer.update(
+            filter: CaughtPokemonFilter(game: .scarlet),
+            dataStore: stores.userData,
+            sendObjectWillChange: false
+        )
+        let scarletEvaluation = observer.evaluationSnapshot
 
         XCTAssertEqual(states, [.loading, .loaded])
+        XCTAssertEqual(evaluations.map(\.state), [.loading, .loaded])
         XCTAssertEqual(observer.results.map(\.pokemonName), ["Sprigatito"])
+        XCTAssertEqual(observableNotifications, 0)
         XCTAssertFalse(observer.controller === nationalController)
         XCTAssertNil(nationalController.delegate)
+        XCTAssertEqual(scarletEvaluation.appliedFilter, CaughtPokemonFilter(game: .scarlet))
+        XCTAssertEqual(scarletEvaluation.observerIdentifier, nationalEvaluation.observerIdentifier)
+        XCTAssertGreaterThan(scarletEvaluation.generation, nationalEvaluation.generation)
+        XCTAssertNotEqual(scarletEvaluation.controllerIdentifier, nationalEvaluation.controllerIdentifier)
+        XCTAssertEqual(scarletEvaluation.dataStoreIdentifier, ObjectIdentifier(stores.userData))
+        XCTAssertNil(scarletEvaluation.underlyingErrorDescription)
+        XCTAssertEqual(scarletEvaluation.state, .loaded)
+        XCTAssertEqual(scarletEvaluation.results.map(\.pokemonName), ["Sprigatito"])
     }
 
     func testUnchangedInputAndEquivalentStoreWrapperReuseController() throws {
@@ -113,9 +155,16 @@ final class QueryLayerTests: XCTestCase {
         try stores.userData.save(caughtPokemon(name: "Bulbasaur", index: 1, game: .national))
         let observer = QueryObserver<CaughtPokemon>()
         observer.update(filter: CaughtPokemonFilter(game: .national), dataStore: stores.userData)
+        var observableNotifications = 0
+        let notificationCancellable = observer.objectWillChange.sink { _ in
+            observableNotifications += 1
+        }
+        defer { notificationCancellable.cancel() }
 
         try stores.userData.save(caughtPokemon(name: "Charmander", index: 4, game: .national))
         XCTAssertEqual(observer.results.map(\.pokemonName), ["Bulbasaur", "Charmander"])
+        XCTAssertGreaterThan(observableNotifications, 0, "Fetched-results insertion must invalidate the query observer.")
+        let insertionNotifications = observableNotifications
 
         try stores.userData.remove(
             CaughtPokemon.self,
@@ -123,6 +172,7 @@ final class QueryLayerTests: XCTestCase {
         )
         XCTAssertEqual(observer.results.map(\.pokemonName), ["Charmander"])
         XCTAssertEqual(observer.results.state, .loaded)
+        XCTAssertGreaterThan(observableNotifications, insertionNotifications, "Fetched-results deletion must invalidate the query observer.")
     }
 
     func testUnavailableStoreRetainsRowsAndSuccessfulRetryClearsFailure() throws {
@@ -131,30 +181,44 @@ final class QueryLayerTests: XCTestCase {
         let observer = QueryObserver<CaughtPokemon>()
         observer.update(filter: CaughtPokemonFilter(game: .national), dataStore: stores.userData)
 
+        let unavailableStore = DataStore(error: FixtureError())
         observer.update(
             filter: CaughtPokemonFilter(game: .national),
-            dataStore: DataStore(error: FixtureError())
+            dataStore: unavailableStore
         )
+        let unavailableEvaluation = observer.evaluationSnapshot
 
         XCTAssertEqual(observer.results.state, .failed(.unavailableStore))
         XCTAssertEqual(observer.results.map(\.pokemonName), ["Bulbasaur"])
         XCTAssertNotNil(observer.diagnosticError)
+        XCTAssertEqual(unavailableEvaluation.dataStoreIdentifier, ObjectIdentifier(unavailableStore))
+        XCTAssertEqual(unavailableEvaluation.state, .failed(.unavailableStore))
+        XCTAssertTrue(unavailableEvaluation.underlyingErrorDescription?.contains("fixture store is unavailable") == true)
 
         observer.update(filter: CaughtPokemonFilter(game: .national), dataStore: stores.userData)
+        let recoveredEvaluation = observer.evaluationSnapshot
 
         XCTAssertEqual(observer.results.state, .loaded)
         XCTAssertEqual(observer.results.map(\.pokemonName), ["Bulbasaur"])
         XCTAssertNil(observer.diagnosticError)
+        XCTAssertEqual(recoveredEvaluation.dataStoreIdentifier, ObjectIdentifier(stores.userData))
+        XCTAssertNil(recoveredEvaluation.underlyingErrorDescription)
     }
 
     func testInitialUnavailableStoreFailureHasNoRows() {
         let observer = QueryObserver<CaughtPokemon>()
+        var observableNotifications = 0
+        let notificationCancellable = observer.objectWillChange.sink { _ in
+            observableNotifications += 1
+        }
+        defer { notificationCancellable.cancel() }
 
         observer.update(
             filter: CaughtPokemonFilter(game: .national),
             dataStore: DataStore(error: FixtureError())
         )
 
+        XCTAssertGreaterThan(observableNotifications, 0, "Direct observer updates must retain their invalidation behavior.")
         XCTAssertEqual(observer.results.state, .failed(.unavailableStore))
         XCTAssertTrue(observer.results.isEmpty)
     }

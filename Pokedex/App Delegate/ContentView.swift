@@ -29,6 +29,7 @@ struct ContentView: View {
     @StateObject private var navigationStore = NavigationStore()
     @StateObject private var sheetState = SheetState<ContentViewSheet>()
     let continuity: ContentViewContinuityProbe?
+    let isTestProfileActive: Bool
 
     private var spacing: CGFloat { 16.0 }
     private var largeButtonHeight: CGFloat { 150.0 }
@@ -56,8 +57,12 @@ struct ContentView: View {
         ), spacing: spacing)]
     }
 
-    init(continuity: ContentViewContinuityProbe? = nil) {
+    init(
+        continuity: ContentViewContinuityProbe? = nil,
+        isTestProfileActive: Bool = false
+    ) {
         self.continuity = continuity
+        self.isTestProfileActive = isTestProfileActive
     }
 
     var body: some View {
@@ -106,6 +111,15 @@ struct ContentView: View {
                     .colorSchemeModifier()
             }
             .onOpenURL(perform: handleURL)
+        }
+        .overlay(alignment: .topLeading) {
+            if isTestProfileActive {
+                Text("Isolated test profile active")
+                    .font(.system(size: 1))
+                    .accessibilityIdentifier("pokedex.appLaunchProfile.active")
+                    .opacity(0.01)
+                    .allowsHitTesting(false)
+            }
         }
         .navigationStore(navigationStore)
         .background {
@@ -247,7 +261,8 @@ struct ContentView: View {
                 BattleAssistant(
                     game: settings.currentGame,
                     userDefaults: continuity?.battleAssistantUserDefaults ?? .appGroup,
-                    continuity: continuity
+                    continuity: continuity,
+                    dataStore: dependencyContext.persistenceStores?.pokedex
                 )
             case .dualType:
                 DualTypeChecker(game: settings.currentGame, continuity: continuity)
@@ -427,30 +442,49 @@ struct ContentView: View {
     }
 
     private func handleURL(_ url: URL) {
+        AppURLHandler.handle(
+            url,
+            selectGame: { settings.currentGame = $0 },
+            openPokemon: { navigationStore.path = .init([Route.tab(.pokemon)]) },
+            openTeams: { navigationStore.path = .init([Route.tab(.teams)]) }
+        )
+    }
+
+}
+
+/// Applies the game and section changes used when the app opens a URL.
+enum AppURLHandler {
+
+    static func handle(
+        _ url: URL,
+        selectGame: (Game) -> Void,
+        openPokemon: () -> Void,
+        openTeams: () -> Void
+    ) {
         guard url.isDeepLink else {
             debugPrint("Unsupported URL: \(url)")
             return
         }
 
         if let game = url.game {
-            settings.currentGame = game
+            selectGame(game)
         }
 
         switch url.supportedHost {
         case .pokemon:
-            navigationStore.path = .init([Route.tab(.pokemon)])
+            openPokemon()
         case .teams:
-            navigationStore.path = .init([Route.tab(.teams)])
+            openTeams()
         default:
             debugPrint("Unsupported host: \(url)")
-            break
         }
     }
-
 }
 
 /// Reports root state while leaving its navigation and presentation models owned by SwiftUI.
 struct ContentViewContinuityProbe {
+    /// Identifies one probe value so mounted views can refresh callbacks when it changes.
+    let identity = UUID()
     let transitionGeneration: () -> Int
     let onGeometry: ((ContentViewGeometrySnapshot) -> Void)?
     let onHomeGridGeometry: ((ContentViewGridGeometrySnapshot) -> Void)?
@@ -464,6 +498,7 @@ struct ContentViewContinuityProbe {
     let onPokemonFilterGeometry: ((PokemonFilterGeometrySnapshot) -> Void)?
     let onBattleAssistantSnapshot: ((BattleAssistantContinuitySnapshot) -> Void)?
     let onBattleAssistantActionsReady: ((BattleAssistantContinuityActions) -> Void)?
+    let onBattleAssistantLearnsetSnapshot: ((BattleAssistantLearnsetSnapshot) -> Void)?
     let onDualTypeSnapshot: ((DualTypeContinuitySnapshot) -> Void)?
     let onDualTypeActionsReady: ((DualTypeContinuityActions) -> Void)?
     let onTeamListSnapshot: ((TeamListContinuitySnapshot) -> Void)?
@@ -494,6 +529,7 @@ struct ContentViewContinuityProbe {
         onPokemonFilterGeometry: ((PokemonFilterGeometrySnapshot) -> Void)? = nil,
         onBattleAssistantSnapshot: ((BattleAssistantContinuitySnapshot) -> Void)? = nil,
         onBattleAssistantActionsReady: ((BattleAssistantContinuityActions) -> Void)? = nil,
+        onBattleAssistantLearnsetSnapshot: ((BattleAssistantLearnsetSnapshot) -> Void)? = nil,
         onDualTypeSnapshot: ((DualTypeContinuitySnapshot) -> Void)? = nil,
         onDualTypeActionsReady: ((DualTypeContinuityActions) -> Void)? = nil,
         onTeamListSnapshot: ((TeamListContinuitySnapshot) -> Void)? = nil,
@@ -523,6 +559,7 @@ struct ContentViewContinuityProbe {
         self.onPokemonFilterGeometry = onPokemonFilterGeometry
         self.onBattleAssistantSnapshot = onBattleAssistantSnapshot
         self.onBattleAssistantActionsReady = onBattleAssistantActionsReady
+        self.onBattleAssistantLearnsetSnapshot = onBattleAssistantLearnsetSnapshot
         self.onDualTypeSnapshot = onDualTypeSnapshot
         self.onDualTypeActionsReady = onDualTypeActionsReady
         self.onTeamListSnapshot = onTeamListSnapshot
