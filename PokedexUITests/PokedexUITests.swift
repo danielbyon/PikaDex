@@ -306,18 +306,6 @@ final class PokedexUITests: XCTestCase {
         XCTAssertEqual(heightPreference.value as? String, "1", app.debugDescription)
     }
 
-    func testTeamDeepLinkChangesGameAndOpensTeams() throws {
-        let app = try launchPokedex()
-        let deepLink = try XCTUnwrap(URL(string: "pikadex://teams?game=shield"))
-        app.open(deepLink)
-
-        XCTAssertTrue(app.navigationBars["Teams"].waitForExistence(timeout: 10), app.debugDescription)
-        app.buttons["Home"].tap()
-        let selectedGame = homeGameHeader(in: app)
-        XCTAssertTrue(selectedGame.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(selectedGame.label.localizedCaseInsensitiveContains("Shield"), app.debugDescription)
-    }
-
     private func launchPokedex() throws -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment = try applicationEnvironment(includeInitializationToken: true)

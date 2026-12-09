@@ -69,6 +69,12 @@ link and search path, and rejects a second catalog or PokedexCore framework
 inside either extension. It records the result in `provenance.json` under
 `installedUICatalog`.
 
+On hosted simulator failures, the verifier records timings for the commands it
+ran. CI samples surviving processes before cleanup, then collects bounded
+historical logs around the canonical failed gate after cleanup. The evidence
+artifact labels truncated and unavailable observations. The canonical verifier
+determines the qualification result.
+
 CI uses the staged runner in `Scripts/ci_catalog_verification.py`. Its prepare
 stage fingerprints tracked generation sources, the catalog model, pinned
 configuration, and a finite set of toolchain scalars before crawler checkout

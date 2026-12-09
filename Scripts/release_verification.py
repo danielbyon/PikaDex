@@ -15,6 +15,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 import uuid
 import xml.etree.ElementTree as ET
 
@@ -48,6 +49,7 @@ REQUIRED_JOURNEY_SUITE_NAMES = {"UserJourneyUITests"}
 PYTHON_REGRESSION_TEST_MODULES = (
     "Scripts.tests.test_release_verification_inventory",
     "Scripts.tests.test_capture_enumeration_xcresult",
+    "Scripts.tests.test_capture_simulator_failure",
     "Scripts.tests.test_catalog_cache",
     "Scripts.tests.test_ci_catalog_verification",
     "Scripts.tests.test_generated_database_selection",
@@ -1396,6 +1398,7 @@ class VerificationRunner:
             return False
         finally:
             record["finishedAt"] = utc_now()
+            self._record_gate_simulator(name, record)
             self._write_manifest()
 
     def _require_process(self, args: list[str], log: Path, env: dict | None = None) -> None:
@@ -1455,6 +1458,7 @@ class VerificationRunner:
                 timeout=900,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
+            outcome = "timed_out" if isinstance(error, subprocess.TimeoutExpired) else "launch_error"
             with log.open("a", encoding="utf-8") as output:
                 output.write(f"$ {' '.join(command)}\n{type(error).__name__}: {error}\n")
             raise GateFailure(
@@ -1474,11 +1478,8 @@ class VerificationRunner:
             )
 
     def _resolve_simulator(self, log: Path) -> None:
-        result = subprocess.run(
-            ["/usr/bin/xcrun", "simctl", "list", "devices", "available", "--json"],
-            capture_output=True,
-            text=True,
-            check=False,
+        result = self._run_recorded_simctl(
+            log, ["/usr/bin/xcrun", "simctl", "list", "devices", "available", "--json"]
         )
         log.write_text(result.stdout + result.stderr, encoding="utf-8")
         if result.returncode:
@@ -1490,10 +1491,79 @@ class VerificationRunner:
         self.simulator_info = resolve_simulator_descriptor(self.simulator_destination_text, document)
         self.simulator_destination = f"platform=iOS Simulator,id={self.simulator_info['identifier']}"
 
+    def _record_gate_simulator(self, gate: str, record: dict) -> None:
+        """Keep failure-time identity separate from the ownership record cleanup updates."""
+        try:
+            if gate in {"disposable_simulator_provision", "disposable_simulator_cleanup",
+                        "enumerate_UserJourneyUITests", "execute_UserJourneyUITests"}:
+                ownership = self._read_ui_simulator_ownership()
+                device = ownership.get("device", {})
+                identifier = ownership.get("deviceIdentifier")
+                record["simulatorObservation"] = {
+                    "kind": "disposable", "ownershipState": ownership.get("state"),
+                    "device": device if identifier and device.get("identifier") == identifier else None,
+                }
+            elif gate.startswith(("enumerate_", "execute_")) and any(
+                suite["name"] == gate.split("_", 1)[1] and suite["platform"] == "ios-simulator"
+                for suite in self.configuration["suites"]
+            ):
+                record["simulatorObservation"] = {
+                    "kind": "base", "device": dict(self.simulator_info),
+                }
+        except Exception as error:
+            record["simulatorObservation"] = {"unavailable": type(error).__name__}
+
+    def _record_simulator_command(
+        self, log: Path, command: list[str], started: str, elapsed: float,
+        timeout: int | None, outcome: str, exit_code: int | None,
+    ) -> None:
+        """Attach bounded command timings to the gate that issued the command."""
+        try:
+            if log.parent != self.evidence / "logs":
+                return
+            gate = self.gates.get(log.stem)
+            if gate is None or gate["status"] != "running":
+                return
+            arguments = command.copy()
+            if len(arguments) >= 8 and arguments[4:7] == ["launchctl", "setenv", "PIKADEX_TEST_PROFILE_TOKEN"]:
+                arguments[7] = "<redacted>"
+            commands = gate.setdefault("simulatorCommands", [])
+            if len(commands) >= 16:
+                commands.pop(0)
+                gate["simulatorCommandsEvicted"] = gate.get("simulatorCommandsEvicted", 0) + 1
+            commands.append({
+                "command": arguments, "startedAt": started, "finishedAt": utc_now(),
+                "elapsedSeconds": elapsed, "timeoutSeconds": timeout,
+                "outcome": outcome, "exitCode": exit_code,
+            })
+        except Exception as error:
+            print(f"Simulator command metadata unavailable ({type(error).__name__})", file=sys.stderr)
+
+    def _run_recorded_simctl(
+        self, log: Path, command: list[str], timeout: int | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        started = utc_now()
+        clock_start = time.monotonic()
+        outcome = "unavailable"
+        exit_code = None
+        try:
+            options = {"timeout": timeout} if timeout is not None else {}
+            result = subprocess.run(command, capture_output=True, text=True, check=False, **options)
+            outcome = "completed"
+            exit_code = result.returncode
+            return result
+        except (OSError, subprocess.TimeoutExpired) as error:
+            outcome = "timed_out" if isinstance(error, subprocess.TimeoutExpired) else "launch_error"
+            raise
+        finally:
+            self._record_simulator_command(
+                log, command, started, time.monotonic() - clock_start, timeout, outcome, exit_code
+            )
+
     def _run_simulator_command(self, arguments: list[str], log: Path, timeout: int = 180) -> str:
         command = ["/usr/bin/xcrun", "simctl", *arguments]
         try:
-            result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=timeout)
+            result = self._run_recorded_simctl(log, command, timeout)
         except (OSError, subprocess.TimeoutExpired) as error:
             with log.open("a", encoding="utf-8") as output:
                 output.write(f"$ {' '.join(command)}\n{type(error).__name__}: {error}\n")

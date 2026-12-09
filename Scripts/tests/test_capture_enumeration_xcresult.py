@@ -466,7 +466,7 @@ class EnumerationResultSelectionTests(unittest.TestCase):
             encoding="utf-8"
         )
         step = workflow.split("      - name: Build app and run canonical suites\n", 1)[1]
-        run_block = step.split("        run: |\n", 1)[1].split("      # Run this before", 1)[0]
+        run_block = step.split("        run: |\n", 1)[1].split("      # Publish the staged", 1)[0]
         shell = textwrap.dedent(run_block)
         scripts = self.root / "workflow-fixture" / "Scripts"
         scripts.mkdir(parents=True)

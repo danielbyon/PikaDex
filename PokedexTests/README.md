@@ -1,8 +1,14 @@
 # Test target ownership
 
-`PokedexTests` is a hosted application test target for app-owned composition behavior. It contains only `DeepLinkTests.swift`, which verifies the pure URL parsing and route-construction seam implemented by the application target. The target depends on `Pokedex`, uses `PikaDex.app` as `TEST_HOST` and `BUNDLE_LOADER`, remains on iOS 17 and Swift 5, and enables targeted strict-concurrency checking.
+The shared `PokedexTests` scheme runs two app-hosted targets.
+`PokedexTests` covers URL parsing, the built app's custom scheme registration,
+and isolated launch authorization. `PokedexWidgetExtensionTests` covers widget
+rendering, Team and intent selection, and the links used by widget content.
 
-The application host is intentional: `URL+DeepLinks.swift` belongs to the app composition layer and is not a reusable `PokedexCore` contract. Tests do not launch the app, use `UIApplication`, mutate navigation state, read user defaults, or load production SQLite resources.
+`PokedexConcurrencyTests` exercises app-owned state, persistence and mounted
+SwiftUI behavior. Its team URL test invokes the production callback on a
+mounted root and checks the selected game and live navigation state. The test
+uses isolated defaults and stores and does not request OS URL delivery.
 
 Reusable domain contracts belong to `PokedexCoreTests` and run through the shared `Modules` scheme:
 
@@ -41,7 +47,7 @@ Pipeline implementation tests remain in `PokedexTests/DatabasePipeline` on disk 
 
 ## Running the hosted tests
 
-Run the app-owned tests without launching the application:
+Run the app-owned tests using the simulator application host:
 
 ```sh
 rtk xcodebuild test \

@@ -5,6 +5,16 @@ import PokedexCore
 
 final class DeepLinkTests: XCTestCase {
 
+    func testHostBundleRegistersPikaDexURLScheme() throws {
+        XCTAssertEqual(Bundle.main.bundleIdentifier, "com.danielbyon.pokepedia")
+        let registrations = try XCTUnwrap(
+            Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]]
+        )
+        XCTAssertTrue(registrations.contains {
+            ($0["CFBundleURLSchemes"] as? [String])?.contains("pikadex") == true
+        })
+    }
+
     func testPokemonRouteConstructionAndParsing() throws {
         let url = try XCTUnwrap(URL(pokemon: "Bulbasaur"))
 
