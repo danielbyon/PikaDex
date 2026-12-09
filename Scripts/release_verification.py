@@ -16,8 +16,10 @@ import stat
 import subprocess
 import sys
 import time
+import unittest
 import uuid
 import xml.etree.ElementTree as ET
+from typing import TextIO
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
@@ -70,6 +72,59 @@ class GateFailure(RuntimeError):
 
 def utc_now() -> str:
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
+def run_python_test_modules(
+    module_names: tuple[str, ...], stream: TextIO | None = None
+) -> tuple[int, dict]:
+    """Run each required module and return its discovery and execution counts.
+
+    Empty modules, discovery errors, and skipped cases fail the run so the
+    required inventory cannot shrink without detection.
+    """
+    loader = unittest.TestLoader()
+    suites = []
+    module_counts: dict[str, int] = {}
+    discovery_errors: list[str] = []
+    empty_modules: list[str] = []
+
+    for module_name in module_names:
+        previous_errors = len(loader.errors)
+        suite = loader.loadTestsFromName(module_name)
+        discovery_failed = len(loader.errors) > previous_errors
+        discovered = 0 if discovery_failed else suite.countTestCases()
+        module_counts[module_name] = discovered
+        if discovery_failed:
+            discovery_errors.append(module_name)
+        elif discovered == 0:
+            empty_modules.append(module_name)
+        suites.append(suite)
+
+    result = unittest.TextTestRunner(stream=stream, verbosity=2).run(
+        unittest.TestSuite(suites)
+    )
+    skipped = len(result.skipped)
+    summary = {
+        "moduleCounts": module_counts,
+        "discoveryErrors": discovery_errors,
+        "emptyModules": empty_modules,
+        "discovered": sum(module_counts.values()),
+        "started": result.testsRun,
+        "executed": result.testsRun - skipped,
+        "skipped": skipped,
+        "failures": len(result.failures),
+        "errors": len(result.errors),
+        "expectedFailures": len(result.expectedFailures),
+        "unexpectedSuccesses": len(result.unexpectedSuccesses),
+    }
+    passed = (
+        result.wasSuccessful()
+        and skipped == 0
+        and not empty_modules
+        and not discovery_errors
+    )
+    summary["outcome"] = "success" if passed else "failure"
+    return (0 if passed else 1), summary
 
 
 def sha256_file(path: Path) -> str:
@@ -126,7 +181,11 @@ def normalize_test_identifier(identifier: str) -> str:
 
 
 def extract_enumerated_tests(document: object) -> list[str]:
-    """Read executable cases from Xcode's compiled JSON enumeration output."""
+    """Read Xcode's compiled cases and reject malformed explicit identities.
+
+    A suite/name hierarchy supplies an identity only when Xcode omits all
+    identity fields. A present field must contain a nonempty string.
+    """
     if isinstance(document, dict) and document.get("errors"):
         raise VerificationError(f"Xcode compiled test enumeration reported errors: {document['errors']}")
     found: list[str] = []
@@ -143,12 +202,22 @@ def extract_enumerated_tests(document: object) -> list[str]:
         name = node.get("name")
         path = ancestors + ((name,) if isinstance(name, str) and name else ())
         if node_type in {"Test Case", "Test Method", "Test"} or node_kind == "test":
-            identity = node.get("nodeIdentifier") or node.get("testIdentifier") or node.get("identifier")
-            if not isinstance(identity, str) or not identity:
-                if len(path) >= 2:
-                    identity = "/".join(path[-2:])
-                else:
+            identity_field = next(
+                (
+                    field
+                    for field in ("nodeIdentifier", "testIdentifier", "identifier")
+                    if field in node
+                ),
+                None,
+            )
+            if identity_field is None:
+                if len(path) < 2:
                     raise VerificationError("Xcode enumeration contains a test case without an identity")
+                identity = "/".join(path[-2:])
+            else:
+                identity = node[identity_field]
+                if not isinstance(identity, str) or not identity.strip():
+                    raise VerificationError("Xcode enumeration contains a test case with an invalid explicit identity")
             found.append(normalize_test_identifier(identity))
             return
         for value in node.values():
@@ -373,11 +442,18 @@ def reconcile_target_enumeration(targets: list[dict], executable: list[str]) -> 
 def reconcile_results(
     expected: list[str], actual: list[dict], reported_total: int | None
 ) -> dict:
-    """Compare observed case results with the compiled inventory and summary count."""
+    """Compare case results with the compiled inventory and summary count.
+
+    Every result needs a nonempty identifier, even when the reported total
+    matches the number of observed records.
+    """
     expected_counts = collections.Counter(expected)
-    actual_counts = collections.Counter(
-        entry.get("identifier") for entry in actual if isinstance(entry.get("identifier"), str)
-    )
+    actual_identifiers = [
+        entry["identifier"]
+        for entry in actual
+        if isinstance(entry.get("identifier"), str) and entry["identifier"].strip()
+    ]
+    actual_counts = collections.Counter(actual_identifiers)
     issues: list[str] = []
     if not expected:
         issues.append("empty")
@@ -396,6 +472,8 @@ def reconcile_results(
         issues.append("failed")
     if any(status not in {"passed", "pass", "failed", "failure", "skipped", "skip"} for status in statuses):
         issues.append("unknown_result")
+    if len(actual_identifiers) != len(actual):
+        issues.append("incomplete")
     if reported_total is None or reported_total != len(actual):
         issues.append("incomplete")
     if not actual:
@@ -1444,7 +1522,7 @@ class VerificationRunner:
                 )
             return
 
-        command = [sys.executable, "-m", "unittest", "-v", *PYTHON_REGRESSION_TEST_MODULES]
+        command = [sys.executable, "-m", "Scripts.run_python_regression_tests"]
         python_environment = os.environ.copy()
         python_environment["PYTHONDONTWRITEBYTECODE"] = "1"
         try:

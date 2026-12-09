@@ -60,9 +60,18 @@ class CICatalogVerificationStageTests(unittest.TestCase):
     def test_ci_python_test_step_matches_the_local_preflight_inventory(self):
         workflow_path = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
         workflow = workflow_path.read_text(encoding="utf-8")
+        step_start = workflow.index("      - name: Run release verifier Python tests")
+        block_end = workflow.index("\n      - name:", step_start + 1)
+        step = workflow[step_start:block_end]
+        release_source = Path(release_verification.__file__).read_text(encoding="utf-8")
+        runner_path = Path(release_verification.__file__).with_name("run_python_regression_tests.py")
 
-        for module in release_verification.PYTHON_REGRESSION_TEST_MODULES:
-            self.assertIn(module, workflow)
+        self.assertIn("id: python_tests", step)
+        self.assertIn("run: python3 -m Scripts.run_python_regression_tests", step)
+        self.assertIn('"Scripts.run_python_regression_tests"', release_source)
+        self.assertIn("PIKADEX_PYTHON_TEST_STEP_OUTCOME: ${{ steps.python_tests.outcome }}", workflow)
+        self.assertTrue(runner_path.is_file())
+        self.assertIn("PYTHON_REGRESSION_TEST_MODULES", runner_path.read_text(encoding="utf-8"))
 
     def _mark_catalog_prerequisites_passed(self):
         for name in ci_verification.CATALOG_PREREQUISITE_GATES:

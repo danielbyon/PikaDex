@@ -1,9 +1,11 @@
+import io
 import json
 import os
-import sys
 import subprocess
+import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -546,19 +548,123 @@ class PythonRegressionGateTests(unittest.TestCase):
         self.temporary_directory = tempfile.TemporaryDirectory(prefix="pikadex-python-regression-gate-")
         self.addCleanup(self.temporary_directory.cleanup)
         self.log = Path(self.temporary_directory.name) / "preflight.log"
+        self.module_directory = Path(self.temporary_directory.name) / "modules"
+        self.module_directory.mkdir()
+        sys.path.insert(0, str(self.module_directory))
+        self.addCleanup(self._remove_module_directory)
+
+    def _remove_module_directory(self):
+        if str(self.module_directory) in sys.path:
+            sys.path.remove(str(self.module_directory))
+
+    def _write_module(self, source):
+        module_name = f"python_regression_fixture_{id(self):x}"
+        module_path = self.module_directory / f"{module_name}.py"
+        module_path.write_text(source, encoding="utf-8")
+        self.addCleanup(sys.modules.pop, module_name, None)
+        return module_name
+
+    def _run_modules(self, module_names):
+        runner = getattr(verification, "run_python_test_modules", None)
+        self.assertTrue(callable(runner), "the shared Python test runner is not implemented")
+        return runner(module_names, stream=io.StringIO())
+
+    def test_python_runner_accepts_successful_module_and_reports_counts(self):
+        module_name = self._write_module(
+            "import unittest\n"
+            "class RegressionTests(unittest.TestCase):\n"
+            "    def test_passes(self):\n"
+            "        self.assertTrue(True)\n"
+        )
+
+        exit_code, summary = self._run_modules((module_name,))
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(summary["discovered"], 1)
+        self.assertEqual(summary["moduleCounts"], {module_name: 1})
+        self.assertEqual(summary["executed"], 1)
+        self.assertEqual(summary["skipped"], 0)
+
+    def test_python_runner_prints_machine_readable_per_module_counts(self):
+        module_name = self._write_module(
+            "import unittest\n"
+            "class RegressionTests(unittest.TestCase):\n"
+            "    def test_passes(self):\n"
+            "        self.assertTrue(True)\n"
+        )
+        from Scripts import run_python_regression_tests
+
+        output = io.StringIO()
+        with patch.object(run_python_regression_tests, "PYTHON_REGRESSION_TEST_MODULES", (module_name,)):
+            with redirect_stdout(output):
+                exit_code = run_python_regression_tests.main()
+
+        self.assertEqual(exit_code, 0)
+        summary_line = next(
+            line for line in output.getvalue().splitlines()
+            if line.startswith("Python regression summary: ")
+        )
+        summary = json.loads(summary_line.partition(": ")[2])
+        self.assertEqual(summary["moduleCounts"], {module_name: 1})
+        self.assertEqual(summary["outcome"], "success")
+
+    def test_python_runner_rejects_decorated_and_dynamic_skips(self):
+        module_name = self._write_module(
+            "import unittest\n"
+            "class RegressionTests(unittest.TestCase):\n"
+            "    @unittest.skip('decorated skip')\n"
+            "    def test_decorated_skip(self):\n"
+            "        self.fail('must not run')\n"
+            "    def test_dynamic_skip(self):\n"
+            "        self.skipTest('runtime condition')\n"
+        )
+
+        exit_code, summary = self._run_modules((module_name,))
+
+        self.assertEqual(exit_code, 1)
+        self.assertEqual(summary["discovered"], 2)
+        self.assertEqual(summary["executed"], 0)
+        self.assertEqual(summary["skipped"], 2)
+
+    def test_python_runner_rejects_a_required_module_with_no_tests(self):
+        module_name = self._write_module("VALUE = 1\n")
+
+        exit_code, summary = self._run_modules((module_name,))
+
+        self.assertEqual(exit_code, 1)
+        self.assertEqual(summary["discovered"], 0)
+        self.assertEqual(summary["emptyModules"], [module_name])
+
+    def test_python_runner_preserves_test_failure_and_discovery_errors(self):
+        failing_module = self._write_module(
+            "import unittest\n"
+            "class RegressionTests(unittest.TestCase):\n"
+            "    def test_fails(self):\n"
+            "        self.fail('expected failure')\n"
+        )
+        failure_code, failure_summary = self._run_modules((failing_module,))
+        self.assertEqual(failure_code, 1)
+        self.assertEqual(failure_summary["failures"], 1)
+
+        missing_module = f"missing_python_regression_fixture_{id(self):x}"
+        error_code, error_summary = self._run_modules((missing_module,))
+        self.assertEqual(error_code, 1)
+        self.assertGreaterEqual(error_summary["errors"], 1)
 
     def test_local_preflight_executes_and_retains_all_python_regression_modules(self):
         runner = object.__new__(verification.VerificationRunner)
-        result = SimpleNamespace(returncode=0, stdout="Ran tests\n", stderr="")
+        module_line = "Modules: " + ", ".join(verification.PYTHON_REGRESSION_TEST_MODULES)
+        result = SimpleNamespace(returncode=0, stdout=f"{module_line}\nRan tests\n", stderr="")
 
         with patch.object(verification.subprocess, "run", return_value=result) as run:
             runner._verify_python_regression_tests(self.log)
 
         args = run.call_args.args[0]
-        self.assertEqual(args[:4], [sys.executable, "-m", "unittest", "-v"])
-        self.assertEqual(tuple(args[4:]), verification.PYTHON_REGRESSION_TEST_MODULES)
+        self.assertEqual(args, [sys.executable, "-m", "Scripts.run_python_regression_tests"])
         self.assertEqual(run.call_args.kwargs["cwd"], verification.REPOSITORY_ROOT)
         self.assertEqual(run.call_args.kwargs["env"]["PYTHONDONTWRITEBYTECODE"], "1")
+        self.assertEqual(run.call_args.kwargs["timeout"], 900)
+        self.assertIn(module_line, self.log.read_text(encoding="utf-8"))
         self.assertIn("Ran tests", self.log.read_text(encoding="utf-8"))
 
     def test_local_preflight_fails_when_a_python_regression_module_fails(self):
@@ -598,18 +704,20 @@ class PythonRegressionGateTests(unittest.TestCase):
         run.assert_not_called()
         self.assertIn("success", self.log.read_text(encoding="utf-8"))
 
-    def test_ci_runs_each_local_regression_module_in_one_unittest_command(self):
+    def test_ci_runs_shared_python_regression_runner_in_existing_step(self):
         workflow_path = Path(verification.__file__).resolve().parents[1] / ".github/workflows/ci.yml"
         workflow = workflow_path.read_text(encoding="utf-8")
         step_start = workflow.index("id: python_tests")
-        run_marker = "run: >-"
-        self.assertEqual(workflow.find(run_marker, step_start), workflow.find("run:", step_start))
-        block_start = workflow.index(run_marker, step_start) + len(run_marker)
-        block_end = workflow.index("\n      - name:", block_start)
-        command_lines = [line.strip() for line in workflow[block_start:block_end].splitlines() if line.strip()]
-        expected_lines = ["python3 -m unittest -v", *verification.PYTHON_REGRESSION_TEST_MODULES]
+        step_start = workflow.rfind("      - name: Run release verifier Python tests", 0, step_start)
+        block_end = workflow.index("\n      - name:", step_start + 1)
+        step = workflow[step_start:block_end]
 
-        self.assertEqual(command_lines, expected_lines)
+        self.assertIn("id: python_tests", step)
+        self.assertIn("run: python3 -m Scripts.run_python_regression_tests", step)
+        self.assertIn(
+            "PIKADEX_PYTHON_TEST_STEP_OUTCOME: ${{ steps.python_tests.outcome }}",
+            workflow,
+        )
 
 
 if __name__ == "__main__":

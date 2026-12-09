@@ -1,14 +1,19 @@
 # Test target ownership
 
 The shared `PokedexTests` scheme runs two app-hosted targets.
-`PokedexTests` covers URL parsing, the built app's custom scheme registration,
+`PokedexTests` covers URL parsing, the app's custom scheme registration,
 and isolated launch authorization. `PokedexWidgetExtensionTests` covers widget
 rendering, Team and intent selection, and the links used by widget content.
 
-`PokedexConcurrencyTests` exercises app-owned state, persistence and mounted
-SwiftUI behavior. Its team URL test invokes the production callback on a
-mounted root and checks the selected game and live navigation state. The test
-uses isolated defaults and stores and does not request OS URL delivery.
+`PokedexConcurrencyTests` owns mounted app state and persistence coverage,
+including `DependencyAndTeamStoreTests.swift`. That file checks app dependency
+identity, hosted screens, and Team URL behavior with isolated defaults and
+stores. Its Team URL case invokes the production callback on a mounted root and
+checks the selected game and live navigation state without requesting OS URL
+delivery.
+
+`UserJourneyUITests` owns the seven end-to-end UI journeys and runs against the
+release verifier's disposable simulator.
 
 Reusable domain contracts belong to `PokedexCoreTests` and run through the shared `Modules` scheme:
 

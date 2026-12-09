@@ -126,6 +126,29 @@ class SourceProvenanceTests(unittest.TestCase):
         with self.assertRaises(verification.VerificationError):
             verification.extract_enumerated_tests({"tests": []})
 
+    def test_malformed_explicit_enumeration_identity_cannot_fall_back(self):
+        malformed_fields = [
+            ("nodeIdentifier", None, "testIdentifier"),
+            ("nodeIdentifier", "", "testIdentifier"),
+            ("nodeIdentifier", "   ", "testIdentifier"),
+            ("nodeIdentifier", 42, "testIdentifier"),
+            ("nodeIdentifier", [], "testIdentifier"),
+            ("testIdentifier", None, "identifier"),
+            ("identifier", None, None),
+        ]
+        for field, value, lower_priority_field in malformed_fields:
+            test_case = {"kind": "test", "name": "testOne()", field: value}
+            if lower_priority_field:
+                test_case[lower_priority_field] = "ExampleTests/testOne()"
+            document = {
+                "nodeType": "Test Suite",
+                "name": "ExampleTests",
+                "children": [test_case],
+            }
+            with self.subTest(field=field, identity=value):
+                with self.assertRaises(verification.VerificationError):
+                    verification.extract_enumerated_tests(document)
+
     def test_compiled_enumeration_rejects_duplicate_identities(self):
         document = {
             "testNodes": [
@@ -407,6 +430,28 @@ class ResultReconciliationTests(unittest.TestCase):
         ]
         report = verification.reconcile_results(self.expected, actual, reported_total=2)
         self.assertTrue(report["passed"], report)
+
+    def test_unidentified_passing_extra_is_incomplete_even_when_total_matches(self):
+        unidentified_records = [
+            ("absent", {"result": "Passed"}),
+            ("null", {"identifier": None, "result": "Passed"}),
+            ("non-string", {"identifier": 42, "result": "Passed"}),
+            ("empty", {"identifier": "", "result": "Passed"}),
+            ("whitespace", {"identifier": "   ", "result": "Passed"}),
+        ]
+        for name, unidentified in unidentified_records:
+            actual = [
+                {"identifier": self.expected[0], "result": "Passed"},
+                {"identifier": self.expected[1], "result": "Passed"},
+                unidentified,
+            ]
+            with self.subTest(identity=name):
+                report = verification.reconcile_results(
+                    self.expected, actual, reported_total=len(actual)
+                )
+                self.assertFalse(report["passed"], report)
+                self.assertEqual(report["reportedTotal"], report["observedCount"])
+                self.assertIn("incomplete", report["issues"])
 
     def test_xcresult_tree_preserves_case_identity_and_result(self):
         document = {

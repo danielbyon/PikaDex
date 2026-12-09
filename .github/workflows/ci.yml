@@ -95,15 +95,7 @@ jobs:
 
       - name: Run release verifier Python tests
         id: python_tests
-        run: >-
-          python3 -m unittest -v
-          Scripts.tests.test_release_verification_inventory
-          Scripts.tests.test_capture_enumeration_xcresult
-          Scripts.tests.test_capture_simulator_failure
-          Scripts.tests.test_catalog_cache
-          Scripts.tests.test_ci_catalog_verification
-          Scripts.tests.test_generated_database_selection
-          Scripts.tests.test_disposable_simulator
+        run: python3 -m Scripts.run_python_regression_tests
 
       - name: Prepare catalog cache fingerprint
         id: cache_fingerprint
