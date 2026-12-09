@@ -197,6 +197,55 @@ class DisposableSimulatorLifecycleTests(unittest.TestCase):
         with patch.object(verification.subprocess, "run", side_effect=self._fake_simulator_command):
             self.runner._provision_disposable_ui_simulator(self.log)
 
+    def test_destination_discovery_records_nonzero_exit_without_adding_timeout(self):
+        gate = "stage_handoff_validation"
+        self.runner.gates[gate] = {"status": "running"}
+        log = self.evidence / "logs" / f"{gate}.log"
+        log.parent.mkdir()
+        with patch.object(verification.subprocess, "run", return_value=SimpleNamespace(
+            returncode=3, stdout="", stderr="unavailable"
+        )) as run:
+            with self.assertRaisesRegex(verification.VerificationError, "Unable to list"):
+                self.runner._resolve_simulator(log)
+        entry, = self.runner.gates[gate]["simulatorCommands"]
+        self.assertEqual(entry["exitCode"], 3)
+        self.assertIsNone(entry["timeoutSeconds"])
+        self.assertNotIn("timeout", run.call_args.kwargs)
+
+    def test_inventory_timeout_retains_original_failure_and_command_timing(self):
+        gate = "disposable_simulator_provision"
+        gate_log = self.evidence / "logs" / f"{gate}.log"
+        gate_log.parent.mkdir()
+        original = subprocess.TimeoutExpired(["simctl", "list"], 180)
+        with patch.object(verification.subprocess, "run", side_effect=original):
+            with self.assertRaises(verification.GateFailure) as failure:
+                self.runner._simulator_inventory(gate_log)
+
+        self.assertEqual(failure.exception.failure_kind, "infrastructure_unavailable")
+        self.assertEqual(failure.exception.exit_code, 2)
+        entry, = self.runner.gates[gate]["simulatorCommands"]
+        self.assertEqual(entry["command"], ["/usr/bin/xcrun", "simctl", "list", "devices", "--json"])
+        self.assertEqual(entry["timeoutSeconds"], 180)
+        self.assertEqual(entry["outcome"], "timed_out")
+        self.assertIsNone(entry["exitCode"])
+        self.assertLessEqual(entry["startedAt"], entry["finishedAt"])
+
+    def test_simulator_command_metadata_retains_the_last_sixteen_and_redacts_run_token(self):
+        gate = "disposable_simulator_provision"
+        gate_log = self.evidence / "logs" / f"{gate}.log"
+        command = ["/usr/bin/xcrun", "simctl", "spawn", DISPOSABLE_IDENTIFIER,
+                   "launchctl", "setenv", "PIKADEX_TEST_PROFILE_TOKEN", "secret"]
+        for index in range(17):
+            self.runner._record_simulator_command(
+                gate_log, command, f"start-{index}", 0.25, 180, "completed", 0
+            )
+        record = self.runner.gates[gate]
+        self.assertEqual(record["simulatorCommandsEvicted"], 1)
+        self.assertEqual(len(record["simulatorCommands"]), 16)
+        self.assertEqual(record["simulatorCommands"][0]["startedAt"], "start-1")
+        self.assertEqual(record["simulatorCommands"][-1]["command"][-1], "<redacted>")
+        self.assertEqual(command[-1], "secret")
+
     def test_provision_uses_resolved_runtime_and_type_and_sets_isolation(self):
         self._provision()
 

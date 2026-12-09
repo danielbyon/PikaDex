@@ -153,7 +153,8 @@ struct ContentView: View {
                     },
                     dismissSheet: {
                         sheetState.state = nil
-                    }
+                    },
+                    openURL: handleURL
                 )
             )
         }
@@ -637,6 +638,7 @@ struct ContentViewRootActions {
     let setNavigationPath: ([Route]) -> Void
     let presentSheet: (ContentViewSheet) -> Void
     let dismissSheet: () -> Void
+    let openURL: (URL) -> Void
 }
 
 #if DEBUG

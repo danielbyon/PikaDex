@@ -93,6 +93,77 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         XCTAssertGreaterThan(storeClient.productRequestCount, 0)
     }
 
+    func testOpeningTeamURLUpdatesSelectedGameAndMountedDestination() async throws {
+        let cases: [(input: String, game: Game, opensTeams: Bool)] = [
+            ("pikadex://teams?game=shield", .shield, true),
+            ("pikadex://teams", .sword, true),
+            ("pikadex://teams?game=", .sword, true),
+            ("pikadex://teams?game=not-a-game", .sword, true),
+            ("https://teams?game=shield", .sword, false),
+            ("pikadex://settings/account?game=shield", .shield, false)
+        ]
+
+        for testCase in cases {
+            let url = try XCTUnwrap(URL(string: testCase.input))
+            let defaults = IsolatedUserDefaults()
+            defer { defaults.cleanUp() }
+            let settings = AppSettings(userDefaults: defaults.defaults)
+            settings.currentGame = .sword
+            let purchaseHarness = PurchasedProductStateTestHarness()
+            defer { purchaseHarness.cleanUp() }
+            let teamStore = DefaultTeamStore(storage: VolatileTeamStorage(), debounceInterval: 60)
+            let scope = AppDependencyScope(storeClientReference: StoreClientReference(TestStoreClient()))
+            let recorder = AdaptiveContinuityRecorder()
+            let seedMounted = recorder.expectRouteIdentity(generation: 0, identity: .tab(.natures))
+            var rootActions: ContentViewRootActions?
+            let probe = ContentViewContinuityProbe(
+                transitionGeneration: { recorder.generation },
+                onRootActionsReady: { actions in
+                    guard rootActions == nil else { return }
+                    rootActions = actions
+                    Task { @MainActor in
+                        await Task.yield()
+                        actions.setNavigationPath([.tab(.types), .tab(.natures)])
+                    }
+                },
+                onNavigationDestination: recorder.recordRouteIdentity
+            )
+            let root = scope.rootView(
+                appSettings: settings,
+                purchasedProductState: purchaseHarness.state,
+                teamStore: teamStore,
+                persistenceStores: try PersistenceBootstrap.makeBundledCatalogForTesting()
+            ) {
+                ContentView(continuity: probe)
+            }
+            let hosted = try HostedContentView(rootView: root, size: CGSize(width: 390, height: 844))
+            defer { hosted.remove() }
+            await fulfillment(of: [seedMounted], timeout: 5)
+            let actions = try XCTUnwrap(rootActions)
+            let navigation = try XCTUnwrap(actions.navigationOwner as? NavigationStore)
+            XCTAssertEqual(navigation.path.count, 2, testCase.input)
+            var pathUpdates = 0
+            let subscription = navigation.$path.dropFirst().sink { _ in pathUpdates += 1 }
+            defer { subscription.cancel() }
+            XCTAssertEqual(settings.currentGame, .sword, testCase.input)
+
+            recorder.generation = 1
+            let teamsMounted = testCase.opensTeams
+                ? recorder.expectRouteIdentity(generation: 1, identity: .tab(.teams))
+                : nil
+            actions.openURL(url)
+
+            if let teamsMounted {
+                await fulfillment(of: [teamsMounted], timeout: 5)
+                XCTAssertEqual(navigation.path.count, 1, testCase.input)
+            } else {
+                XCTAssertEqual(navigation.path.count, 2, testCase.input)
+                XCTAssertEqual(pathUpdates, 0, testCase.input)
+            }
+            XCTAssertEqual(settings.currentGame, testCase.game, testCase.input)
+        }
+    }
+
     func testContentViewPreservesOwnedNavigationAndSheetStateAcrossResizing() async throws {
         let isolatedDefaults = IsolatedUserDefaults()
         defer { isolatedDefaults.cleanUp() }

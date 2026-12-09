@@ -1377,6 +1377,37 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertEqual(resumed.ui_simulator_info, self.runner.ui_simulator_info)
         self.assertEqual(resumed.ui_simulator_owner_token, "owner-token")
 
+    def test_optional_simulator_collection_brackets_unconditional_finalization(self):
+        workflow = (ci_verification.release.REPOSITORY_ROOT / ".github/workflows/ci.yml").read_text()
+        snapshot = workflow.index("Scripts.capture_simulator_failure snapshot")
+        finalize = workflow.index("      - name: Finalize verification evidence")
+        collect = workflow.index("      - name: Collect simulator failure logs")
+        upload = workflow.index("      - name: Upload verification evidence")
+        self.assertLess(snapshot, finalize)
+        self.assertLess(finalize, collect)
+        self.assertLess(collect, upload)
+        self.assertIn("if: always()", workflow[finalize:collect])
+        self.assertNotIn("continue-on-error", workflow[finalize:collect])
+        self.assertIn("continue-on-error: true", workflow[collect:upload])
+        self.assertIn("--publish-staged", workflow[:snapshot])
+
+    def test_finalize_keeps_success_when_optional_diagnostics_are_absent(self):
+        self._initialize_with_stage_state()
+        outcomes = {
+            f"PIKADEX_{step}_STEP_OUTCOME": "success"
+            for step in ("VERIFICATION_ROOT", "XCODE", "PYTHON_TEST", "PREPARE", "CATALOG", "APP")
+        }
+        with (
+            patch.dict(os.environ, outcomes),
+            patch.object(self.runner, "_cleanup_disposable_ui_simulator", return_value=None) as cleanup,
+            patch.object(self.runner, "_record_cache_action_outcomes"),
+            patch.object(self.runner, "_source_database_integrity", return_value=None),
+            patch.object(self.runner, "_evidence_completeness", return_value=None),
+        ):
+            self.assertEqual(self.runner._finalize(), 0)
+        cleanup.assert_called_once()
+        self.assertIsNone(self.runner.first_failure)
+
     def test_finalize_runs_simulator_cleanup_without_replacing_app_failure(self):
         self._initialize_with_stage_state()
         self.runner.first_failure = {
