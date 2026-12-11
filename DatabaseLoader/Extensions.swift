@@ -13,57 +13,6 @@ import DatabasePipelineSupport
 // MARK: - Extensions
 extension Game {
     
-    static func allGames(forLearnsetValue learnsetValue: String) -> [Game]? {
-        switch learnsetValue {
-        case "gen1": return Generation.i.games
-        case "gen2": return Generation.ii.games
-        case "gen3": return Generation.iii.games
-        case "gen4": return Generation.iv.games
-        case "gen5": return Generation.v.games
-        case "gen6": return Generation.vi.games
-        case "gen7": return Generation.vii.games
-        case "gen8": return Generation.viii.games
-        case "gen9": return Generation.ix.games
-        case "red": return [.red]
-        case "blue": return [.blue]
-        case "yellow": return [.yellow]
-        case "gold": return [.gold]
-        case "silver": return [.silver]
-        case "crystal": return [.crystal]
-        case "ruby": return [.ruby]
-        case "sapphire": return [.sapphire]
-        case "emerald": return [.emerald]
-        case "fireRed": return [.fireRed]
-        case "leafGreen": return [.leafGreen]
-        case "diamond": return [.diamond]
-        case "pearl": return [.pearl]
-        case "platinum": return [.platinum]
-        case "heartGold": return [.heartGold]
-        case "soulSilver": return [.soulSilver]
-        case "black": return [.black]
-        case "white": return [.white]
-        case "black2": return [.black2]
-        case "white2": return [.white2]
-        case "x": return [.x]
-        case "y": return [.y]
-        case "xy": return [.x, .y]
-        case "omegaRuby": return [.omegaRuby]
-        case "alphaSapphire": return [.alphaSapphire]
-        case "oras": return [.omegaRuby, .alphaSapphire]
-        case "sun": return [.sun]
-        case "moon": return [.moon]
-        case "ultraSun": return [.ultraSun]
-        case "ultraMoon": return [.ultraMoon]
-        case "letsGoPikachu": return [.letsGoPikachu]
-        case "letsGoEevee": return [.letsGoEevee]
-        case "sword": return [.sword]
-        case "shield": return [.shield]
-        case "scarlet": return [.scarlet]
-        case "violet": return [.violet]
-        default: return nil
-        }
-    }
-
     static func allGames(forTutoringKey key: String, generationKey: String) -> [Game] {
         key.components(separatedBy: ",").compactMap { gameKey -> Game? in
             switch generationKey {
@@ -130,50 +79,6 @@ extension Game {
                 }
             default: fatalError(generationKey)
             }
-        }
-    }
-
-    static func pokemonDBKey(for game: Game) -> String {
-        switch game {
-        case .red: return "Gold"
-        case .blue: return "Silver"
-        case .yellow: return "Crystal"
-        case .gold: return "Gold"
-        case .silver: return "Silver"
-        case .crystal: return "Crystal"
-        case .ruby: return "Ruby"
-        case .sapphire: return "Sapphire"
-        case .emerald: return "Emerald"
-        case .fireRed: return "FireRed"
-        case .leafGreen: return "LeafGreen"
-        case .diamond: return "Diamond"
-        case .pearl: return "Pearl"
-        case .platinum: return "Platinum"
-        case .heartGold: return "HeartGold"
-        case .soulSilver: return "SoulSilver"
-        case .black: return "Black"
-        case .white: return "White"
-        case .black2: return "Black 2"
-        case .white2: return "White 2"
-        case .x: return "X"
-        case .y: return "Y"
-        case .omegaRuby: return "O.Ruby"
-        case .alphaSapphire: return "A.Sapphire"
-        case .sun: return "Sun"
-        case .moon: return "Moon"
-        case .ultraSun: return "Ultra Sun"
-        case .ultraMoon: return "Ultra Moon"
-        case .letsGoPikachu: return "L.G. Pikachu"
-        case .letsGoEevee: return "L.G. Eevee"
-        case .sword: return "Sword"
-        case .shield: return "Shield"
-        case .brilliantDiamond: return "B.Diamond"
-        case .shiningPearl: return "S.Pearl"
-            // TODO: Check in the future to see if they have Arceus-specific descriptions
-        case .legendsArceus: return pokemonDBKey(for: .sword)
-        case .scarlet: return "Scarlet"
-        case .violet: return "Violet"
-        case .national: return "Sword"
         }
     }
 
@@ -307,22 +212,6 @@ extension Game {
 
 extension Generation {
 
-    init?(dictValue: String) {
-        switch dictValue {
-        case "Generation I": self = .i
-        case "Generation II": self = .ii
-        case "Generation III": self = .iii
-        case "Generation IV": self = .iv
-        case "Generation V": self = .v
-        case "Generation VI": self = .vi
-        case "Generation VII": self = .vii
-        case "Generation VIII": self = .viii
-        case "Generation IX": self = .ix
-        case "National": self = .all
-        default: return nil
-        }
-    }
-
     var dictValue: String {
         switch self {
         case .i: return "Generation I"
@@ -336,14 +225,6 @@ extension Generation {
         case .ix: return "Generation IX"
         case .all: return "National"
         }
-    }
-
-}
-
-extension MoveCategory {
-
-    init?(dictValue: String) {
-        self.init(rawValue: dictValue.lowercased())
     }
 
 }

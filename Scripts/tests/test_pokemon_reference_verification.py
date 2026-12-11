@@ -1,11 +1,13 @@
 """Regression coverage for the frozen Pokémon reference projection."""
 
+import base64
 import hashlib
 import io
 import json
 import math
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -16,9 +18,13 @@ from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
+from Scripts.move_reference_projection import FAMILIES, MOVE_INPUT_PREFIXES, MOVE_INPUTS, native_move_rows
+from Scripts.pokemon_reference_native import native_schema
+from Scripts.tests.fixtures.reference_database import create_reference_database
 from Scripts.pokemon_reference_projection import Projection, encode, finding_changes, project, typed_scalar
 from Scripts.pokemon_reference_verification import (
-    CATALOG_NAME, compare_metrics, load_baseline, main, reconcile, record_differences, safe_output, verify_typed_fixture,
+    CATALOG_NAME, companion_path, compare_metrics, load_baseline, load_move_baseline, main, move_metrics,
+    reconcile, record_differences, safe_output, stream_differences, verify_typed_fixture,
 )
 
 BASELINE = Path(__file__).resolve().parents[1] / "DataPipeline/PokemonReferenceBaseline/projection-manifest.json"
@@ -145,7 +151,8 @@ class PokemonReferenceVerificationTests(unittest.TestCase):
             (personal / "UserData.sqlite").touch()
             for denied in (root / "link/output", args.repository_root / "Modules/Resources",
                            args.crawlers_root / "output", args.legacy_database.parent / "sub/output",
-                           args.baseline_manifest.parent / "output", personal / "scratch/output",
+                           args.baseline_manifest.parent / "output", companion_path(args.baseline_manifest).parent / "output",
+                           personal / "scratch/output",
                            root / "Installed.app/Contents/Resources/output"):
                 with self.subTest(denied=denied), self.assertRaises(ValueError):
                     safe_output(Namespace(**vars(args), output_dir=denied))
@@ -324,3 +331,317 @@ class ScopedProjectionTests(unittest.TestCase):
                 "identity": ["pokedexNumbers", "scarlet", "records", ["scarlet", 479]],
                 "legacy": {"national": 479, "newSinnoh": None}, "native": {"national": 480, "newSinnoh": None},
             })
+
+
+class MoveProjectionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.baseline = load_baseline(BASELINE)
+        cls.moves = load_move_baseline(companion_path(BASELINE), cls.baseline)
+
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA foreign_keys=ON")
+        create_reference_database(self.db, "fixture")
+        self.definition = dict(self.moves["definition"], datasetIndex={"sword": 30, "national": 37})
+        self.db.executemany("INSERT INTO dataset VALUES (?,?)", self.definition["datasetIndex"].items())
+
+    def seed(self):
+        self.db.executescript("""
+            INSERT INTO pokemon VALUES
+                (2,'sword',866,'Mr. Rime','mr-rime',8,'Ice','Psychic',45,'Medium',NULL,'','','',1,''),
+                (1,'national',866,'Mr. Rime','mr-rime',8,'Ice','Psychic',45,'Medium',NULL,'','','',1,'');
+            INSERT INTO pokemonForm VALUES
+                (7,1,0,'Mr. Rime','','','','Ice','Psychic',0,0,'',0,0),
+                (9,2,0,'Mr. Rime','','','','Ice','Psychic',0,0,'',0,0);
+            INSERT INTO move VALUES
+                (5,'sword',58,'Ice Beam','ice-beam','Ice','special',1,100,90,10,16,0,'Ice','one',0,1,1,1,1,1,'',''),
+                (4,'national',58,'Ice Beam','ice-beam','Ice','special',1,100,90,10,16,0,'Ice','one',0,1,1,1,1,1,'','');
+            INSERT INTO machine VALUES (8,'sword',2,5,5);
+            INSERT INTO learnsetEntry VALUES (20,'national','Machine',0,7,4,8), (12,'national','Breeding',0,7,4,NULL);
+            INSERT INTO learnsetFather VALUES (12,2), (12,1);
+            INSERT INTO evolution VALUES
+                (3,'national','Mr. Mime',7,7,'useItem','',NULL,NULL,'region','Hisui',NULL,NULL,NULL,'national','Ice Stone'),
+                (4,'national','Mr. Mime',7,7,'levelUpKnowingMove','',NULL,NULL,NULL,NULL,4,NULL,NULL,NULL,NULL);
+            INSERT INTO formEvolution VALUES (7,3);
+        """)
+
+    def test_schema_rejects_stale_metadata_history_foreign_keys_and_ddl_drift(self):
+        native_schema(self.db, "fixture")
+        for sql, error in (
+                ("DELETE FROM grdb_migrations WHERE identifier='native-reference-v1'", "migration"),
+                ("UPDATE catalogMetadata SET inputIdentity='substitute'", "metadata"),
+                ("DROP INDEX learnsetByMachine", "tables, indexes or constraints"),
+                ("CREATE INDEX extra ON move(name)", "tables, indexes or constraints")):
+            with self.subTest(sql=sql):
+                self.db.execute("SAVEPOINT drift")
+                self.db.execute(sql)
+                with self.assertRaisesRegex(ValueError, error):
+                    native_schema(self.db, "fixture")
+                self.db.execute("ROLLBACK TO drift")
+                self.db.execute("RELEASE drift")
+        self.db.commit()
+        self.db.execute("PRAGMA foreign_keys=OFF")
+        self.db.execute("INSERT INTO learnsetFather VALUES (999,999)")
+        with self.assertRaisesRegex(ValueError, "foreign-key"):
+            native_schema(self.db, "fixture")
+        old = sqlite3.connect(":memory:")
+        self.addCleanup(old.close)
+        create_reference_database(old, "fixture", version=1)
+        with self.assertRaisesRegex(ValueError, "metadata"):
+            native_schema(old, "fixture")
+
+    def test_schema_rejects_reversed_migration_history(self):
+        self.db.executescript("""
+            DELETE FROM grdb_migrations;
+            INSERT INTO grdb_migrations VALUES ('native-reference-v2'), ('native-reference-v1');
+        """)
+        with self.assertRaisesRegex(ValueError, "native migration history"):
+            native_schema(self.db, "fixture")
+
+    def test_schema_excludes_sqlite_statistics_and_detects_sqlite_named_user_index(self):
+        pristine = native_schema(self.db, "fixture")
+        self.db.execute("ANALYZE")
+        self.assertIsNotNone(self.db.execute("SELECT 1 FROM sqlite_schema WHERE name='sqlite_stat1'").fetchone())
+        self.assertEqual(native_schema(self.db, "fixture"), pristine)
+        self.db.execute("CREATE INDEX sqliteReviewIndex ON move(moveIndex)")
+        with self.assertRaisesRegex(ValueError, "tables, indexes or constraints"):
+            native_schema(self.db, "fixture")
+
+    def test_permuted_ids_preserve_projection_and_valid_evolution_swap_changes_only_relationships(self):
+        self.seed()
+
+        def project_database():
+            self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+            return move_metrics(None, self.definition, native_move_rows(self.db, self.definition))
+
+        original = project_database()
+        # Swap each pair together with its incoming references. A spare ID keeps unique keys distinct.
+        with self.db:
+            self.db.execute("PRAGMA defer_foreign_keys=ON")
+            for table, first, second, references in (
+                ("pokemon", 1, 2, [("pokemonForm", "pokemonID"), ("learnsetFather", "pokemonID")]),
+                ("pokemonForm", 7, 9, [("learnsetEntry", "formID"), ("evolution", "fromFormID"),
+                                       ("evolution", "toFormID"), ("formEvolution", "formID")]),
+                ("move", 4, 5, [("machine", "moveID"), ("learnsetEntry", "moveID"), ("evolution", "moveID")]),
+                ("learnsetEntry", 12, 20, [("learnsetFather", "entryID")]),
+                ("evolution", 3, 4, [("formEvolution", "evolutionID")]),
+            ):
+                for old, new in ((first, -1), (second, first), (-1, second)):
+                    updated = self.db.execute(f"UPDATE {table} SET id=? WHERE id=?", (new, old))
+                    self.assertEqual(updated.rowcount, 1, table)
+                    for owner, column in references:
+                        self.db.execute(f"UPDATE {owner} SET {column}=? WHERE {column}=?", (new, old))
+        self.assertEqual(project_database(), original)
+
+        with self.db:
+            swapped = self.db.execute("""
+                UPDATE formEvolution SET evolutionID=(SELECT id FROM evolution WHERE methodName='levelUpKnowingMove')
+                WHERE evolutionID=(SELECT id FROM evolution WHERE methodName='useItem')
+            """)
+            self.assertEqual(swapped.rowcount, 1)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM formEvolution").fetchone()[0], 1)
+        changes = compare_metrics(project_database(), original)
+        self.assertEqual({tuple(change["scope"]) for change in changes}, {
+            ("total", "relationships"), ("byFamily", "evolutions", "relationships"),
+            ("byDataset", "national", "relationships"), ("byFamilyAndDataset", "evolutions", "national", "relationships"),
+        })
+        for change in changes:
+            self.assertEqual(change["expected"]["count"], change["observed"]["count"])
+            self.assertNotEqual(change["expected"]["sha256"], change["observed"]["sha256"])
+
+    def test_readback_preserves_source_game_fathers_and_independent_evolution_membership(self):
+        self.seed()
+        rows = list(native_move_rows(self.db, self.definition))
+        def key(entity, *parts):
+            return entity + ":" + ".".join(base64.b64encode(p.encode()).decode() for p in parts)
+        species = [key("StoredPokemon", "string:" + game, "number:866") for game in ("national", "sword")]
+        national_move = key("StoredMove", "string:national", "number:58", "string:Ice Beam")
+        sword_move = key("StoredMove", "string:sword", "number:58", "string:Ice Beam")
+        sword_machine = key("StoredMachine", "string:sword", "number:2", "number:5")
+        entries = {attrs["z_learnsetType"]: (k, rels) for entity, k, attrs, rels in rows if entity == "StoredLearnsetEntry"}
+        self.assertEqual(entries["string:Machine"][1]["z_machine"], [sword_machine])
+        self.assertEqual(entries["string:Machine"][1]["z_move"], [national_move])
+        self.assertEqual(entries["string:Breeding"][1]["z_fathers"], sorted(species))
+        self.assertEqual(entries["string:Machine"][1]["z_fathers"], [])
+        self.assertEqual(next(r for e, _, _, r in rows if e == "StoredMachine")["z_move"], [sword_move])
+        forms = {a["z_game"]: r for e, _, a, r in rows if e == "StoredPokemonForm"}
+        self.assertEqual(forms["string:sword"], {"z_learnsetEntries": [], "z_evolutions": []})
+        self.assertCountEqual(forms["string:national"]["z_learnsetEntries"], [k for k, _ in entries.values()])
+        evolution = {a["z_methodName"]: (k, a, r) for e, k, a, r in rows if e == "StoredEvolution"}
+        k, attrs, edges = evolution["string:useItem"]
+        self.assertEqual(forms["string:national"]["z_evolutions"], [k])
+        self.assertEqual((attrs["z_conditionData"], attrs["z_conditionData2"]), ("null", "string:Hisui"))
+        self.assertEqual(edges["item"], [key("StoredItem", "string:national", "string:Ice Stone")])
+        self.assertEqual(evolution["string:levelUpKnowingMove"][2]["move"], [national_move])
+        metrics = move_metrics(None, self.definition, rows)
+        self.assertEqual(metrics["total"]["records"]["count"], 7)
+        self.assertEqual(metrics["total"]["relationships"]["count"], 11)
+
+    def test_both_writers_with_same_wrong_move_fail_independent_bytes(self):
+        self.seed()
+        native_key = "StoredMove:c3RyaW5nOnN3b3Jk.bnVtYmVyOjU4.c3RyaW5nOkljZSBCZWFt"
+        fields = {"z_accuracy": "number:100", "z_bulbapediaURL": "string:", "z_canonicalName": "string:ice-beam",
+                  "z_category": "string:special", "z_game": "string:sword", "z_generationIntroduced": "number:1",
+                  "z_index": "number:58", "z_maxPP": "number:16", "z_moveDescription": "string:Ice",
+                  "z_name": "string:Ice Beam", "z_pokemonDBURL": "string:", "z_power": "number:90",
+                  "z_pp": "number:10", "z_priority": "number:0", "z_targetDescription": "string:one",
+                  "z_targetSelf": "number:0", "z_type": "string:Ice"}
+        for target in ("Ally1", "Ally2", "Enemy1", "Enemy2", "Enemy3"):
+            fields["z_target" + target] = "number:1"
+        def metric(value):
+            line = encode(["moves", "sword", native_key, value]) + b"\n"
+            return {"count": 1, "sha256": hashlib.sha256(line).hexdigest()}
+        def bucket(rows):
+            return move_metrics(None, self.definition, rows)["byFamilyAndDataset"]["moves"]["sword"]
+        good = bucket(native_move_rows(self.db, self.definition))
+        self.assertEqual(good, {"records": metric(fields), "relationships": metric({})})
+        self.db.execute("UPDATE move SET power=0 WHERE dataset='sword'")
+        legacy = [("StoredMove", native_key, dict(fields, i_gameIndex="number:30", z_power="number:0"), {})]
+        for observed in (bucket(legacy), bucket(native_move_rows(self.db, self.definition))):
+            self.assertNotEqual(observed["records"], metric(fields))
+            self.assertEqual(observed["relationships"], metric({}))
+        legacy[0][2]["i_gameIndex"] = "number:37"
+        with self.assertRaisesRegex(ValueError, "database index"):
+            bucket(legacy)
+        with self.assertRaisesRegex(ValueError, "persisted values"):
+            bucket([("StoredMove", "wrong", dict(fields, i_gameIndex="number:30"), {})])
+
+    def test_spilled_streams_match_hand_ordered_bytes_at_every_level(self):
+        first = b'["learnsets","red","owner",{}]\n'
+        second = b'["moves","blue","a",{}]\n'
+        third = b'["moves","red","z",{}]\n'
+        relation = b'["learnsets","red","owner",{"z_fathers":[]}]\n'
+        def digest(*lines):
+            return {"sha256": hashlib.sha256(b"".join(lines)).hexdigest(), "count": len(lines)}
+        with tempfile.TemporaryDirectory() as tmp, Projection(["moves", "learnsets"], ["red", "blue"], tmp, run_bytes=1) as out:
+            out.emit("moves", "red", "records", "z", {})
+            out.emit("learnsets", "red", "relationships", "owner", {"z_fathers": []})
+            out.emit("learnsets", "red", "records", "owner", {})
+            out.emit("moves", "blue", "records", "a", {})
+            metrics = out.metrics()
+        self.assertEqual(metrics["total"], {"records": digest(first, second, third), "relationships": digest(relation)})
+        self.assertEqual(metrics["byFamily"]["moves"], {"records": digest(second, third), "relationships": digest()})
+        self.assertEqual(metrics["byDataset"]["red"], {"records": digest(first, third), "relationships": digest(relation)})
+        self.assertEqual(metrics["byFamilyAndDataset"]["learnsets"]["red"], {"records": digest(first), "relationships": digest(relation)})
+        self.assertEqual(metrics["byFamilyAndDataset"]["moves"]["global"], {"records": digest(), "relationships": digest()})
+
+    def test_duplicate_identity_across_many_runs_and_bounded_row_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with Projection(["moves"], ["red"], root, run_bytes=1) as projection:
+                for number in range(72):
+                    projection.emit("moves", "red", "records", number, "valid")
+                projection.emit("moves", "red", "records", 11, "changed")
+                with self.assertRaisesRegex(ValueError, "duplicate semantic identity"):
+                    projection.metrics()
+            self.assertEqual(list(root.iterdir()), [])
+            def writer(values):
+                def populate(emit):
+                    for key, payload in reversed(values):
+                        emit("moves", "red", "records", key, payload)
+                return populate
+            changes = [{"scope": ["byFamilyAndDataset", "moves", "red", "records"]}]
+            writers = [writer([(1, "before"), (2, None), (4, [])]), writer([(1, "after"), (3, None), (4, [])])]
+            count = stream_differences(root, {"families": ["moves"], "datasetIndex": {"red": 0}}, changes, writers, "diff")
+            self.assertEqual(count, 3)
+            self.assertEqual([json.loads(line) for line in (root / "diff").read_bytes().splitlines()], [
+                {"identity": ["moves", "red", "records", 1], "legacy": "before", "native": "after"},
+                {"identity": ["moves", "red", "records", 2], "legacy": None},
+                {"identity": ["moves", "red", "records", 3], "native": None},
+            ])
+
+    def test_reclassifies_actual_findings_and_detects_a_removed_owned_occurrence(self):
+        preflight, database = [], []
+        for entry in self.baseline["findings"]["entries"]:
+            target = preflight if entry["phase"] == "preflight" else database
+            value = {k: v for k, v in entry.items() if k not in ("phase", "scope", "occurrences")}
+            target.extend([value] * entry["occurrences"])
+        expected = self.moves["findings"]["entries"]
+        definition = {"retainedSchemaV2ScalarFields": self.baseline["definition"]["retainedSchemaV2ScalarFields"].keys() | FAMILIES.keys()}
+        def findings(scoped):
+            return reconcile(expected, preflight, database, definition, scoped=scoped, inputs=MOVE_INPUTS, prefixes=MOVE_INPUT_PREFIXES)
+        self.assertEqual(findings(True)["changes"], [])
+        self.assertEqual(findings(False)["changes"], [])
+        index = next(i for i, entry in enumerate(preflight) if entry["key"] == "Crawlers/Data/LearnsetBreeding.json")
+        del preflight[index]
+        delta, = findings(True)["changes"]
+        self.assertEqual(delta["scope"], "projected")
+        self.assertEqual(delta["candidateOccurrences"], delta["baselineOccurrences"] - 1)
+
+    def test_scoped_command_retains_both_failed_comparisons_when_writers_agree(self):
+        # Empty streams agree with each other. Both must fail the genuine frozen counts.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source = root / "input/Pokedex.sqlite"
+            source.parent.mkdir()
+            source.write_bytes(b"selected legacy fixture")
+            output = root / "verification"
+            flags = ["--repository-root", str(root / "repo"), "--crawlers-root", str(root / "crawlers"),
+                     "--legacy-database", str(source), "--baseline-manifest", str(BASELINE),
+                     "--output-dir", str(output), "--tool", str(root / "tool")]
+
+            def stages(tool, stage, args, directory):
+                work = directory / "stages"
+                if stage == "inspect-legacy-reference":
+                    original = self.baseline["original"]
+                    validation = {k: original[k] for k in ("semanticDigest", "modelFingerprint", "rowCounts")}
+                    validation.update(snapshotSchemaVersion=original["schemaVersion"], issues=[], passed=True)
+                    (work / "validation.json").write_bytes(encode(validation))
+                    (work / "preflight.json").write_bytes(encode({"findings": [], "passed": True}))
+                    for entity in (*FAMILIES, "StoredPokemonForm"):
+                        (work / (entity + ".jsonl")).touch()
+                else:
+                    (work / "candidate").mkdir()
+                    db = sqlite3.connect(work / "candidate" / CATALOG_NAME)
+                    with db:
+                        create_reference_database(db, self.baseline["manifest"]["inputIdentitySHA256"])
+                        db.executemany("INSERT INTO dataset VALUES (?,?)", self.moves["definition"]["datasetIndex"].items())
+                    db.close()
+                    (work / "decimal-strings.json").write_bytes(b"{}")
+                    (work / "typed-reads.json").write_bytes(encode(self.baseline["typedReads"]))
+                    (work / "move-typed-reads.json").write_bytes(encode(self.moves["typedReads"]))
+
+            original_metrics = {k: self.baseline["manifest"][k] for k in ("total", "byFamily", "byDataset", "byFamilyAndDataset")}
+            with (patch("Scripts.pokemon_reference_verification.check_reviewed_inputs"),
+                  patch("Scripts.pokemon_reference_verification.project", return_value=original_metrics),
+                  patch("Scripts.pokemon_reference_verification.run_stage", side_effect=stages), redirect_stderr(io.StringIO())):
+                self.assertEqual(main(flags), 5)
+            result = json.loads((output / "verification.json").read_bytes())
+            self.assertFalse(result["passed"])
+            self.assertEqual(result["projectionVersion"], 2)
+            self.assertEqual(result["originalProjection"]["projectionVersion"], 1)
+            self.assertEqual(result["nativeArtifactClassification"], "partialReadOnlyNonShipping")
+            expanded = result["moveReference"]
+            for side in ("legacy", "native"):
+                self.assertEqual(expanded[side]["projection"]["total"]["records"]["count"], 0)
+                self.assertTrue(expanded[side]["differences"])
+                self.assertTrue(expanded["findings"][side]["changes"])
+            self.assertEqual(expanded["expected"], self.moves["manifest"]["metrics"])
+            self.assertEqual(expanded["typedReadBinding"]["legacySHA256"], result["legacy"]["sha256"])
+            self.assertEqual(expanded["typedReadBinding"]["nativeSHA256"], result["native"]["sha256"])
+            self.assertEqual(expanded["changedRowsAgainstLegacy"], 0)
+            self.assertEqual((output / "diagnostics/stages/move-legacy-native-differences.jsonl").read_bytes(), b"")
+            self.assertFalse((output / CATALOG_NAME).exists())
+
+    def test_every_expanded_workload_compares_exact_ordered_values(self):
+        expected = self.moves["typedReads"]
+        self.assertEqual((len(expected), sum(map(len, expected.values()))), (32, 455))
+        self.assertEqual(sum(not values for values in expected.values()), 8)
+        for workload, values in expected.items():
+            with self.subTest(workload=workload):
+                actual = dict(expected)
+                actual[workload] = list(values[:-1]) if values else [None]
+                with self.assertRaisesRegex(ValueError, workload):
+                    verify_typed_fixture(actual, expected)
+
+    def test_companion_rejects_substituted_fixture_with_valid_original_bundle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = companion_path(BASELINE)
+            portable = Path(tmp) / path.parent.name
+            shutil.copytree(path.parent, portable)
+            (portable / "typed-reads.json").write_bytes(b"{}")
+            with self.assertRaisesRegex(ValueError, "typed-reads.json"):
+                load_move_baseline(portable / path.name, self.baseline)

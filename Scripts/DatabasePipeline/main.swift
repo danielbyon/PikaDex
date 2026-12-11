@@ -7,9 +7,14 @@ private func exportReferenceRows(_ snapshot: CanonicalDatabaseSnapshot, to direc
     let relationships: [String: Set<String>] = [
         "StoredAbility": [],
         "StoredPokemon": ["z_forms", "z_pokedexNumbers"],
-        "StoredPokemonForm": ["z_pokemon", "z_baseStats", "z_evYield", "z_primaryAbility", "z_secondaryAbility", "z_hiddenAbility"],
+        "StoredPokemonForm": ["z_pokemon", "z_baseStats", "z_evYield", "z_primaryAbility", "z_secondaryAbility", "z_hiddenAbility",
+                              "z_learnsetEntries", "z_evolutions"],
         "StoredStats": [],
-        "StoredPokedexNumbers": ["z_pokemon"]
+        "StoredPokedexNumbers": ["z_pokemon"],
+        "StoredMove": [],
+        "StoredMachine": ["z_move"],
+        "StoredLearnsetEntry": ["z_form", "z_move", "z_machine", "z_fathers"],
+        "StoredEvolution": ["z_from", "z_to", "move", "pokemon", "ability", "item"]
     ]
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -75,16 +80,15 @@ private func runReferenceStage(_ arguments: [String]) throws {
     } else {
         let output = work.appendingPathComponent("candidate/PokemonReference.sqlite")
         try NativeCatalogGenerator.generate(repositoryRoot: repo, inputRoot: inputs, outputURL: output, inputIdentity: arguments[5])
-        let reader = try NativeCatalogReader.open(at: output)
+        let reader = try NativeCatalogReader.open(at: output, expectedInputIdentity: arguments[5])
         do {
-            guard try !reader.read(NativeCatalogSchema.migrator().hasSchemaChanges) else {
-                throw PipelineError.validation("Native tables, indexes or constraints differ from the reference migration")
-            }
             let decimals = try NativeCatalogReader.decimalStrings(reader: reader)
             try PipelineIO.writeJSON(decimals, to: work.appendingPathComponent("decimal-strings.json"))
             do {
                 let typed = try PokemonReferenceQueries.qualify(reader: reader, legacyURL: legacy)
                 try PipelineIO.writeJSON(typed, to: work.appendingPathComponent("typed-reads.json"))
+                let moves = try MoveReferenceQueries(reader: reader).readback()
+                try PipelineIO.writeJSON(moves, to: work.appendingPathComponent("move-typed-reads.json"))
             } catch {
                 // Keep both the read error and the candidate for independent projection.
                 try PipelineIO.writeJSON(["error": String(describing: error)], to: work.appendingPathComponent("typed-error.json"))

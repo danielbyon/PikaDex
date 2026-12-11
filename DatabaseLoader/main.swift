@@ -22,15 +22,8 @@ private final class LoaderState {
     var allPokemonByName: [String: [Game: StoredPokemon]] = [:]
     var allAbilities: [String: StoredAbility] = [:]
     var allItems: [String: [Game: StoredItem]] = [:]
-    var allMoves: [String: [Game: StoredMove]] = [:]
-    var allTMs: [Game: [Int: StoredMachine]] = [:]
-    var allHMs: [Game: [Int: StoredMachine]] = [:]
-    var allTRs: [Game: [Int: StoredMachine]] = [:]
     var allLocations: [Game: [String: StoredLocation]] = [:]
-    var levelLearnsetEntries: [String: StoredLearnsetEntry] = [:]
-    var breedingLearnsetEntries: [StoredLearnsetEntry] = []
     var locationCaptureMethods: Set<CaptureMethod> = []
-    var allEvolutions: [String: [Game: [StoredEvolution]]] = [:]
 
     init(container: NSPersistentContainer) {
         self.container = container
@@ -38,33 +31,7 @@ private final class LoaderState {
     }
 
     func getPokemon(forName name: String, game: Game) -> StoredPokemon {
-        var name = name
-        if name == "Boltound" {
-            name = "Boltund"
-        } else if name == "Shifty" {
-            name = "Shiftry"
-        } else if name == "Grimmsanrl" {
-            name = "Grimmsnarl"
-        } else if name == "Lycnaroc" {
-            name = "Lycanroc"
-        } else if name == "Pinchurchin" {
-            name = "Pincurchin"
-        } else if name == "NidoranM" {
-            name = "Nidoran\u{2642}"
-        } else if name == "Mamectric" {
-            name = "Manectric"
-        } else if name == "Doduro" {
-            name = "Doduo"
-        }
-        return allPokemonByName[sanitizedName(name)]![game]!
-    }
-
-    func getItem(forName name: String, game: Game) -> StoredItem? {
-        allItems[sanitizedItemName(name)]![game]
-    }
-
-    func getMove(forName name: String, game: Game) -> StoredMove? {
-        allMoves[sanitizedMoveName(name)]![game]
+        allPokemonByName[CatalogLearnsets.speciesKey(for: name)]![game]!
     }
 
     func getAbility(forName name: String) -> StoredAbility {
@@ -81,25 +48,17 @@ private final class LoaderState {
         allLocations[game] = gameLocations
     }
 
-    func getMachine(for machine: StoredMachine, game: Game) -> StoredMachine? {
-        switch machine.type {
-        case .tm:
-            return allTMs[game]?[machine.number]
-        case .hm:
-            return allHMs[game]?[machine.number]
-        case .tr:
-            return allTRs[game]?[machine.number]
-        }
-    }
 }
 
 let loaderOptions: DatabaseLoaderOptions
 let loader: Helper
 let referenceInputs: CatalogReferenceInputs
+let moveInputs: CatalogMoveInputs
 do {
     loaderOptions = try DatabaseLoaderOptions.parse(Array(CommandLine.arguments.dropFirst()))
     loader = Helper(options: loaderOptions)
     referenceInputs = try CatalogReferenceInputs(loader: loader)
+    moveInputs = try CatalogMoveInputs(loader: loader)
 } catch let error as PipelineError {
     FileHandle.standardError.write(Data("error: \(error.description)\n".utf8))
     exit(error.exitCode)
@@ -130,201 +89,55 @@ for (index, input) in referenceInputs.abilities.enumerated() {
     }
 }
 
-// MARK: - Moves
-print("--- Moves ---")
-
-func latestMove(name: String, moves: [Game: StoredMove]) -> StoredMove? {
-    for generation in Generation.allCasesLatestFirst {
-        for game in generation.games {
-            if let move = moves[game] {
-                return move
-            }
+// MARK: - Moves and machines
+var legacyMovesByID: [Int: StoredMove] = [:]
+var legacyMachinesByID: [Int: StoredMachine] = [:]
+do {
+    for row in moveInputs.moves {
+        guard let game = Game(rawValue: row.dataset) else {
+            throw PipelineError.generation("Invalid dataset on move \(row.name): \(row.dataset)")
         }
-    }
-    return nil
-}
-
-let moveDescriptionsDict = loader.loadJSON(from: "Data/MoveDescriptions.json") as! [String: [String: String]]
-let moveExternalLinkDict = loader.loadExternalLinksTSV(from: "Research/MoveExternalLinks.tsv")
-for (moveName, dict) in (loader.loadJSON(from: "Data/Moves.json") as! [String: [String: String]])
-    .sorted(by: { $0.key < $1.key }) {
-    let generationIntroduced = Generation(dictValue: dict["generationIntroduced"]!)!
-
-    let key = sanitizedMoveName(moveName)
-    var moves: [Game: StoredMove] = [:]
-    Generation.allCases
-        .filter { $0 >= generationIntroduced && $0 != .all }
-        .map { $0.games }
-        .flatMap { $0 }
-        .forEach { game in
-            let moveDescription: String
-            if game.metadata?.generation == .i {
-                // Moves did not have descriptions in Gen 1
-                moveDescription = "This move has no description in \(game.title)."
-            } else if let description = dict[game.rawValue] {//}?? moveDescriptionsDict[key]?[Game.pokemonDBKey(for: game)] {
-                moveDescription = description
-            } else {
-                if let description = moves.keys.sorted().reversed().lazy.compactMap({ moves[$0]?.moveDescription }).first {
-                    debugPrint("No description found for move \(moveName) in game \(game), using latest description")
-                    moveDescription = description
-                } else {
-//                    debugPrint("No description found for move \(moveName) in game \(game), using default description")
-//                    moveDescription = "This move has no description."
-                    // TODO: Re-evaluate during testing, see if there's missing moves
-                    // in real data
-                    debugPrint("No description found for move \(moveName) in game \(game), skipping")
-                    return
-                }
-            }
-
-            let move = StoredMove(context: loaderState.context)
-            move.name = moveName
-            move.index = Int(dict["number"]!)!
-            move.type = PokemonType(rawValue: dict["type"]!)!
-            move.generationIntroduced = generationIntroduced
-            move.game = game
-            move.accuracy = Int(dict["accuracy"] ?? "")
-            move.category = MoveCategory(dictValue: dict["category"] ?? "") ?? .varies
-            move.maxPP = Int(dict["maxPP"] ?? "")
-            move.power = Int(dict["power"] ?? "")
-            move.pp = Int(dict["pp"] ?? "")
-            move.targetAlly1 = Int(dict["targetAlly1"]!)! == 1
-            move.targetAlly2 = Int(dict["targetAlly2"]!)! == 1
-            move.targetEnemy1 = Int(dict["targetFoe1"]!)! == 1
-            move.targetEnemy2 = Int(dict["targetFoe2"]!)! == 1
-            move.targetEnemy3 = Int(dict["targetFoe3"]!)! == 1
-            move.targetSelf = Int(dict["targetSelf"]!)! == 1
-            move.targetDescription = dict["targetDescription"]!.removingQuotes()
-            move.moveDescription = moveDescription
-
-            let externalLinks = moveExternalLinkDict[sanitizedMoveName(moveName)]!
-            move.bulbapediaURL = Helper.sanitizedURL(from: externalLinks["bulbapediaURL"]!)!
-            move.pokemonDBURL = Helper.sanitizedURL(from: externalLinks["pokemonDBURL"]!)!
-
-
-            moves[game] = move
-        }
-
-    // Copy most recent generation default game over to National
-    if let existingMove = latestMove(name: moveName, moves: moves) {
-        debugPrint("Copying move \(existingMove.name) over to national")
         let move = StoredMove(context: loaderState.context)
-        move.name = existingMove.name
-        move.index = existingMove.index
-        move.type = existingMove.type
-        move.generationIntroduced = existingMove.generationIntroduced
-        move.game = .national
-        move.accuracy = existingMove.accuracy
-        move.category = existingMove.category
-        move.maxPP = existingMove.maxPP
-        move.power = existingMove.power
-        move.pp = existingMove.pp
-        move.targetAlly1 = existingMove.targetAlly1
-        move.targetAlly2 = existingMove.targetAlly2
-        move.targetEnemy1 = existingMove.targetEnemy1
-        move.targetEnemy2 = existingMove.targetEnemy2
-        move.targetEnemy3 = existingMove.targetEnemy3
-        move.targetSelf = existingMove.targetSelf
-        move.targetDescription = existingMove.targetDescription
-        move.moveDescription = existingMove.moveDescription
-        move.bulbapediaURL = existingMove.bulbapediaURL
-        move.pokemonDBURL = existingMove.pokemonDBURL
-        moves[.national] = move
+        move.game = game
+        move.name = row.name
+        move.index = row.moveIndex
+        move.z_type = row.type
+        move.z_category = row.category
+        move.z_generationIntroduced = Int16(row.generationIntroduced)
+        move.accuracy = row.accuracy
+        move.power = row.power
+        move.pp = row.pp
+        move.maxPP = row.maxPP
+        move.priority = row.priority
+        move.moveDescription = row.moveDescription
+        move.targetDescription = row.targetDescription
+        move.targetSelf = row.targetSelf
+        move.targetAlly1 = row.targetAlly1
+        move.targetAlly2 = row.targetAlly2
+        move.targetEnemy1 = row.targetEnemy1
+        move.targetEnemy2 = row.targetEnemy2
+        move.targetEnemy3 = row.targetEnemy3
+        move.z_bulbapediaURL = row.bulbapediaURL
+        move.z_pokemonDBURL = row.pokemonDBURL
+        legacyMovesByID[row.id] = move
     }
 
-    loaderState.allMoves[key] = moves
-}
-
-
-// MARK: - Machines
-print("--- Machines ---")
-@MainActor
-func processMachineTSV(filename: String, game: Game, machineType: MachineType) -> [Int: StoredMachine] {
-    var machines: [Int: StoredMachine] = [:]
-    for dict in loader.loadTSV(from: filename) {
-        let move = loaderState.getMove(forName: dict["name"]!, game: game)!
-        let number = Int(dict["number"]!)!
+    for row in moveInputs.machines {
+        guard let game = Game(rawValue: row.dataset), let type = MachineType(intValue: row.type),
+              let move = legacyMovesByID[row.moveID], move.game == game else {
+            throw PipelineError.generation("Invalid machine \(row.number) in \(row.dataset) with move ID \(row.moveID)")
+        }
         let machine = StoredMachine(context: loaderState.context)
         machine.game = game
+        machine.number = row.number
+        machine.type = type
         machine.move = move
-        machine.number = number
-        machine.type = machineType
-        machines[number] = machine
+        legacyMachinesByID[row.id] = machine
     }
-    return machines
+} catch {
+    FileHandle.standardError.write(Data("error: \(error)\n".utf8))
+    exit(3)
 }
-
-loaderState.allTMs[.red] = processMachineTSV(filename: "Research/TMs/Gen 1-Table 1.tsv", game: .red, machineType: .tm)
-loaderState.allTMs[.blue] = processMachineTSV(filename: "Research/TMs/Gen 1-Table 1.tsv", game: .blue, machineType: .tm)
-loaderState.allTMs[.yellow] = processMachineTSV(filename: "Research/TMs/Gen 1-Table 1.tsv", game: .yellow, machineType: .tm)
-loaderState.allTMs[.gold] = processMachineTSV(filename: "Research/TMs/Gen 2-Table 1.tsv", game: .gold, machineType: .tm)
-loaderState.allTMs[.silver] = processMachineTSV(filename: "Research/TMs/Gen 2-Table 1.tsv", game: .silver, machineType: .tm)
-loaderState.allTMs[.crystal] = processMachineTSV(filename: "Research/TMs/Gen 2-Table 1.tsv", game: .crystal, machineType: .tm)
-loaderState.allTMs[.ruby] = processMachineTSV(filename: "Research/TMs/Gen 3-Table 1.tsv", game: .ruby, machineType: .tm)
-loaderState.allTMs[.sapphire] = processMachineTSV(filename: "Research/TMs/Gen 3-Table 1.tsv", game: .sapphire, machineType: .tm)
-loaderState.allTMs[.emerald] = processMachineTSV(filename: "Research/TMs/Gen 3-Table 1.tsv", game: .emerald, machineType: .tm)
-loaderState.allTMs[.fireRed] = processMachineTSV(filename: "Research/TMs/Gen 3-Table 1.tsv", game: .fireRed, machineType: .tm)
-loaderState.allTMs[.leafGreen] = processMachineTSV(filename: "Research/TMs/Gen 3-Table 1.tsv", game: .leafGreen, machineType: .tm)
-loaderState.allTMs[.diamond] = processMachineTSV(filename: "Research/TMs/Gen 4-Table 1.tsv", game: .diamond, machineType: .tm)
-loaderState.allTMs[.pearl] = processMachineTSV(filename: "Research/TMs/Gen 4-Table 1.tsv", game: .pearl, machineType: .tm)
-loaderState.allTMs[.platinum] = processMachineTSV(filename: "Research/TMs/Gen 4-Table 1.tsv", game: .platinum, machineType: .tm)
-loaderState.allTMs[.heartGold] = processMachineTSV(filename: "Research/TMs/Gen 4-Table 1.tsv", game: .heartGold, machineType: .tm)
-loaderState.allTMs[.soulSilver] = processMachineTSV(filename: "Research/TMs/Gen 4-Table 1.tsv", game: .soulSilver, machineType: .tm)
-loaderState.allTMs[.black] = processMachineTSV(filename: "Research/TMs/Gen 5-Table 1.tsv", game: .black, machineType: .tm)
-loaderState.allTMs[.white] = processMachineTSV(filename: "Research/TMs/Gen 5-Table 1.tsv", game: .white, machineType: .tm)
-loaderState.allTMs[.black2] = processMachineTSV(filename: "Research/TMs/Gen 5-Table 1.tsv", game: .black2, machineType: .tm)
-loaderState.allTMs[.white2] = processMachineTSV(filename: "Research/TMs/Gen 5-Table 1.tsv", game: .white2, machineType: .tm)
-loaderState.allTMs[.x] = processMachineTSV(filename: "Research/TMs/XY-Table 1.tsv", game: .x, machineType: .tm)
-loaderState.allTMs[.y] = processMachineTSV(filename: "Research/TMs/XY-Table 1.tsv", game: .y, machineType: .tm)
-loaderState.allTMs[.omegaRuby] = processMachineTSV(filename: "Research/TMs/ORAS-Table 1.tsv", game: .omegaRuby, machineType: .tm)
-loaderState.allTMs[.alphaSapphire] = processMachineTSV(filename: "Research/TMs/ORAS-Table 1.tsv", game: .alphaSapphire, machineType: .tm)
-loaderState.allTMs[.sun] = processMachineTSV(filename: "Research/TMs/SMUSUM-Table 1.tsv", game: .sun, machineType: .tm)
-loaderState.allTMs[.moon] = processMachineTSV(filename: "Research/TMs/SMUSUM-Table 1.tsv", game: .moon, machineType: .tm)
-loaderState.allTMs[.ultraSun] = processMachineTSV(filename: "Research/TMs/SMUSUM-Table 1.tsv", game: .ultraSun, machineType: .tm)
-loaderState.allTMs[.ultraMoon] = processMachineTSV(filename: "Research/TMs/SMUSUM-Table 1.tsv", game: .ultraMoon, machineType: .tm)
-loaderState.allTMs[.letsGoPikachu] = processMachineTSV(filename: "Research/TMs/LGPLGE-Table 1.tsv", game: .letsGoPikachu, machineType: .tm)
-loaderState.allTMs[.letsGoEevee] = processMachineTSV(filename: "Research/TMs/LGPLGE-Table 1.tsv", game: .letsGoEevee, machineType: .tm)
-loaderState.allTMs[.sword] = processMachineTSV(filename: "Research/TMs/Gen 8-Table 1.tsv", game: .sword, machineType: .tm)
-loaderState.allTMs[.shield] = processMachineTSV(filename: "Research/TMs/Gen 8-Table 1.tsv", game: .shield, machineType: .tm)
-loaderState.allTMs[.brilliantDiamond] = processMachineTSV(filename: "Research/TMs/BDSP-Table 1.tsv", game: .brilliantDiamond, machineType: .tm)
-loaderState.allTMs[.shiningPearl] = processMachineTSV(filename: "Research/TMs/BDSP-Table 1.tsv", game: .shiningPearl, machineType: .tm)
-loaderState.allTMs[.scarlet] = processMachineTSV(filename: "Research/TMs/SV-Table 1.tsv", game: .scarlet, machineType: .tm)
-loaderState.allTMs[.violet] = processMachineTSV(filename: "Research/TMs/SV-Table 1.tsv", game: .violet, machineType: .tm)
-
-loaderState.allTMs[.national] = processMachineTSV(filename: "Research/TMs/SV-Table 1.tsv", game: .national, machineType: .tm)
-
-loaderState.allHMs[.red] = processMachineTSV(filename: "Research/HMs/Gen 1-Table 1.tsv", game: .red, machineType: .hm)
-loaderState.allHMs[.blue] = processMachineTSV(filename: "Research/HMs/Gen 1-Table 1.tsv", game: .blue, machineType: .hm)
-loaderState.allHMs[.yellow] = processMachineTSV(filename: "Research/HMs/Gen 1-Table 1.tsv", game: .yellow, machineType: .hm)
-loaderState.allHMs[.gold] = processMachineTSV(filename: "Research/HMs/Gen 2-Table 1.tsv", game: .gold, machineType: .hm)
-loaderState.allHMs[.silver] = processMachineTSV(filename: "Research/HMs/Gen 2-Table 1.tsv", game: .silver, machineType: .hm)
-loaderState.allHMs[.crystal] = processMachineTSV(filename: "Research/HMs/Gen 2-Table 1.tsv", game: .crystal, machineType: .hm)
-loaderState.allHMs[.ruby] = processMachineTSV(filename: "Research/HMs/RSE-Table 1.tsv", game: .ruby, machineType: .hm)
-loaderState.allHMs[.sapphire] = processMachineTSV(filename: "Research/HMs/RSE-Table 1.tsv", game: .sapphire, machineType: .hm)
-loaderState.allHMs[.emerald] = processMachineTSV(filename: "Research/HMs/RSE-Table 1.tsv", game: .emerald, machineType: .hm)
-loaderState.allHMs[.fireRed] = processMachineTSV(filename: "Research/HMs/FRLG-Table 1.tsv", game: .fireRed, machineType: .hm)
-loaderState.allHMs[.leafGreen] = processMachineTSV(filename: "Research/HMs/FRLG-Table 1.tsv", game: .leafGreen, machineType: .hm)
-loaderState.allHMs[.diamond] = processMachineTSV(filename: "Research/HMs/DPPt-Table 1.tsv", game: .diamond, machineType: .hm)
-loaderState.allHMs[.pearl] = processMachineTSV(filename: "Research/HMs/DPPt-Table 1.tsv", game: .pearl, machineType: .hm)
-loaderState.allHMs[.platinum] = processMachineTSV(filename: "Research/HMs/DPPt-Table 1.tsv", game: .platinum, machineType: .hm)
-loaderState.allHMs[.heartGold] = processMachineTSV(filename: "Research/HMs/HGSS-Table 1.tsv", game: .heartGold, machineType: .hm)
-loaderState.allHMs[.soulSilver] = processMachineTSV(filename: "Research/HMs/HGSS-Table 1.tsv", game: .soulSilver, machineType: .hm)
-loaderState.allHMs[.black] = processMachineTSV(filename: "Research/HMs/Gen 5-Table 1.tsv", game: .black, machineType: .hm)
-loaderState.allHMs[.white] = processMachineTSV(filename: "Research/HMs/Gen 5-Table 1.tsv", game: .white, machineType: .hm)
-loaderState.allHMs[.black2] = processMachineTSV(filename: "Research/HMs/Gen 5-Table 1.tsv", game: .black2, machineType: .hm)
-loaderState.allHMs[.white2] = processMachineTSV(filename: "Research/HMs/Gen 5-Table 1.tsv", game: .white2, machineType: .hm)
-loaderState.allHMs[.x] = processMachineTSV(filename: "Research/HMs/XY-Table 1.tsv", game: .x, machineType: .hm)
-loaderState.allHMs[.y] = processMachineTSV(filename: "Research/HMs/XY-Table 1.tsv", game: .y, machineType: .hm)
-loaderState.allHMs[.omegaRuby] = processMachineTSV(filename: "Research/HMs/ORAS-Table 1.tsv", game: .omegaRuby, machineType: .hm)
-loaderState.allHMs[.alphaSapphire] = processMachineTSV(filename: "Research/HMs/ORAS-Table 1.tsv", game: .alphaSapphire, machineType: .hm)
-
-loaderState.allHMs[.national] = processMachineTSV(filename: "Research/HMs/ORAS-Table 1.tsv", game: .national, machineType: .hm)
-
-loaderState.allTRs[.sword] = processMachineTSV(filename: "Research/TRs.tsv", game: .sword, machineType: .tr)
-loaderState.allTRs[.shield] = processMachineTSV(filename: "Research/TRs.tsv", game: .shield, machineType: .tr)
-
-loaderState.allTRs[.national] = processMachineTSV(filename: "Research/TRs.tsv", game: .national, machineType: .tr)
-
 
 // MARK: - Pokemon
 print("--- Pokemon ---")
@@ -343,6 +156,8 @@ func storedStats(_ row: NativeFormStats) -> StoredStats {
     return stats
 }
 
+var legacyPokemonByID: [Int: StoredPokemon] = [:]
+var legacyFormsByID: [Int: StoredPokemonForm] = [:]
 for input in referenceInputs.pokemon {
     let row = input.pokemon
     let pokemon = StoredPokemon(context: loaderState.context)
@@ -396,8 +211,10 @@ for input in referenceInputs.pokemon {
             default: preconditionFailure("Unknown form ability role: \(slot.role)")
             }
         }
+        legacyFormsByID[value.id] = form
         return form
     }
+    legacyPokemonByID[row.id] = pokemon
     loaderState.allPokemon[row.speciesIndex, default: [:]][input.game] = pokemon
     loaderState.allPokemonByName[key, default: [:]][input.game] = pokemon
 }
@@ -413,352 +230,39 @@ func latestPokemon(_ pokemons: [Game: StoredPokemon]) -> StoredPokemon {
     fatalError("Should never get here")
 }
 
-// MARK: - Pokemon Moves
+// MARK: - Learnsets
 print("--- Pokemon Moves ---")
-let asteriskCharacterSet = CharacterSet(charactersIn: "*")
-let galarianSanitizedFormPokemon = ["Darmanitan"]
-func sanitizedLevelForms(_ forms: [StoredPokemonForm], forFormName formName: String, pokemonName: String) -> [StoredPokemonForm] {
-    var forms = forms
-    if galarianSanitizedFormPokemon.contains(pokemonName) {
-        if formName.contains("Galarian") {
-            forms.removeAll(where: { $0.name.contains("Galarian") })
-        } else {
-            forms.removeAll(where: { !$0.name.contains("Galarian") })
+do {
+    try CatalogLearnsets.generate(loader: loader, reference: referenceInputs, moves: moveInputs) { row, fatherIDs in
+        guard let form = legacyFormsByID[row.formID], let move = legacyMovesByID[row.moveID],
+              let game = Game(rawValue: row.dataset), let method = LearnsetType(rawValue: row.method) else {
+            throw PipelineError.generation("Unresolved form, move, game or method on learnset entry \(row.id)")
         }
-    } else if formName != pokemonName || forms.contains(where: { $0.name.contains("Galarian") || $0.name.contains("Alolan") }),
-              let form = forms.first(where: { $0.name == formName }) {
-        return [form]
-    }
-    return forms
-}
-
-
-// MARK: Level
-print("Level")
-let moveNameMappings = loader.loadTSV(from: "Research/MoveFormNameMappings.tsv")
-func sanitizedLevelingForms(_ forms: [StoredPokemonForm], pokemonName: String, formFilter: String?) -> [StoredPokemonForm] {
-    guard let formFilter = formFilter else { return forms }
-
-    let filteredForms = forms.filter { $0.name.lowercased() == formFilter.lowercased() }
-    if !filteredForms.isEmpty {
-        return filteredForms
-    } else if let mapping = moveNameMappings.first(where: { $0["name"] == pokemonName && $0["formFilter"]! == formFilter }) {
-        let mappedFormNames = mapping["formNames"]!.trimmingCharacters(in: .alphanumerics.inverted).components(separatedBy: ",")
-        return forms.filter { mappedFormNames.contains($0.name) }
-    } else {
-        return []
-    }
-}
-
-@MainActor
-func addLearnsetLevelEntry(
-    level: Int,
-    game: Game,
-    move: StoredMove,
-    pokemon: StoredPokemon,
-    form: StoredPokemonForm
-) {
-    let debugKey = "\(pokemon.name) \(form.name) \(game.rawValue) \(move.name) \(level)"
-    guard loaderState.levelLearnsetEntries[debugKey] == nil else {
-        print(debugKey)
-        print(loaderState.levelLearnsetEntries[debugKey]!)
-        print(pokemon.name)
-        print(form.name)
-        print(game)
-        print(move.name)
-        fatalError()
-    }
-
-    let entry = StoredLearnsetEntry(context: loaderState.context)
-    entry.level = level
-    entry.move = move
-    entry.form = form
-    entry.game = game
-    entry.learnsetType = .level
-    loaderState.levelLearnsetEntries[debugKey] = entry
-}
-
-for (pokemonName, dict) in (loader.loadJSON(from: "Data/LearnsetLevel3.json") as! [String: [String: [String: [[String: String]]]]])
-    .sorted(by: { $0.key < $1.key }) {
-    guard !dict.isEmpty else { continue }
-    for (_, gameDicts) in dict.sorted(by: { $0.key < $1.key }) {
-        guard !gameDicts.isEmpty else { continue }
-        for (gameAndFormKey, moveDicts) in gameDicts.sorted(by: { $0.key < $1.key }) {
-            let components = gameAndFormKey.components(separatedBy: ".")
-            let gameKey = components[0]
-            let formFilter: String? = components.count > 1 ? components.dropFirst().joined(separator: ".") : nil
-
-            let game = Game(rawValue: gameKey)!
-            let pokemon = loaderState.getPokemon(forName: pokemonName, game: game)
-            var forms = pokemon.forms
-            guard !pokemon.forms.isEmpty else { print("\(PokedexNumberFormat.pokemonIndex.format(pokemon.index)) \(pokemonName): No forms found for \(pokemon.name) in game \(game)"); continue }
-            forms = sanitizedLevelingForms(forms, pokemonName: pokemonName, formFilter: formFilter)
-            if forms.isEmpty {
-                print("\(pokemonName): No forms found for form name \(formFilter ?? "") in game \(game), skipping")
-                continue
+        let entry = StoredLearnsetEntry(context: loaderState.context)
+        entry.game = game
+        entry.learnsetType = method
+        entry.level = row.level
+        entry.form = form
+        entry.move = move
+        if let id = row.machineID {
+            guard let machine = legacyMachinesByID[id] else {
+                throw PipelineError.generation("Missing machine \(id) on learnset entry \(row.id)")
             }
-            for form in forms {
-                for moveDict in moveDicts {
-                    let name = moveDict["name"]!
-                    let level = Int(moveDict["level"]!.trimmingCharacters(in: asteriskCharacterSet)) ?? 1
-                    guard let move = loaderState.getMove(forName: name, game: game) else {
-                        continue
-                    }
-
-                    addLearnsetLevelEntry(
-                        level: level,
-                        game: game,
-                        move: move,
-                        pokemon: pokemon,
-                        form: form
-                    )
+            entry.machine = machine
+        }
+        if !fatherIDs.isEmpty {
+            entry.fathers = try fatherIDs.map { id in
+                guard let pokemon = legacyPokemonByID[id] else {
+                    throw PipelineError.generation("Missing father \(id) on learnset entry \(row.id)")
                 }
+                return pokemon
             }
         }
     }
+} catch {
+    FileHandle.standardError.write(Data("error: \(error)\n".utf8))
+    exit(3)
 }
-
-
-// MARK: Machine
-print("Machine")
-
-@MainActor
-func addLearnsetMachineEntry(form: StoredPokemonForm, machine: StoredMachine, game: Game) {
-    let entry = StoredLearnsetEntry(context: loaderState.context)
-    entry.machine = machine
-    entry.form = form
-    entry.game = game
-    entry.move = machine.move
-    entry.learnsetType = .machine
-}
-
-for (pokemonName, dict) in (loader.loadJSON(from: "Data/LearnsetMachines3.json") as! [String: [String: [String: [String]]]])
-    .sorted(by: { $0.key < $1.key }) {
-    guard !dict.isEmpty else { continue }
-    for (_, gameDicts) in dict.sorted(by: { $0.key < $1.key }) {
-        guard !gameDicts.isEmpty else { continue }
-        for (gameAndFormKey, machines) in gameDicts.sorted(by: { $0.key < $1.key }) {
-            let components = gameAndFormKey.components(separatedBy: ".")
-            let gameKey = components[0]
-            let formFilter: String? = components.count > 1 ? components.dropFirst().joined(separator: ".") : nil
-            let game = Game(rawValue: gameKey)!
-            let pokemon = loaderState.getPokemon(forName: pokemonName, game: game)
-            var forms = pokemon.forms
-            guard !pokemon.forms.isEmpty else { print("\(PokedexNumberFormat.pokemonIndex.format(pokemon.index)) \(pokemonName): No forms found for form name \(formFilter ?? "") in game \(game)"); continue }
-            forms = sanitizedLevelingForms(forms, pokemonName: pokemonName, formFilter: formFilter)
-            guard !forms.isEmpty else { print("\(pokemonName): No forms found for form name \(formFilter ?? "") in game \(game)"); continue }
-            for form in forms {
-                for machine in machines {
-                    let machineNumber = Int(machine.trimmingCharacters(in: .uppercaseLetters))!
-                    let resolvedMachine: StoredMachine?
-                    if machine.hasPrefix("TM") {
-                        resolvedMachine = loaderState.allTMs[game]![machineNumber]
-                    } else if machine.hasPrefix("HM") {
-                        resolvedMachine = loaderState.allHMs[game]![machineNumber]
-                    } else if machine.hasPrefix("TR") {
-                        resolvedMachine = loaderState.allTRs[game]![machineNumber]
-                    } else {
-                        fatalError()
-                    }
-                    guard resolvedMachine != nil else { print("Could not find machine for \(machine) in game \(game)"); continue }
-                    addLearnsetMachineEntry(form: form, machine: resolvedMachine!, game: game)
-                }
-            }
-        }
-    }
-}
-
-
-// MARK: Breeding
-print("Breeding")
-
-func correctBreedingName(_ name: String) -> String {
-    guard name.lowercased().hasPrefix("Nidoran") else { return name }
-    if name == "NidoranM" {
-        return "Nidoran\u{2642}"
-    } else if name == "Lycnaroc" {
-        return "Lycanroc"
-    } else if name == "Doduro" {
-        return "Doduo"
-    } else {
-        return name
-    }
-}
-
-@MainActor
-func addLearnsetBreedingEntry(form: StoredPokemonForm, move: StoredMove, fathers: [StoredPokemon], game: Game) {
-    let entry = StoredLearnsetEntry(context: loaderState.context)
-    entry.form = form
-    entry.move = move
-    entry.fathers = fathers
-    entry.game = game
-    entry.learnsetType = .breeding
-    loaderState.breedingLearnsetEntries.append(entry)
-}
-
-for (pokemonName, dict) in (loader.loadJSON(from: "Data/LearnsetBreeding.json") as! [String: [String: [String: [String]]]])
-    .sorted(by: { $0.key < $1.key }) {
-    for (generationKey, moveDicts) in dict.sorted(by: { $0.key < $1.key }) {
-        let games = Game.allGames(forLearnsetValue: generationKey)!
-        for game in games {
-            let pokemon = loaderState.getPokemon(forName: pokemonName, game: game)
-            let forms = pokemon.forms
-            guard !forms.isEmpty else { continue }
-            for (moveName, parentNames) in moveDicts.sorted(by: { $0.key < $1.key }) {
-                guard let move = loaderState.getMove(forName: moveName, game: game) else {
-                    continue
-                }
-                let fathers: [StoredPokemon] = parentNames
-                    .filter {
-                        $0 != "Missingno."
-                        && $0 != "866"
-                        && $0 != "Pokémon XD: Gale of Darkness"
-                        && $0 != "File:664MS3.png"
-                        && $0 != "File:666MS3.png"
-                    }
-                    .compactMap {
-                        let fatherName = correctBreedingName($0)
-                        let candidate = loaderState.getPokemon(forName: fatherName, game: game)
-                        guard !candidate.forms.isEmpty else { return nil }
-                        return candidate
-                    }
-                for form in forms {
-                    addLearnsetBreedingEntry(form: form, move: move, fathers: fathers, game: game)
-                }
-            }
-        }
-    }
-}
-
-
-// MARK: Tutoring
-print("Tutoring")
-
-@MainActor
-func addLearnsetTutoringEntry(form: StoredPokemonForm, move: StoredMove, game: Game) {
-    let entry = StoredLearnsetEntry(context: loaderState.context)
-    entry.form = form
-    entry.move = move
-    entry.game = game
-    entry.learnsetType = .tutoring
-}
-
-for (pokemonName, dict) in (loader.loadJSON(from: "Data/LearnsetTutoring3.json") as! [String: [String: [String: [String]]]])
-    .sorted(by: { $0.key < $1.key }) {
-    guard !dict.isEmpty else { continue }
-    for (_, gameDicts) in dict.sorted(by: { $0.key < $1.key }) {
-        guard !gameDicts.isEmpty else { continue }
-        for (gameAndFormKey, moveNames) in gameDicts.sorted(by: { $0.key < $1.key }) {
-            let components = gameAndFormKey.components(separatedBy: ".")
-            let gameKey = components[0]
-            let formFilter: String? = components.count > 1 ? components.dropFirst().joined(separator: ".") : nil
-            let game = Game(rawValue: gameKey)!
-            let pokemon = loaderState.getPokemon(forName: pokemonName, game: game)
-            var forms = pokemon.forms
-            guard !pokemon.forms.isEmpty else { print("\(PokedexNumberFormat.pokemonIndex.format(pokemon.index)) \(pokemonName): No forms found for form name \(formFilter ?? "") in game \(game)"); continue }
-            forms = sanitizedLevelingForms(forms, pokemonName: pokemonName, formFilter: formFilter)
-            guard !forms.isEmpty else { print("\(pokemonName): No forms found for form name \(formFilter ?? "") in game \(game)"); continue }
-            for form in forms {
-                for moveName in moveNames {
-                    guard let move = loaderState.getMove(forName: moveName, game: game) else {
-                        continue
-                    }
-                    addLearnsetTutoringEntry(form: form, move: move, game: game)
-                }
-            }
-        }
-    }
-}
-
-@MainActor
-func copyLearnsetEntry(_ source: StoredLearnsetEntry, form: StoredPokemonForm, game: Game) {
-    let copy = StoredLearnsetEntry(context: loaderState.context)
-    copy.form = form
-
-    copy.game = game
-    copy.level = source.level
-    copy.move = loaderState.getMove(forName: source.move.name, game: game)!
-    copy.learnsetType = source.learnsetType
-    copy.fathers = source.fathers.map { loaderState.getPokemon(forName: $0.name, game: game) }
-    copy.machine = source.machine
-}
-
-// If any forms have missing learnset data, copy them over from the main form
-for (game, pokemon) in loaderState.allPokemon.keys.sorted().flatMap({
-    loaderState.allPokemon[$0]!.sorted(by: { $0.key.databaseIndex < $1.key.databaseIndex })
-}) {
-    // We can have Pokemon with no forms, if they don't exist in the game,
-    // they'll be cleaned up at the end of the script.
-    guard let defaultForm = pokemon.forms.first, pokemon.forms.count > 1 else { continue }
-
-    let defaultLearnset = defaultForm.z_learnsetEntries!.allObjects as! [StoredLearnsetEntry]
-    for form in pokemon.forms.dropFirst() {
-        let formLearnsetEntries = (form.z_learnsetEntries ?? .init()).allObjects as! [StoredLearnsetEntry]
-
-        if !formLearnsetEntries.contains(where: { $0.learnsetType == .level }) {
-            let defaultLevelLearnset = defaultLearnset.filter { $0.learnsetType == .level }
-
-            for source in defaultLevelLearnset {
-                copyLearnsetEntry(source, form: form, game: game)
-            }
-        }
-
-        if !formLearnsetEntries.contains(where: { $0.learnsetType == .machine }) {
-            let defaultMachineLearnset = defaultLearnset.filter { $0.learnsetType == .machine }
-
-            for source in defaultMachineLearnset {
-                copyLearnsetEntry(source, form: form, game: game)
-            }
-        }
-
-        if !formLearnsetEntries.contains(where: { $0.learnsetType == .breeding }) {
-            let defaultBreedingLearnset = defaultLearnset.filter { $0.learnsetType == .breeding }
-
-            for source in defaultBreedingLearnset {
-                copyLearnsetEntry(source, form: form, game: game)
-            }
-        }
-
-        if !formLearnsetEntries.contains(where: { $0.learnsetType == .tutoring }) {
-            let defaultTutoringLearnset = defaultLearnset.filter { $0.learnsetType == .tutoring }
-
-            for source in defaultTutoringLearnset {
-                copyLearnsetEntry(source, form: form, game: game)
-            }
-        }
-    }
-}
-
-@MainActor
-func copyMoves(from latestForm: StoredPokemonForm, to nationalForm: StoredPokemonForm) {
-    let latestEntries = latestForm.z_learnsetEntries!.allObjects as! [StoredLearnsetEntry]
-    for source in latestEntries {
-        copyLearnsetEntry(source, form: nationalForm, game: .national)
-    }
-}
-
-func latestPokemonForm(
-    forFormName formName: String,
-    gameToPokemon: [Game: StoredPokemon]
-) -> StoredPokemonForm {
-    for game in Game.allGamesNewestFirstExceptNational {
-        guard let pokemon = gameToPokemon[game] else { continue }
-        if let form = pokemon.forms.first(where: { $0.name == formName }) {
-            return form
-        }
-    }
-    fatalError()
-}
-
-// Copy moves to national
-for (_, gameToPokemon) in loaderState.allPokemonByName.sorted(by: { $0.key < $1.key }) {
-    let national = gameToPokemon[.national]!
-    for nationalForm in national.forms {
-        let latestForm = latestPokemonForm(forFormName: nationalForm.name, gameToPokemon: gameToPokemon)
-        copyMoves(from: latestForm, to: nationalForm)
-    }
-}
-
 
 // MARK: - Locations
 print("--- Locations ---")
@@ -1063,57 +567,9 @@ loaderState.allLocations.sorted(by: { $0.key.databaseIndex < $1.key.databaseInde
 // MARK: - Items
 print("--- Items ---")
 let bulbapediaItems = try! JSONDecoder().decode([BulbapediaItem].self, from: loader.loadJSONData(from: "Data/BulbapediaItems.json"))
-let pokemonDBItems = try! JSONDecoder().decode([String: [String: String]].self, from: loader.loadJSONData(from: "Data/PokemonDBItems.json"))
+let itemDescriptions = try CatalogItemDescriptions(loader: loader)
 let itemExternalLinksBulbapedia = loader.loadExternalLinksTSV(from: "Research/ItemExternalLinksBulbapedia.tsv")
 let itemExternalLinksPokemonDB = loader.loadExternalLinksTSV(from: "Research/ItemExternalLinksPokemonDB.tsv")
-
-func itemDescription(bulbapediaItem: BulbapediaItem, game: Game) -> String? {
-    var candidates = [game]
-    if game == .omegaRuby {
-        candidates.append(.ruby)
-    } else if game == .alphaSapphire {
-        candidates.append(.sapphire)
-    } else if [.brilliantDiamond, .shiningPearl].contains(game) {
-        candidates.append(.sword)
-        candidates.append(.shield)
-    } else if [.red, .blue, .yellow].contains(game) {
-        candidates.append(.gold)
-        candidates.append(.crystal)
-    }
-
-    let keys = candidates.map(\.rawValue)
-
-    guard let description = keys.compactMap({ bulbapediaItem.descriptions[$0] }).first else {
-        print("Could not find Bulbapedia description for item \(bulbapediaItem.name), game: \(game)")
-        return nil
-    }
-    return description
-}
-
-func itemDescriptionFromPokemonDB(name: String, game: Game) -> String? {
-    var candidates = [game]
-    if game == .omegaRuby {
-        candidates.append(.ruby)
-    } else if game == .alphaSapphire {
-        candidates.append(.sapphire)
-    }
-
-    let keys = candidates.map(Game.pokemonDBKey)
-
-    var name = name
-    name = name.replacingOccurrences(of: "Bicycle", with: "Bike")
-
-    guard let item = pokemonDBItems[name] else {
-        print("Could not find PokemonDB item for name \(name)")
-        return nil
-    }
-
-    guard let description = keys.compactMap({ item[$0] }).first else {
-        print("Could not find PokemonDB description for item \(name), game: \(game)")
-        return nil
-    }
-    return description
-}
 
 for bulbapediaItem in bulbapediaItems {
     print("Processing item \(bulbapediaItem.name)")
@@ -1126,8 +582,9 @@ for bulbapediaItem in bulbapediaItems {
 
         guard !bulbapediaItem.name.lowercased().hasSuffix("berry"),
               loaderState.allItems[key]?[game] == nil,
-              let itemDescription = itemDescriptionFromPokemonDB(name: bulbapediaItem.name, game: game)
-                ?? itemDescription(bulbapediaItem: bulbapediaItem, game: game)?.removingQuotes() else {
+              let itemDescription = itemDescriptions.description(for: bulbapediaItem.name, game: game,
+                                                                 bulbapedia: bulbapediaItem.descriptions,
+                                                                 reportMissing: { print($0) }) else {
             continue
         }
 
@@ -1175,14 +632,14 @@ for dict in loader.loadTSV(from: "Research/Berries.tsv") {
     item.generationIntroduced = Generation(rawValue: Int(dict["generation"]!)!)!
     item.imageName = item.name.lowercased().replacingOccurrences(of: " ", with: "-").removingDiacritics()
     item.itemType = .berry
-    item.itemDescription = itemDescriptionFromPokemonDB(name: item.name, game: game) ?? dict["description"]!.removingQuotes()
+    item.itemDescription = itemDescriptions.pokemonDBDescription(for: item.name, game: game, reportMissing: { print($0) }) ?? dict["description"]!.removingQuotes()
     item.bulbapediaURL = URL(string: itemExternalLinksBulbapedia[sanitizedItemName(item.name)]!["bulbapediaURL"]!)!
     if let pokemonDBURLString = itemExternalLinksPokemonDB[sanitizedItemName(item.name)]?["pokemonDBURL"] {
         item.pokemonDBURL = URL(string: pokemonDBURLString)
     }
 
     let info = StoredBerryItemInfo(context: loaderState.context)
-    info.itemDescription = itemDescriptionFromPokemonDB(name: item.name, game: game) ?? dict["description"]!.removingQuotes()
+    info.itemDescription = itemDescriptions.pokemonDBDescription(for: item.name, game: game, reportMissing: { print($0) }) ?? dict["description"]!.removingQuotes()
     info.firmness = dict["firmness"] != "" ? BerryFirmness(rawValue: dict["firmness"]!)! : nil
     info.spicy = dict["spicy"] != "" ? Int16(dict["spicy"]!)! : -1
     info.dry = dict["dry"] != "" ? Int16(dict["dry"]!)! : -1
@@ -1300,172 +757,66 @@ loaderState.allItems.keys
 
 // MARK: - Evolutions
 print("--- Evolutions ---")
-@MainActor
-func latestEvolutionForNational(familyName: String) -> [StoredEvolution]? {
-    guard let evolutions = loaderState.allEvolutions[familyName] else { return nil }
-    for game in Game.allGamesNewestFirstExceptNational {
-        if let evolution = evolutions[game] {
+do {
+    let inputs = try CatalogEvolutionInputs(loader: loader, reference: referenceInputs, moves: moveInputs.moves)
+    var storedByID: [Int: StoredEvolution] = [:]
+    for row in inputs.evolutions {
+        guard let from = legacyFormsByID[row.fromFormID], let to = legacyFormsByID[row.toFormID] else {
+            throw PipelineError.generation("Missing legacy form for evolution \(row.id)")
+        }
+        let evolution = StoredEvolution(context: loaderState.context)
+        evolution.z_game = row.dataset
+        evolution.familyName = row.familyName
+        evolution.from = from
+        evolution.to = to
+        evolution.z_methodName = row.methodName
+        evolution.z_methodData = row.methodData
+        evolution.z_conditionName = row.conditionName
+        evolution.z_conditionData = row.conditionData
+        evolution.z_conditionName2 = row.conditionName2
+        evolution.z_conditionData2 = row.conditionData2
+        if let id = row.moveID {
+            guard let move = legacyMovesByID[id], move.game.rawValue == row.dataset else {
+                throw PipelineError.generation("Missing legacy move \(id) for evolution \(row.id)")
+            }
+            evolution.move = move
+        }
+        if let id = row.pokemonID {
+            guard let pokemon = legacyPokemonByID[id], pokemon.game.rawValue == row.dataset else {
+                throw PipelineError.generation("Missing legacy Pokémon \(id) for evolution \(row.id)")
+            }
+            evolution.pokemon = pokemon
+        }
+        if let name = row.abilityName {
+            guard let ability = loaderState.allAbilities[sanitizedName(name)], ability.name == name else {
+                throw PipelineError.generation("Missing legacy ability \(name) for evolution \(row.id)")
+            }
+            evolution.ability = ability
+        }
+        if let name = row.itemName {
+            guard let game = row.itemDataset.flatMap(Game.init(rawValue:)),
+                  let item = loaderState.allItems[sanitizedItemName(name)]?[game], item.name == name, item.game == game else {
+                throw PipelineError.generation("Missing legacy item \(name) for evolution \(row.id) in \(row.dataset)")
+            }
+            evolution.item = item
+        }
+        storedByID[row.id] = evolution
+    }
+    for (id, entries) in Dictionary(grouping: inputs.memberships, by: \.formID) {
+        guard let form = legacyFormsByID[id] else {
+            throw PipelineError.generation("Missing legacy form \(id) for family membership")
+        }
+        form.evolutions = try entries.map { entry in
+            guard let evolution = storedByID[entry.evolutionID] else {
+                throw PipelineError.generation("Missing legacy evolution \(entry.evolutionID) for form \(id)")
+            }
             return evolution
         }
     }
-    return nil
+} catch {
+    FileHandle.standardError.write(Data("error: \(error)\n".utf8))
+    exit(3)
 }
-@MainActor
-func evolutionMethod(for name: String, data: String, game: Game) -> EvolutionMethod? {
-    switch name {
-    case "completeBattlePerformingAction":
-        return .completeBattlePerformingAction(data)
-    case "friendship":
-        return .friendship
-    case "levelUp":
-        return .levelUp(Int(data)!)
-    case "levelUpHoldingItem":
-        guard let item = loaderState.getItem(forName: data, game: game) else {
-            assertionFailure("Could not find item named \(data) in \(game)")
-            return nil
-        }
-        return .levelUpHoldingItem(item)
-    case "levelUpInArea":
-        return .levelUpInArea(data)
-    case "levelUpKnowingMove":
-        guard let move = loaderState.getMove(forName: data, game: game) else {
-            assertionFailure("Could not find move named \(data) in \(game)")
-            return nil
-        }
-        return .levelUpKnowingMove(move)
-    case "levelUpWithPartyMember":
-        return .levelUpWithPartyMember(loaderState.getPokemon(forName: data, game: game))
-    case "levelUpWithStats":
-        return .levelUpWithStats(data)
-    case "other":
-        return .other(data)
-    case "trade":
-        return .trade
-    case "tradeForPokemon":
-        let pokemon = loaderState.getPokemon(forName: data, game: game)
-        return .tradeForPokemon(pokemon)
-    case "tradeHoldingItem":
-        guard let item = loaderState.getItem(forName: data, game: game) else {
-            assertionFailure("Could not find item named \(data) in \(game)")
-            return nil
-        }
-        return .tradeHoldingItem(item)
-    case "trainerAction":
-        return .trainerAction(data)
-    case "useItem":
-        guard let item = loaderState.getItem(forName: data, game: game) else {
-            assertionFailure("Could not find item named \(data) in \(game)")
-            return nil
-        }
-        return .useItem(item)
-    default:
-        fatalError()
-    }
-}
-@MainActor
-func evolutionCondition(for name: String, data: String, game: Game) -> EvolutionCondition? {
-    switch name {
-    case "deviceHeldUpsideDown":
-        return .deviceHeldUpsideDown
-    case "gender":
-        return .gender(Gender(rawValue: data)!)
-    case "haveAbility":
-        return .haveAbility(loaderState.getAbility(forName: data))
-    case "other":
-        return .other(data)
-    case "partyMemberType":
-        return .partyMemberType(PokemonType(rawValue: data)!)
-    case "region":
-        return .region(Region(rawValue: data.lowercased())!)
-    case "timeOfDay":
-        return .timeOfDay(TimeOfDay(rawValue: data.capitalized)!)
-    case "weather":
-        return .weather(Weather(rawValue: data)!)
-    case "":
-        return nil
-    default:
-        assertionFailure()
-        return nil
-    }
-}
-for dict in loader.loadTSV(from: "Research/Evolutions.tsv") {
-    let familyName = dict["family"]!
-    let gameFilter = dict["gameFilter"]!.components(separatedBy: ",").compactMap(Game.init(rawValue:))
-    let excludeGames = dict["excludeGames"]!.components(separatedBy: ",").compactMap(Game.init(rawValue:))
-    let baseName = dict["baseName"]!
-    let baseFormName = dict["baseFormName"]!
-    let targetName = dict["targetName"]!
-    let targetFormName = dict["targetFormName"]!
-    let methodName = dict["methodName"]!
-    let methodData = dict["methodData"]!
-    let requirementName = dict["requirementName"]!
-    let requirementData = dict["requirementData"]!
-    let requirementName2 = dict["requirementName2"]!
-    let requirementData2 = dict["requirementData2"]!
-
-    guard let basePokemons = loaderState.allPokemonByName[sanitizedName(baseName)],
-          let targetPokemons = loaderState.allPokemonByName[sanitizedName(targetName)] else {
-        debugPrint("Could not find evolution pair for base pokemon \(baseName) and target pokemon \(targetName), skipping")
-        continue
-    }
-
-    var games = !gameFilter.isEmpty ? gameFilter : Array(basePokemons.keys)
-    games = games.filter { !excludeGames.contains($0) }
-
-    for game in games.sorted(by: >) { // Go in reverse game order, so we copy the latest data over to national
-        let basePokemon = basePokemons[game]!
-        guard let targetPokemon = targetPokemons[game] else {
-            print("No target for \(basePokemon.name) in game \(game)")
-            continue
-        }
-
-        guard let baseForm = baseFormName == "" ? basePokemon.forms.first : basePokemon.forms.first(where: { $0.name == baseFormName }),
-              let targetForm = targetFormName == "" ? targetPokemon.forms.first : targetPokemon.forms.first(where: { $0.name == targetFormName }) else {
-            continue
-        }
-
-        let evolution = StoredEvolution(context: loaderState.context)
-        evolution.familyName = familyName
-        evolution.game = game
-        evolution.from = baseForm
-        evolution.to = targetForm
-        guard let method = evolutionMethod(for: methodName, data: methodData, game: game) else {
-            debugPrint("Could not resolve evolution method for \(baseName).\(baseFormName)-\(targetName).\(targetFormName), method \(methodName).\(methodData) in game \(game), skipping")
-            continue
-        }
-        evolution.method = method
-        evolution.condition = evolutionCondition(for: requirementName, data: requirementData, game: game)
-        evolution.condition2 = evolutionCondition(for: requirementName2, data: requirementData2, game: game)
-
-        let key = familyName
-        if var existingEvolutions = loaderState.allEvolutions[key] {
-            var existingPerGame = existingEvolutions[game] ?? []
-
-            if game == .national {
-                // Prevent adding duplicate entries for national
-                guard !existingPerGame.contains(where: {
-                    existing in
-                    existing.from.name == evolution.from.name && existing.to.name == evolution.to.name
-                }) else {
-                    continue
-                }
-            }
-
-            existingPerGame.append(evolution)
-            existingEvolutions[game] = existingPerGame
-            loaderState.allEvolutions[key] = existingEvolutions
-        } else {
-            loaderState.allEvolutions[key] = [game: [evolution]]
-        }
-    }
-}
-
-loaderState.allPokemon.keys.sorted()
-    .flatMap { loaderState.allPokemon[$0]!.sorted(by: { $0.key.databaseIndex < $1.key.databaseIndex }).map(\.value) }
-    .flatMap { $0.forms }
-    .forEach { form in
-        form.evolutions = loaderState.allEvolutions[form.familyName]?[form.game]
-    }
 
 
 // MARK: - Cleanup
@@ -1475,14 +826,6 @@ print("--- Cleanup ---")
 loaderState.allPokemon.values
     .flatMap { $0.values }
     .filter { $0.forms.isEmpty }
-    .forEach { loaderState.context.delete($0) }
-
-// Cleanup BreedLearnsetEntry's that have no fathers
-// This happens when the generation has the breeding move,
-// but there are no fathers that exist in that game, and
-// have been cleaned up in the Pokemon cleanup.
-loaderState.breedingLearnsetEntries
-    .filter { $0.fathers.isEmpty }
     .forEach { loaderState.context.delete($0) }
 
 print()

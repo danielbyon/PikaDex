@@ -1,4 +1,4 @@
-import DatabasePipelineSupport
+@testable import DatabasePipelineSupport
 import XCTest
 
 final class PipelinePathAndNormalizationTests: XCTestCase {
@@ -197,6 +197,47 @@ final class PipelinePathAndNormalizationTests: XCTestCase {
                 outputDatabase: root.appendingPathComponent("Modules/PokedexCore/Resources/Database/Pokedex.sqlite")
             )
         )
+    }
+
+    func testItemDescriptionsPreserveSourcePrecedenceAndGameFallbacks() throws {
+        let input = root.appendingPathComponent("build/inputs")
+        let data = input.appendingPathComponent("Crawlers/Data")
+        try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        try JSONEncoder().encode(["Thunder Stone": ["Ruby": "Remake text", "B.Diamond": "Remake exclusive"]])
+            .write(to: data.appendingPathComponent("PokemonDBItems.json"))
+        let options = try DatabaseLoaderOptions(repositoryRoot: root, inputRoot: input,
+                                                outputDatabase: root.appendingPathComponent("build/output/Pokedex.sqlite"))
+        let items = try CatalogItemDescriptions(loader: Helper(options: options))
+        let bulbapedia = ["omegaRuby": "Lower-priority source", "sword": "\"Sword text\"", "gold": "Gold text"]
+
+        XCTAssertEqual(items.description(for: "Thunder Stone", game: .omegaRuby, bulbapedia: bulbapedia), "Remake text")
+        XCTAssertEqual(items.description(for: "Thunder Stone", game: .brilliantDiamond, bulbapedia: bulbapedia), "Remake exclusive")
+        XCTAssertEqual(items.description(for: "Thunderstone", game: .brilliantDiamond, bulbapedia: bulbapedia), "Sword text")
+        XCTAssertEqual(items.description(for: "Thunderstone", game: .red, bulbapedia: bulbapedia), "Gold text")
+        XCTAssertNil(items.description(for: "Thunderstone", game: .ruby, bulbapedia: bulbapedia))
+    }
+
+    func testEvolutionItemAliasesKeepTheFirstAvailableSpellingInEachDataset() throws {
+        let input = root.appendingPathComponent("build/inputs")
+        let data = input.appendingPathComponent("Crawlers/Data")
+        try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        let source: [[String: Any]] = [
+            ["name": "Up-Grade", "descriptions": ["sword": "Sword text"]],
+            ["name": "Upgrade", "descriptions": ["ruby": "Ruby text", "sapphire": "Sapphire text"]],
+        ]
+        try JSONSerialization.data(withJSONObject: source).write(to: data.appendingPathComponent("BulbapediaItems.json"))
+        try JSONEncoder().encode(["Up-Grade": ["Ruby": "First spelling"]])
+            .write(to: data.appendingPathComponent("PokemonDBItems.json"))
+        let options = try DatabaseLoaderOptions(repositoryRoot: root, inputRoot: input,
+                                                outputDatabase: root.appendingPathComponent("build/output/Pokedex.sqlite"))
+        let names = try EvolutionItem.names(for: ["upgrade"], loader: Helper(options: options))
+        let spelling = try XCTUnwrap(names["upgrade"])
+        XCTAssertEqual(spelling[.ruby], "Up-Grade")
+        XCTAssertEqual(spelling[.sapphire], "Upgrade")
+        XCTAssertNil(spelling[.red])
+        XCTAssertEqual(spelling[.national], "Up-Grade")
+        XCTAssertEqual(spelling[.scarlet], spelling[.national])
+        XCTAssertEqual(spelling[.violet], spelling[.national])
     }
 
     func testLegacyTSVLoaderRetainsLastColumnForCompatibility() throws {

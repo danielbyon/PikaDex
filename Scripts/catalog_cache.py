@@ -40,9 +40,11 @@ STATIC_FILES = {
     "Scripts/pokemon_reference_verification.py",
     "Scripts/pokemon_reference_projection.py",
     "Scripts/pokemon_reference_native.py",
+    "Scripts/move_reference_projection.py",
     "Scripts/ci_catalog_verification.py",
     "Scripts/check-generated-pokedex-database.sh",
     "Scripts/DataPipeline/PokemonReferenceBaseline/projection-manifest.json",
+    "Scripts/DataPipeline/MoveReferenceBaseline/projection-manifest.json",
     "Scripts/catalog_cache.py",
     "Scripts/run-with-network-denied",
     "Scripts/DataPipeline/pipeline-manifest.json",
@@ -154,7 +156,8 @@ def _untracked_relevant_files(root: Path) -> list[str]:
 def _selected_by_path(relative: str) -> bool:
     if relative in STATIC_FILES:
         return True
-    if relative.startswith((MODEL_ROOT, "Scripts/DataPipeline/PokemonReferenceBaseline/")):
+    if relative.startswith((MODEL_ROOT, "Scripts/DataPipeline/PokemonReferenceBaseline/",
+                            "Scripts/DataPipeline/MoveReferenceBaseline/")):
         return True
     if relative.startswith(SOURCE_ROOTS):
         return relative.endswith(".swift") and not any(
