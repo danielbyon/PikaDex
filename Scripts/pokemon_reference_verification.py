@@ -22,6 +22,9 @@ from Scripts.pokemon_reference_projection import encode, finding_changes, findin
 FROZEN_MANIFEST = "5132256cccf4b12070ace8a8c263946b9bf71781bbe258cb283c3987f0c28008"
 FROZEN_PIPELINE_MANIFEST = "994c2e9b6bcf567e7233fc6a3cb0d1796e60325fb113ec5fe754afa7839ae1ec"
 FROZEN_CRAWLER_SOURCE = "439df1b899496f77ecb80ad4a990a09deedd1f4e835abac2e1de2cf0bcefa916"
+# All six ordered reads were independently reproduced with the original PokedexCore
+# framework and the Pokedex.sqlite identified by the original capture manifest.
+FROZEN_TYPED_READS = "4360c300d630052a1a83ccde0ef26af93634c7b59b842ca240aa6578a0a52116"
 CATALOG_NAME = "PokemonReference.sqlite"
 SCOPE = "dataset,pokemon,formsAndStats,pokedexNumbers,abilities"
 
@@ -39,25 +42,26 @@ def read_json(path):
 
 
 def checked(path, expected, label):
-    if path.is_symlink() or not path.is_file() or sha256(path) != expected:
+    data = path.read_bytes() if path.is_file() and not path.is_symlink() else None
+    if data is None or hashlib.sha256(data).hexdigest() != expected:
         raise ValueError(f"{label} checksum mismatch: {path.name}")
+    return data
 
 
 def load_baseline(path):
-    checked(path, FROZEN_MANIFEST, "frozen projection manifest")
-    doc = read_json(path)
+    doc = json.loads(checked(path, FROZEN_MANIFEST, "frozen projection manifest"))
     names = {"project.py", "projection-definition.json", "finding-multisets.json", "scarlet-doduo.json"}
     if set(doc["artifactSHA256"]) != names:
         raise ValueError("incomplete frozen artifact inventory")
-    for name, checksum in doc["artifactSHA256"].items():
-        checked(path.with_name(name), checksum, "frozen " + name)
-    checked(path.with_name("manifest.json"), doc["baselineManifestSHA256"], "original capture manifest")
-    original = read_json(path.with_name("manifest.json"))
+    artifacts = {name: checked(path.with_name(name), checksum, "frozen " + name)
+                 for name, checksum in doc["artifactSHA256"].items()}
+    original = json.loads(checked(path.with_name("manifest.json"), doc["baselineManifestSHA256"], "original capture manifest"))
     if (original["semanticDigest"] != doc["semanticDigest"] or original["sourceCommit"] != doc["originalCommit"]
             or original["provenanceSha256"]["original-inputs-and-tools.json"] != doc["inputIdentitySHA256"]):
         raise ValueError("inconsistent frozen source or input provenance")
-    return {"manifest": doc, "original": original, "definition": read_json(path.with_name("projection-definition.json")),
-            "findings": read_json(path.with_name("finding-multisets.json")), "doduo": read_json(path.with_name("scarlet-doduo.json"))}
+    return {"manifest": doc, "original": original, "definition": json.loads(artifacts["projection-definition.json"]),
+            "findings": json.loads(artifacts["finding-multisets.json"]), "doduo": json.loads(artifacts["scarlet-doduo.json"]),
+            "typedReads": json.loads(checked(path.with_name("typed-reads.json"), FROZEN_TYPED_READS, "frozen typed reads"))}
 
 
 def check_reviewed_inputs(repo, crawlers, baseline):
@@ -110,22 +114,14 @@ def reconcile(expected, preflight, database, definition, scoped=False):
             "changes": finding_changes(expected, observed)}
 
 
-def verify_typed_fixture(typed, frozen):
-    """Bind the materialized Swift reads to the independently captured Doduo record."""
-    expected_keys = {"doduo", "rotom", "neutralizingGas", "doduoForms", "scarletRoleMembers", "swordForecast"}
-    if set(typed) != expected_keys:
-        raise ValueError("incomplete typed reference read report")
-    row, = typed["doduo"]
-    form, = typed["doduoForms"]
-    if [row["game"], row["speciesIndex"], form["ordinal"], form["name"]] != frozen["identity"]:
-        raise ValueError("typed Doduo identity differs from reviewed fixture")
-    numbers = {k: v for k, v in frozen["generated"]["dex"].items() if v != -1}
-    roles = {k: frozen["generated"][k][0] for k in ("primary", "secondary", "hidden")}
-    if row["name"] != "Doduo" or row["numbers"] != numbers or form["slots"] != roles:
-        raise ValueError("typed Doduo dex numbers or ability slots differ from reviewed fixture")
-    if (not typed["rotom"] or not typed["neutralizingGas"] or typed["swordForecast"] != []
-            or set(typed["scarletRoleMembers"]) != set(roles)):
-        raise ValueError("missing typed form or reverse-membership results")
+def verify_typed_fixture(typed, expected):
+    """Match each ordered workload to the independently materialized legacy values."""
+    if not isinstance(typed, dict) or typed.keys() != expected.keys():
+        raise ValueError("typed workloads differ from the frozen legacy fixture")
+    for workload, values in expected.items():
+        # JSON distinguishes booleans from integer identifiers and preserves array order.
+        if encode(typed[workload]) != encode(values):
+            raise ValueError(f"typed {workload} differs from the frozen legacy fixture")
 
 
 class StageFailure(subprocess.CalledProcessError):
@@ -238,7 +234,7 @@ def verify(args, work, report):
     else:
         typed = read_json(work / "typed-reads.json")
         report["typedReads"] = typed
-        verify_typed_fixture(typed, baseline["doduo"])
+        verify_typed_fixture(typed, baseline["typedReads"])
         report["typedReadBinding"] = {"legacySHA256": identity["sha256"], "nativeSHA256": native["sha256"],
                                       "valuesSHA256": hashlib.sha256(encode(typed)).hexdigest()}
     if (artifact(native_path) != {k: native[k] for k in ("sha256", "bytes")} or artifact(args.legacy_database) != identity

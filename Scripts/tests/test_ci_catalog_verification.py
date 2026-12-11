@@ -198,7 +198,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
                        "snapshotSchemaVersion": original["schemaVersion"],
                        **{key: original[key] for key in ("modelFingerprint", "semanticDigest", "rowCounts")}},
             "findings": {"legacy": {"changes": []}, "native": {"changes": []}},
-            "typedReads": json.loads((fixtures / "pokemon-reference-typed-reads.json").read_bytes()),
+            "typedReads": baseline["typedReads"],
         }
         report.update({key: frozen[key] for key in ("projectionVersion", "inputIdentitySHA256", "originalCommit", "crawlerRevision")})
         for side in ("legacy", "native"):
@@ -804,6 +804,51 @@ class CICatalogVerificationStageTests(unittest.TestCase):
                 report_path.unlink()
                 (self.runner.reference_output / "PokemonReference.sqlite").unlink()
                 self.runner.reference_output.rmdir()
+
+    def _assert_rehashed_typed_mutation_blocks_handoff(self, mutate):
+        self._initialize_with_stage_state()
+
+        def accept_legacy(_log):
+            self._write_legacy_candidate()
+            self.runner.cache_decision = {
+                "candidateValidation": {"status": "passed"},
+                "generation": {"status": "not_run_exact_cache_hit"},
+            }
+
+        def changed_producer(args, log, env):
+            self._write_reference_outputs(args, log, env)
+            path = self.runner.reference_output / "verification.json"
+            report = json.loads(path.read_bytes())
+            mutate(report["typedReads"])
+            binding = report["typedReadBinding"]
+            original_digest = binding["valuesSHA256"]
+            binding["valuesSHA256"] = hashlib.sha256(release_verification.reference_json_bytes(report["typedReads"])).hexdigest()
+            self.assertNotEqual(original_digest, binding["valuesSHA256"])
+            path.write_text(json.dumps(report))
+            return 0
+
+        with (
+            patch.object(self.runner, "_provision_crawler", return_value=None),
+            patch.object(self.runner, "_package_provision", return_value=None),
+            patch.object(self.runner, "_network_probe", return_value=None),
+            patch.object(self.runner, "_select_legacy_catalog", side_effect=accept_legacy),
+            patch.object(self.runner, "_run_process", side_effect=changed_producer),
+        ):
+            self.assertEqual(self.runner._catalog(), 2)
+        self.assertEqual(self.runner.first_failure["gate"], "catalog_verify")
+        self.assertIn("Incomplete typed Pokémon reference reads", self.runner.first_failure["message"])
+        self.assertEqual(self.runner.first_failure["failureKind"], "candidate_binding")
+        self.assertEqual(self.runner.cache_decision["pokemonReference"], {"status": "failed"})
+        self.assertFalse(self.runner.cache_save_eligible)
+        self.assertNotIn("pokemonReference", self.runner.provenance)
+        self.assertEqual(self.runner.gates["stage_handoff_write"]["status"], "not_run")
+        self.assertFalse((self.runner.evidence / "stage-handoff.json").exists())
+
+    def test_handoff_rejects_rehashed_rotom_without_base_stats(self):
+        self._assert_rehashed_typed_mutation_blocks_handoff(lambda typed: typed["rotom"][0].pop("base"))
+
+    def test_handoff_rejects_rehashed_empty_scarlet_hidden_members(self):
+        self._assert_rehashed_typed_mutation_blocks_handoff(lambda typed: typed["scarletRoleMembers"]["hidden"].clear())
 
     def test_app_handoff_rejects_old_receipt_and_scoped_artifact_substitution(self):
         self._initialize_with_stage_state()

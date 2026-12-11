@@ -16,8 +16,10 @@ from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
-from Scripts.pokemon_reference_projection import Projection, finding_changes, project, typed_scalar
-from Scripts.pokemon_reference_verification import CATALOG_NAME, compare_metrics, load_baseline, main, reconcile, record_differences, safe_output
+from Scripts.pokemon_reference_projection import Projection, encode, finding_changes, project, typed_scalar
+from Scripts.pokemon_reference_verification import (
+    CATALOG_NAME, compare_metrics, load_baseline, main, reconcile, record_differences, safe_output, verify_typed_fixture,
+)
 
 BASELINE = Path(__file__).resolve().parents[1] / "DataPipeline/PokemonReferenceBaseline/projection-manifest.json"
 
@@ -75,6 +77,45 @@ class PokemonReferenceVerificationTests(unittest.TestCase):
                          ["null", "number:0", "number:50", "number:66.59999999999999", "string:0"])
         with self.assertRaisesRegex(ValueError, "bit pattern"):
             typed_scalar(math.nextafter(66.6, math.inf), strings)
+
+    def test_each_typed_workload_rejects_producer_rehashed_changes(self):
+        expected = load_baseline(BASELINE)["typedReads"]
+        verify_typed_fixture(deepcopy(expected), expected)
+        deleted = object()
+        mutations = [
+            (("rotom", 0, "base"), deleted),
+            (("scarletRoleMembers", "hidden"), []),
+            (("scarletRoleMembers", "primary", 0, "speciesIndex"), -1),
+            (("doduo", 0, "sprite"), "changed"),
+            (("doduoForms", 0, "ordinal"), False),  # Python considers False equal to integer zero.
+            (("neutralizingGas",), list(reversed(expected["neutralizingGas"]))),
+            (("swordForecast",), expected["neutralizingGas"][:1]),
+        ]
+        for path, replacement in mutations:
+            with self.subTest(path=path):
+                values = deepcopy(expected)
+                parent = values
+                for key in path[:-1]:
+                    parent = parent[key]
+                if replacement is deleted:
+                    del parent[path[-1]]
+                else:
+                    parent[path[-1]] = replacement
+                digest = hashlib.sha256(encode(values)).hexdigest()
+                self.assertNotEqual(digest, hashlib.sha256(encode(expected)).hexdigest())
+                with self.assertRaisesRegex(ValueError, path[0]):
+                    verify_typed_fixture(values, expected)
+
+    def test_compact_typed_fixture_substitution_fails_before_comparison(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            portable = Path(tmp) / "baseline"
+            shutil.copytree(BASELINE.parent, portable)
+            fixture = portable / "typed-reads.json"
+            values = json.loads(fixture.read_bytes())
+            values["scarletRoleMembers"]["hidden"] = []
+            fixture.write_bytes(encode(values))
+            with self.assertRaisesRegex(ValueError, "typed.*checksum"):
+                load_baseline(portable / BASELINE.name)
 
     def test_scoped_findings_exclude_only_the_outside_phase_entries(self):
         definition = {"retainedSchemaV2ScalarFields": {"StoredPokemon": []}}

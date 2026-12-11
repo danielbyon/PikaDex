@@ -2387,7 +2387,7 @@ class VerificationRunner:
                 raise GateFailure(f"Incomplete {key} projection or findings in the reference report", 2, "candidate_binding")
         typed = result.get("typedReads")
         try:
-            verify_typed_fixture(typed, baseline["doduo"])
+            verify_typed_fixture(typed, baseline["typedReads"])
         except (AttributeError, IndexError, KeyError, TypeError, ValueError) as error:
             raise GateFailure(f"Incomplete typed Pokémon reference reads: {error}", 2, "candidate_binding") from error
         binding = {
