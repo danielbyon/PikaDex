@@ -16,7 +16,9 @@ import sqlite3
 import tempfile
 
 
-FROZEN = Path(__file__).resolve().parent
+SOURCE_PATH = Path(__file__).absolute()
+STARTUP_SOURCE_SHA256 = hashlib.sha256(SOURCE_PATH.read_bytes()).hexdigest()
+FROZEN = SOURCE_PATH.resolve().parent
 EXPANDED_MANIFEST_SHA256 = "6ed53534a04fdc8584c98b5069e88aad281b2d1dddcae537a222265083aae322"
 FORM = "StoredPokemonForm"
 ENTRY = "StoredLearnsetEntry"
@@ -294,7 +296,7 @@ def audit_capture(capture, scratch):
             with closing(sqlite3.connect(Path(work) / "destinations.sqlite")) as database:
                 with TextIOWrapper(source, encoding="utf-8") as stream:
                     observed = audit_rows(lambda: captured_rows(stream, original["rowCounts"]), database)
-    return {"status": "PASS", "auditSourceSHA256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+    return {"status": "PASS", "auditSourceSHA256": STARTUP_SOURCE_SHA256,
             "inputIdentitySHA256": expanded["inputIdentitySHA256"], "inputSHA256": hashes, "observed": observed}
 
 
@@ -307,6 +309,8 @@ def main():
     if args.receipt.exists():
         parser.error(f"Receipt already exists: {args.receipt}")
     result = audit_capture(args.capture, args.scratch)
+    if hashlib.sha256(SOURCE_PATH.read_bytes()).hexdigest() != STARTUP_SOURCE_SHA256:
+        raise ValueError("Audit source changed during execution")
     with args.receipt.open("x", encoding="utf-8") as receipt:
         json.dump(result, receipt, indent=2, sort_keys=True)
         receipt.write("\n")

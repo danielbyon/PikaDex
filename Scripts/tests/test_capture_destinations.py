@@ -1,11 +1,13 @@
 import base64
 from contextlib import closing
+import importlib.util
 import io
 import json
 from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from Scripts.DataPipeline.MoveReferenceBaseline import audit_destinations as audit
 
@@ -221,3 +223,25 @@ class CaptureDestinationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "snapshot digest mismatch"):
                 audit.audit_capture(root, root)
             self.assertEqual(len(list(root.iterdir())), 2)
+
+    def test_replaced_audit_source_prevents_receipt_publication(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "audit_destinations.py"
+            source.write_bytes(Path(audit.__file__).read_bytes())
+            spec = importlib.util.spec_from_file_location("private_audit", source)
+            private_audit = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(private_audit)
+
+            def replace_source(capture, scratch):
+                replacement = root / "replacement.py"
+                replacement.write_text("# edited during the audit\n", encoding="utf-8")
+                replacement.replace(source)
+                return {"status": "PASS"}
+
+            receipt = root / "receipt.json"
+            argv = [str(source), "--capture", temp, "--scratch", temp, "--receipt", str(receipt)]
+            with patch("sys.argv", argv), patch.object(private_audit, "audit_capture", replace_source):
+                with self.assertRaisesRegex(ValueError, "Audit source changed"):
+                    private_audit.main()
+            self.assertFalse(receipt.exists())

@@ -193,7 +193,8 @@ an expectation requires a reviewed content decision.
 [Five-family manifest](PokemonReferenceBaseline/projection-manifest.json) ·
 [Four-family extension](MoveReferenceBaseline/projection-manifest.json)
 
-To reproduce the companion metrics, run `MoveReferenceBaseline/derive.py` with
+To reproduce the companion metrics, use Python 3.11 or later to run
+`MoveReferenceBaseline/derive.py` with
 `--capture` pointing to the original full capture, `--previous` to
 `PokemonReferenceBaseline`, and `--scratch` and `--output` to separate writable
 directories. Compare the resulting metrics, projection definition and finding
