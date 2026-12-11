@@ -1477,6 +1477,20 @@ class CandidateDatabaseBindingTests(unittest.TestCase):
             self.assertTrue(record["matchesCandidate"])
             self.assertIn("ios-simulator", record["verifiedFor"])
 
+    def test_bundled_native_catalog_is_rejected_by_name_by_path_and_by_content(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory) / "Pokedex.app"
+            legacy = bundle / "Frameworks/PokedexCore.framework/Pokedex.sqlite"
+            legacy.parent.mkdir(parents=True)
+            legacy.write_bytes(b"verified complete catalog")
+            for name in ("PokemonReference.sqlite", "Pokedex.sqlite", "renamed.resource", "Pokedex.sqlite-wal"):
+                with self.subTest(name=name):
+                    extra = bundle / name
+                    extra.write_bytes(b"SQLite format 3\0" + bytes(100))
+                    with self.assertRaises(verification.GateFailure):
+                        verification.VerificationRunner._inspect_app_catalog_resources(bundle)
+                    extra.unlink()
+
     def test_versioned_macos_framework_resource_is_verified(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

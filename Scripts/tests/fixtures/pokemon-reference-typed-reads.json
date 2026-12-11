@@ -1,0 +1,859 @@
+{
+  "doduo": [
+    {
+      "game": "scarlet",
+      "generation": 1,
+      "name": "Doduo",
+      "numbers": {
+        "blueberry": 1,
+        "centralKalos": 94,
+        "hoenn": 92,
+        "johto": 199,
+        "kanto": 84,
+        "letsGoKanto": 84,
+        "national": 84,
+        "newHoenn": 95,
+        "newJohto": 204
+      },
+      "primaryType": "Normal",
+      "secondaryType": "Flying",
+      "speciesIndex": 84,
+      "sprite": "084-menusprite"
+    }
+  ],
+  "doduoForms": [
+    {
+      "base": {
+        "attack": 85,
+        "defense": 45,
+        "hp": 35,
+        "specialAttack": 35,
+        "specialDefense": 35,
+        "speed": 75
+      },
+      "ev": {
+        "attack": 1,
+        "defense": 0,
+        "hp": 0,
+        "specialAttack": 0,
+        "specialDefense": 0,
+        "speed": 0
+      },
+      "name": "Doduo",
+      "ordinal": 0,
+      "slots": {
+        "hidden": "Tangled Feet",
+        "primary": "Run Away",
+        "secondary": "Early Bird"
+      }
+    }
+  ],
+  "neutralizingGas": [
+    {
+      "formName": "Koffing",
+      "game": "sword",
+      "numbers": {
+        "galar": 250,
+        "hoenn": 108,
+        "johto": 114,
+        "kanto": 109,
+        "kitakami": 135,
+        "letsGoKanto": 109,
+        "national": 109,
+        "newHoenn": 113,
+        "newJohto": 115,
+        "newUnova": 46
+      },
+      "ordinal": 0,
+      "pokemonName": "Koffing",
+      "primaryType": "Poison",
+      "speciesIndex": 109,
+      "sprite": "109-menusprite"
+    },
+    {
+      "formName": "Weezing",
+      "game": "sword",
+      "numbers": {
+        "galar": 251,
+        "hoenn": 109,
+        "johto": 115,
+        "kanto": 110,
+        "kitakami": 136,
+        "letsGoKanto": 110,
+        "national": 110,
+        "newHoenn": 114,
+        "newJohto": 116,
+        "newUnova": 47
+      },
+      "ordinal": 0,
+      "pokemonName": "Weezing",
+      "primaryType": "Poison",
+      "speciesIndex": 110,
+      "sprite": "110-menusprite"
+    },
+    {
+      "formName": "Galarian Weezing",
+      "game": "sword",
+      "numbers": {
+        "galar": 251,
+        "hoenn": 109,
+        "johto": 115,
+        "kanto": 110,
+        "kitakami": 136,
+        "letsGoKanto": 110,
+        "national": 110,
+        "newHoenn": 114,
+        "newJohto": 116,
+        "newUnova": 47
+      },
+      "ordinal": 1,
+      "pokemonName": "Weezing",
+      "primaryType": "Poison",
+      "secondaryType": "Fairy",
+      "speciesIndex": 110,
+      "sprite": "110-Galarian-Weezing-menusprite"
+    }
+  ],
+  "rotom": [
+    {
+      "base": {
+        "attack": 50,
+        "defense": 77,
+        "hp": 50,
+        "specialAttack": 95,
+        "specialDefense": 77,
+        "speed": 91
+      },
+      "ev": {
+        "attack": 0,
+        "defense": 0,
+        "hp": 0,
+        "specialAttack": 1,
+        "specialDefense": 0,
+        "speed": 1
+      },
+      "name": "Rotom",
+      "ordinal": 0,
+      "slots": {
+        "primary": "Levitate"
+      }
+    },
+    {
+      "base": {
+        "attack": 65,
+        "defense": 107,
+        "hp": 50,
+        "specialAttack": 105,
+        "specialDefense": 107,
+        "speed": 86
+      },
+      "ev": {
+        "attack": 0,
+        "defense": 0,
+        "hp": 0,
+        "specialAttack": 1,
+        "specialDefense": 0,
+        "speed": 1
+      },
+      "name": "Heat Rotom",
+      "ordinal": 1,
+      "slots": {
+        "primary": "Levitate"
+      }
+    },
+    {
+      "base": {
+        "attack": 65,
+        "defense": 107,
+        "hp": 50,
+        "specialAttack": 105,
+        "specialDefense": 107,
+        "speed": 86
+      },
+      "ev": {
+        "attack": 0,
+        "defense": 0,
+        "hp": 0,
+        "specialAttack": 1,
+        "specialDefense": 0,
+        "speed": 1
+      },
+      "name": "Wash Rotom",
+      "ordinal": 2,
+      "slots": {
+        "primary": "Levitate"
+      }
+    },
+    {
+      "base": {
+        "attack": 65,
+        "defense": 107,
+        "hp": 50,
+        "specialAttack": 105,
+        "specialDefense": 107,
+        "speed": 86
+      },
+      "ev": {
+        "attack": 0,
+        "defense": 0,
+        "hp": 0,
+        "specialAttack": 1,
+        "specialDefense": 0,
+        "speed": 1
+      },
+      "name": "Frost Rotom",
+      "ordinal": 3,
+      "slots": {
+        "primary": "Levitate"
+      }
+    },
+    {
+      "base": {
+        "attack": 65,
+        "defense": 107,
+        "hp": 50,
+        "specialAttack": 105,
+        "specialDefense": 107,
+        "speed": 86
+      },
+      "ev": {
+        "attack": 0,
+        "defense": 0,
+        "hp": 0,
+        "specialAttack": 1,
+        "specialDefense": 0,
+        "speed": 1
+      },
+      "name": "Fan Rotom",
+      "ordinal": 4,
+      "slots": {
+        "primary": "Levitate"
+      }
+    },
+    {
+      "base": {
+        "attack": 65,
+        "defense": 107,
+        "hp": 50,
+        "specialAttack": 105,
+        "specialDefense": 107,
+        "speed": 86
+      },
+      "ev": {
+        "attack": 0,
+        "defense": 0,
+        "hp": 0,
+        "specialAttack": 1,
+        "specialDefense": 0,
+        "speed": 1
+      },
+      "name": "Mow Rotom",
+      "ordinal": 5,
+      "slots": {
+        "primary": "Levitate"
+      }
+    }
+  ],
+  "scarletRoleMembers": {
+    "hidden": [
+      {
+        "formName": "Doduo",
+        "game": "scarlet",
+        "numbers": {
+          "blueberry": 1,
+          "centralKalos": 94,
+          "hoenn": 92,
+          "johto": 199,
+          "kanto": 84,
+          "letsGoKanto": 84,
+          "national": 84,
+          "newHoenn": 95,
+          "newJohto": 204
+        },
+        "ordinal": 0,
+        "pokemonName": "Doduo",
+        "primaryType": "Normal",
+        "secondaryType": "Flying",
+        "speciesIndex": 84,
+        "sprite": "084-menusprite"
+      },
+      {
+        "formName": "Dodrio",
+        "game": "scarlet",
+        "numbers": {
+          "blueberry": 2,
+          "centralKalos": 95,
+          "hoenn": 93,
+          "johto": 200,
+          "kanto": 85,
+          "letsGoKanto": 85,
+          "national": 85,
+          "newHoenn": 96,
+          "newJohto": 205
+        },
+        "ordinal": 0,
+        "pokemonName": "Dodrio",
+        "primaryType": "Normal",
+        "secondaryType": "Flying",
+        "speciesIndex": 85,
+        "sprite": "085-menusprite"
+      },
+      {
+        "formName": "Flamigo",
+        "game": "scarlet",
+        "numbers": {
+          "national": 973,
+          "paldea": 346
+        },
+        "ordinal": 0,
+        "pokemonName": "Flamigo",
+        "primaryType": "Flying",
+        "secondaryType": "Fighting",
+        "speciesIndex": 973,
+        "sprite": "973-menusprite"
+      }
+    ],
+    "primary": [
+      {
+        "formName": "Oddish",
+        "game": "scarlet",
+        "numbers": {
+          "blueberry": 62,
+          "centralKalos": 105,
+          "galar": 55,
+          "hoenn": 88,
+          "johto": 83,
+          "kanto": 43,
+          "letsGoKanto": 43,
+          "national": 43,
+          "newHoenn": 91,
+          "newJohto": 83
+        },
+        "ordinal": 0,
+        "pokemonName": "Oddish",
+        "primaryType": "Grass",
+        "secondaryType": "Poison",
+        "speciesIndex": 43,
+        "sprite": "043-menusprite"
+      },
+      {
+        "formName": "Venonat",
+        "game": "scarlet",
+        "numbers": {
+          "blueberry": 8,
+          "johto": 108,
+          "kanto": 48,
+          "letsGoKanto": 48,
+          "national": 48,
+          "newJohto": 109,
+          "paldea": 256
+        },
+        "ordinal": 0,
+        "pokemonName": "Venonat",
+        "primaryType": "Bug",
+        "secondaryType": "Poison",
+        "speciesIndex": 48,
+        "sprite": "048-menusprite"
+      },
+      {
+        "formName": "Doduo",
+        "game": "scarlet",
+        "numbers": {
+          "blueberry": 1,
+          "centralKalos": 94,
+          "hoenn": 92,
+          "johto": 199,
+          "kanto": 84,
+          "letsGoKanto": 84,
+          "national": 84,
+          "newHoenn": 95,
+          "newJohto": 204
+        },
+        "ordinal": 0,
+        "pokemonName": "Doduo",
+        "primaryType": "Normal",
+        "secondaryType": "Flying",
+        "speciesIndex": 84,
+        "sprite": "084-menusprite"
+      },
+      {
+        "formName": "Dodrio",
+        "game": "scarlet",
+        "numbers": {
+          "blueberry": 2,
+          "centralKalos": 95,
+          "hoenn": 93,
+          "johto": 200,
+          "kanto": 85,
+          "letsGoKanto": 85,
+          "national": 85,
+          "newHoenn": 96,
+          "newJohto": 205
+        },
+        "ordinal": 0,
+        "pokemonName": "Dodrio",
+        "primaryType": "Normal",
+        "secondaryType": "Flying",
+        "speciesIndex": 85,
+        "sprite": "085-menusprite"
+      },
+      {
+        "formName": "Eevee",
+        "game": "scarlet",
+        "numbers": {
+          "akala": 50,
+          "alola": 123,
+          "coastalKalos": 77,
+          "crownTundra": 74,
+          "galar": 196,
+          "hisui": 25,
+          "johto": 180,
+          "kanto": 133,
+          "letsGoKanto": 133,
+          "national": 133,
+          "newJohto": 184,
+          "newUnova": 91,
+          "paldea": 179,
+          "sinnoh": 163,
+          "ultraAkala": 54,
+          "ultraAlola": 153
+        },
+        "ordinal": 0,
+        "pokemonName": "Eevee",
+        "primaryType": "Normal",
+        "speciesIndex": 133,
+        "sprite": "133-menusprite"
+      },
+      {
+        "formName": "Sentret",
+        "game": "scarlet",
+        "numbers": {
+          "centralKalos": 109,
+          "johto": 19,
+          "kitakami": 26,
+          "national": 161,
+          "newJohto": 19
+        },
+        "ordinal": 0,
+        "pokemonName": "Sentret",
+        "primaryType": "Normal",
+        "speciesIndex": 161,
+        "sprite": "161-menusprite"
+      },
+      {
+        "formName": "Furret",
+        "game": "scarlet",
+        "numbers": {
+          "centralKalos": 110,
+          "johto": 20,
+          "kitakami": 27,
+          "national": 162,
+          "newJohto": 20
+        },
+        "ordinal": 0,
+        "pokemonName": "Furret",
+        "primaryType": "Normal",
+        "speciesIndex": 162,
+        "sprite": "162-menusprite"
+      },
+      {
+        "formName": "Aipom",
+        "game": "scarlet",
+        "numbers": {
+          "hisui": 78,
+          "johto": 122,
+          "kitakami": 47,
+          "national": 190,
+          "newJohto": 123,
+          "newSinnoh": 63,
+          "sinnoh": 63,
+          "ultraAlola": 368,
+          "ultraPoni": 115
+        },
+        "ordinal": 0,
+        "pokemonName": "Aipom",
+        "primaryType": "Normal",
+        "speciesIndex": 190,
+        "sprite": "190-menusprite"
+      },
+      {
+        "formName": "Dunsparce",
+        "game": "scarlet",
+        "numbers": {
+          "centralKalos": 40,
+          "isleOfArmor": 52,
+          "johto": 52,
+          "kitakami": 160,
+          "national": 206,
+          "newJohto": 52,
+          "newUnova": 35,
+          "paldea": 188,
+          "ultraAlola": 63,
+          "ultraMelemele": 63
+        },
+        "ordinal": 0,
+        "pokemonName": "Dunsparce",
+        "primaryType": "Normal",
+        "speciesIndex": 206,
+        "sprite": "206-menusprite"
+      },
+      {
+        "formName": "Snubbull",
+        "game": "scarlet",
+        "numbers": {
+          "alola": 258,
+          "blueberry": 151,
+          "coastalKalos": 71,
+          "johto": 123,
+          "national": 209,
+          "newJohto": 125,
+          "poni": 73,
+          "ultraAlola": 339,
+          "ultraPoni": 86
+        },
+        "ordinal": 0,
+        "pokemonName": "Snubbull",
+        "primaryType": "Fairy",
+        "speciesIndex": 209,
+        "sprite": "209-menusprite"
+      },
+      {
+        "formName": "Poochyena",
+        "game": "scarlet",
+        "numbers": {
+          "hoenn": 10,
+          "kitakami": 7,
+          "mountainKalos": 44,
+          "national": 261,
+          "newHoenn": 10
+        },
+        "ordinal": 0,
+        "pokemonName": "Poochyena",
+        "primaryType": "Dark",
+        "speciesIndex": 261,
+        "sprite": "261-menusprite"
+      },
+      {
+        "formName": "Kricketot",
+        "game": "scarlet",
+        "numbers": {
+          "hisui": 39,
+          "kitakami": 61,
+          "national": 401,
+          "newSinnoh": 15,
+          "paldea": 33,
+          "sinnoh": 15
+        },
+        "ordinal": 0,
+        "pokemonName": "Kricketot",
+        "primaryType": "Bug",
+        "speciesIndex": 401,
+        "sprite": "401-menusprite"
+      },
+      {
+        "formName": "Pachirisu",
+        "game": "scarlet",
+        "numbers": {
+          "coastalKalos": 132,
+          "hisui": 109,
+          "kitakami": 63,
+          "national": 417,
+          "newSinnoh": 55,
+          "paldea": 201,
+          "sinnoh": 55
+        },
+        "ordinal": 0,
+        "pokemonName": "Pachirisu",
+        "primaryType": "Electric",
+        "speciesIndex": 417,
+        "sprite": "417-menusprite"
+      },
+      {
+        "formName": "Tandemaus",
+        "game": "scarlet",
+        "numbers": {
+          "kitakami": 97,
+          "national": 924,
+          "paldea": 71
+        },
+        "ordinal": 0,
+        "pokemonName": "Tandemaus",
+        "primaryType": "Normal",
+        "speciesIndex": 924,
+        "sprite": "924-menusprite"
+      },
+      {
+        "formName": "Maschiff",
+        "game": "scarlet",
+        "numbers": {
+          "national": 942,
+          "paldea": 196
+        },
+        "ordinal": 0,
+        "pokemonName": "Maschiff",
+        "primaryType": "Dark",
+        "speciesIndex": 942,
+        "sprite": "942-menusprite"
+      },
+      {
+        "formName": "Two-Segment Form",
+        "game": "scarlet",
+        "numbers": {
+          "kitakami": 161,
+          "national": 982,
+          "paldea": 189
+        },
+        "ordinal": 0,
+        "pokemonName": "Dudunsparce",
+        "primaryType": "Normal",
+        "speciesIndex": 982,
+        "sprite": "982-Two-Segment-Form-menusprite"
+      },
+      {
+        "formName": "Three-Segment Form",
+        "game": "scarlet",
+        "numbers": {
+          "kitakami": 161,
+          "national": 982,
+          "paldea": 189
+        },
+        "ordinal": 1,
+        "pokemonName": "Dudunsparce",
+        "primaryType": "Normal",
+        "speciesIndex": 982,
+        "sprite": "982-Three-Segment-Form-menusprite"
+      },
+      {
+        "formName": "Roaming Form",
+        "game": "scarlet",
+        "numbers": {
+          "national": 999,
+          "paldea": 391
+        },
+        "ordinal": 1,
+        "pokemonName": "Gimmighoul",
+        "primaryType": "Ghost",
+        "speciesIndex": 999,
+        "sprite": "999-Roaming-Form-menusprite"
+      }
+    ],
+    "secondary": [
+      {
+        "formName": "Doduo",
+        "game": "scarlet",
+        "numbers": {
+          "blueberry": 1,
+          "centralKalos": 94,
+          "hoenn": 92,
+          "johto": 199,
+          "kanto": 84,
+          "letsGoKanto": 84,
+          "national": 84,
+          "newHoenn": 95,
+          "newJohto": 204
+        },
+        "ordinal": 0,
+        "pokemonName": "Doduo",
+        "primaryType": "Normal",
+        "secondaryType": "Flying",
+        "speciesIndex": 84,
+        "sprite": "084-menusprite"
+      },
+      {
+        "formName": "Dodrio",
+        "game": "scarlet",
+        "numbers": {
+          "blueberry": 2,
+          "centralKalos": 95,
+          "hoenn": 93,
+          "johto": 200,
+          "kanto": 85,
+          "letsGoKanto": 85,
+          "national": 85,
+          "newHoenn": 96,
+          "newJohto": 205
+        },
+        "ordinal": 0,
+        "pokemonName": "Dodrio",
+        "primaryType": "Normal",
+        "secondaryType": "Flying",
+        "speciesIndex": 85,
+        "sprite": "085-menusprite"
+      },
+      {
+        "formName": "Sunkern",
+        "game": "scarlet",
+        "numbers": {
+          "johto": 102,
+          "national": 191,
+          "newJohto": 103,
+          "newUnova": 20,
+          "paldea": 31
+        },
+        "ordinal": 0,
+        "pokemonName": "Sunkern",
+        "primaryType": "Grass",
+        "speciesIndex": 191,
+        "sprite": "191-menusprite"
+      },
+      {
+        "formName": "Sunflora",
+        "game": "scarlet",
+        "numbers": {
+          "johto": 103,
+          "national": 192,
+          "newJohto": 104,
+          "newUnova": 21,
+          "paldea": 32
+        },
+        "ordinal": 0,
+        "pokemonName": "Sunflora",
+        "primaryType": "Grass",
+        "speciesIndex": 192,
+        "sprite": "192-menusprite"
+      },
+      {
+        "formName": "Girafarig",
+        "game": "scarlet",
+        "numbers": {
+          "blueberry": 25,
+          "hoenn": 164,
+          "johto": 147,
+          "national": 203,
+          "newHoenn": 171,
+          "newJohto": 149,
+          "newSinnoh": 121,
+          "paldea": 192,
+          "sinnoh": 121
+        },
+        "ordinal": 0,
+        "pokemonName": "Girafarig",
+        "primaryType": "Normal",
+        "secondaryType": "Psychic",
+        "speciesIndex": 203,
+        "sprite": "203-menusprite"
+      },
+      {
+        "formName": "Houndour",
+        "game": "scarlet",
+        "numbers": {
+          "coastalKalos": 75,
+          "johto": 209,
+          "kitakami": 123,
+          "national": 228,
+          "newJohto": 214,
+          "paldea": 25,
+          "sinnoh": 176,
+          "ultraAlola": 289,
+          "ultraUlaula": 110
+        },
+        "ordinal": 0,
+        "pokemonName": "Houndour",
+        "primaryType": "Dark",
+        "secondaryType": "Fire",
+        "speciesIndex": 228,
+        "sprite": "228-menusprite"
+      },
+      {
+        "formName": "Houndoom",
+        "game": "scarlet",
+        "numbers": {
+          "coastalKalos": 76,
+          "johto": 210,
+          "kitakami": 124,
+          "national": 229,
+          "newJohto": 215,
+          "paldea": 26,
+          "sinnoh": 177,
+          "ultraAlola": 290,
+          "ultraUlaula": 111
+        },
+        "ordinal": 0,
+        "pokemonName": "Houndoom",
+        "primaryType": "Dark",
+        "secondaryType": "Fire",
+        "speciesIndex": 229,
+        "sprite": "229-menusprite"
+      },
+      {
+        "formName": "Seedot",
+        "game": "scarlet",
+        "numbers": {
+          "galar": 39,
+          "hoenn": 22,
+          "kitakami": 54,
+          "national": 273,
+          "newHoenn": 22
+        },
+        "ordinal": 0,
+        "pokemonName": "Seedot",
+        "primaryType": "Grass",
+        "speciesIndex": 273,
+        "sprite": "273-menusprite"
+      },
+      {
+        "formName": "Nuzleaf",
+        "game": "scarlet",
+        "numbers": {
+          "galar": 40,
+          "hoenn": 23,
+          "kitakami": 55,
+          "national": 274,
+          "newHoenn": 23
+        },
+        "ordinal": 0,
+        "pokemonName": "Nuzleaf",
+        "primaryType": "Grass",
+        "secondaryType": "Dark",
+        "speciesIndex": 274,
+        "sprite": "274-menusprite"
+      },
+      {
+        "formName": "Shiftry",
+        "game": "scarlet",
+        "numbers": {
+          "galar": 41,
+          "hoenn": 24,
+          "kitakami": 56,
+          "national": 275,
+          "newHoenn": 24
+        },
+        "ordinal": 0,
+        "pokemonName": "Shiftry",
+        "primaryType": "Grass",
+        "secondaryType": "Dark",
+        "speciesIndex": 275,
+        "sprite": "275-menusprite"
+      },
+      {
+        "formName": "Smoliv",
+        "game": "scarlet",
+        "numbers": {
+          "national": 928,
+          "paldea": 84
+        },
+        "ordinal": 0,
+        "pokemonName": "Smoliv",
+        "primaryType": "Grass",
+        "secondaryType": "Normal",
+        "speciesIndex": 928,
+        "sprite": "928-menusprite"
+      },
+      {
+        "formName": "Dolliv",
+        "game": "scarlet",
+        "numbers": {
+          "national": 929,
+          "paldea": 85
+        },
+        "ordinal": 0,
+        "pokemonName": "Dolliv",
+        "primaryType": "Grass",
+        "secondaryType": "Normal",
+        "speciesIndex": 929,
+        "sprite": "929-menusprite"
+      }
+    ]
+  },
+  "swordForecast": []
+}

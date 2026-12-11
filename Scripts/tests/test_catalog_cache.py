@@ -1,5 +1,6 @@
 import json
 import os
+import sqlite3
 from pathlib import Path
 import subprocess
 import tempfile
@@ -43,6 +44,12 @@ class FingerprintFixture:
             "Scripts/pokedex-release-verification": "#!/bin/sh\nrun verifier\n",
             "Scripts/release_verification.py": "def verify(): return True\n",
             "Scripts/ci_catalog_verification.py": "def verify_ci_catalog(): return True\n",
+            "Scripts/pokemon_reference_verification.py": "reference verifier",
+            "Scripts/pokemon_reference_projection.py": "reference projection",
+            "Scripts/pokemon_reference_native.py": "reference rows",
+            "Scripts/DataPipeline/PokemonReferenceBaseline/projection-manifest.json": "{}",
+            "Scripts/DataPipeline/PokemonReferenceBaseline/project.py": "original projection",
+            "Scripts/check-generated-pokedex-database.sh": "verify resource",
             "Scripts/catalog_cache.py": "def cache(): return True\n",
             "Scripts/run-with-network-denied": "#!/bin/sh\nexec sandbox\n",
             "Scripts/DataPipeline/pipeline-manifest.json": json.dumps({
@@ -152,6 +159,12 @@ class CatalogFingerprintTests(unittest.TestCase):
     def test_generation_sources_project_configuration_and_effective_configuration_invalidate(self):
         original = self.fixture.fingerprint()["key"]
         changes = (
+            "Scripts/check-generated-pokedex-database.sh",
+            "Scripts/pokemon_reference_verification.py",
+            "Scripts/pokemon_reference_native.py",
+            "Scripts/pokemon_reference_projection.py",
+            "Scripts/DataPipeline/PokemonReferenceBaseline/projection-manifest.json",
+            "Scripts/DataPipeline/PokemonReferenceBaseline/project.py",
             "DatabaseLoader/main.swift",
             "DatabaseValidator/main.swift",
             "Scripts/DatabasePipeline/main.swift",
@@ -256,6 +269,8 @@ class CachePayloadTests(unittest.TestCase):
             self.payload,
             self.key,
             GENERATION,
+            expected_sha256=catalog_cache.sha256_file(self.candidate),
+            expected_bytes=self.candidate.stat().st_size,
             repository_root=self.root,
         )
 
@@ -366,6 +381,8 @@ class CachePayloadTests(unittest.TestCase):
                     self.root / "swapped-payload",
                     self.key,
                     GENERATION,
+                    expected_sha256=catalog_cache.sha256_file(candidate),
+                    expected_bytes=candidate.stat().st_size,
                     repository_root=self.root,
                 )
 
@@ -419,6 +436,8 @@ class CachePayloadTests(unittest.TestCase):
                 payload,
                 self.key,
                 GENERATION,
+                expected_sha256=catalog_cache.sha256_file(source),
+                expected_bytes=source.stat().st_size,
                 repository_root=self.root,
                 source_root=source_root,
             )
@@ -692,6 +711,8 @@ class CachePayloadRejectionTests(unittest.TestCase):
             self.payload,
             self.key,
             GENERATION,
+            expected_sha256=catalog_cache.sha256_file(self.candidate),
+            expected_bytes=self.candidate.stat().st_size,
             repository_root=self.root,
         )
 
@@ -763,6 +784,22 @@ class CachePayloadRejectionTests(unittest.TestCase):
             )
         self.assertFalse(destination.exists())
 
+    def test_legacy_cache_save_rejects_native_bytes_renamed_after_validation(self):
+        digest = catalog_cache.sha256_file(self.candidate)
+        size = self.candidate.stat().st_size
+        renamed = self.root / "Pokedex.sqlite"
+        with sqlite3.connect(renamed) as db:
+            db.execute("CREATE TABLE catalogMetadata(format TEXT)")
+            db.execute("INSERT INTO catalogMetadata VALUES ('PokemonReference')")
+        db.close()
+        destination = self.root / "native-payload"
+        with self.assertRaises(catalog_cache.CacheCandidateRejected):
+            catalog_cache.write_cache_payload(
+                renamed, destination, self.key, GENERATION, repository_root=self.root,
+                expected_sha256=digest, expected_bytes=size,
+            )
+        self.assertEqual(list(destination.iterdir()), [])
+
     def test_write_rejects_sidecars_and_nonempty_payload_directories(self):
         (Path(str(self.candidate) + "-wal")).write_bytes(b"sidecar")
         with self.assertRaisesRegex(catalog_cache.CacheCandidateRejected, "not standalone"):
@@ -771,6 +808,8 @@ class CachePayloadRejectionTests(unittest.TestCase):
                 self.root / "sidecar-payload",
                 self.key,
                 GENERATION,
+                expected_sha256=catalog_cache.sha256_file(self.candidate),
+                expected_bytes=self.candidate.stat().st_size,
                 repository_root=self.root,
             )
 
@@ -784,6 +823,8 @@ class CachePayloadRejectionTests(unittest.TestCase):
                 occupied,
                 self.key,
                 GENERATION,
+                expected_sha256=catalog_cache.sha256_file(self.candidate),
+                expected_bytes=self.candidate.stat().st_size,
                 repository_root=self.root,
             )
         self.assertEqual((occupied / "keep.txt").read_text(encoding="utf-8"), "preserve")

@@ -2,6 +2,8 @@
 
 Status: Accepted, 2026-11-06.
 
+**Amended 2026-12-10.** The pre-release persistence migration preserves existing game references. Namespaced Game Identity remains a later migration and must use the user schema and supported upgrade paths in effect at that time. The November decision below keeps teams in app-group `UserDefaults` for the first identity migration unless explicitly superseded. Teams storage consolidation belongs to the future CloudKit initiative. Its order relative to Game Identity remains open. [Revised release sequence](../product-direction.md#release-sequence) · [Caught-store migration and its limited recovery exception](0009-sqlitedata-persistence.md)
+
 Official RPGs and curated ROM hacks use an **immutable, namespaced game identity**, independent of generated catalog row IDs, display titles, and purchase entitlements. DLC belongs to its parent official RPG's dataset. ROM hacks may reuse a base game's content **during ingestion** but are fully materialized as independently usable datasets for the application. Each dataset declares its own capabilities and mechanics.
 
 ## Context and alternatives

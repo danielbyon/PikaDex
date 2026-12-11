@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import collections
+import contextlib
 import datetime as dt
 import errno
 import hashlib
@@ -12,6 +13,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -22,6 +24,13 @@ import xml.etree.ElementTree as ET
 from typing import TextIO
 
 
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from Scripts.pokemon_reference_native import native_schema
+from Scripts.pokemon_reference_projection import encode as reference_json_bytes
+from Scripts.pokemon_reference_verification import load_baseline, verify_typed_fixture
+
+
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 SCRIPT_ROOT = REPOSITORY_ROOT / "Scripts"
 CONFIG_PATH = SCRIPT_ROOT / "release-verification-suites.json"
@@ -30,6 +39,8 @@ SCHEME_ROOT = PROJECT_PATH / "xcshareddata" / "xcschemes"
 PIPELINE_MANIFEST = SCRIPT_ROOT / "DataPipeline" / "pipeline-manifest.json"
 CRAWLER_PIN = SCRIPT_ROOT / "DataPipeline" / "crawler-source.json"
 PACKAGE_LOCK = SCRIPT_ROOT / "DataPipeline" / "Package.resolved"
+REFERENCE_BASELINE = SCRIPT_ROOT / "DataPipeline" / "PokemonReferenceBaseline" / "projection-manifest.json"
+REFERENCE_SCOPE = "dataset,pokemon,formsAndStats,pokedexNumbers,abilities"
 PIPELINE_RUNNER = SCRIPT_ROOT / "pokedex-data-pipeline"
 NETWORK_DENIED_RUNNER = SCRIPT_ROOT / "run-with-network-denied"
 NETWORK_DENIED_XCTEST_RUNNER = SCRIPT_ROOT / "run-xctest-bundle-with-network-denied"
@@ -54,6 +65,7 @@ PYTHON_REGRESSION_TEST_MODULES = (
     "Scripts.tests.test_capture_simulator_failure",
     "Scripts.tests.test_catalog_cache",
     "Scripts.tests.test_ci_catalog_verification",
+    "Scripts.tests.test_pokemon_reference_verification",
     "Scripts.tests.test_generated_database_selection",
     "Scripts.tests.test_disposable_simulator",
 )
@@ -2172,6 +2184,10 @@ class VerificationRunner:
         atomic_json(self.evidence / "provenance.json", self.provenance)
 
     def _catalog_verify(self, log: Path) -> None:
+        self._select_legacy_catalog(log)
+        self._verify_pokemon_reference(log)
+
+    def _select_legacy_catalog(self, log: Path) -> None:
         env = os.environ.copy()
         env.update(
             {
@@ -2205,6 +2221,187 @@ class VerificationRunner:
             "sha256": sha256_file(self.candidate),
             "bytes": self.candidate.stat().st_size,
             "generationMode": "verify; candidate not installed",
+        }
+        atomic_json(self.evidence / "provenance.json", self.provenance)
+
+    @property
+    def reference_output(self) -> Path:
+        return self.work / "NativePokemonVerification"
+
+    @staticmethod
+    def _require_database_closed(database: Path) -> None:
+        try:
+            result = subprocess.run(
+                ["/usr/sbin/lsof", "-t", str(database)], capture_output=True, text=True, check=False
+            )
+        except OSError as error:
+            raise GateFailure(f"Could not confirm that the database is closed: {error}", 2, "infrastructure_unavailable") from error
+        if result.returncode == 0 and result.stdout.strip():
+            raise GateFailure(f"Database is still open: {database}", 2, "candidate_binding")
+        if result.returncode != 1 or result.stdout or result.stderr:
+            raise GateFailure(f"Could not confirm that the database is closed: {database}", 2, "infrastructure_unavailable")
+
+    def _reference_artifacts(self) -> dict:
+        """Identify the closed, scoped catalog and the files used to qualify it."""
+        database = self.reference_output / "PokemonReference.sqlite"
+        report = self.reference_output / "verification.json"
+        output_info = self.reference_output.lstat()
+        if (not stat.S_ISDIR(output_info.st_mode) or output_info.st_uid != os.getuid()
+                or output_info.st_mode & 0o022):
+            raise GateFailure("Unsafe Pokémon reference verification directory", 2, "candidate_binding")
+        if set(entry.name for entry in self.reference_output.iterdir()) != {database.name, report.name}:
+            raise GateFailure("Incomplete or unexpected Pokémon reference verification output", 2, "candidate_binding")
+        artifacts = {}
+        for key, path, root in (
+            ("database", database, self.work),
+            ("report", report, self.work),
+            ("baseline", REFERENCE_BASELINE, REPOSITORY_ROOT),
+        ):
+            if path.resolve() != root.resolve() / path.relative_to(root):
+                raise GateFailure(f"Unsafe Pokémon reference artifact path: {path}", 2, "candidate_binding")
+            info = path.lstat()
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size == 0
+                    or info.st_uid != os.getuid() or info.st_mode & 0o022):
+                raise GateFailure(f"Missing or unsafe Pokémon reference artifact: {path}", 2, "candidate_binding")
+            artifacts[key] = {"sha256": sha256_file(path), "bytes": info.st_size}
+        if any(os.path.lexists(str(database) + suffix) for suffix in DATABASE_SIDECARS):
+            raise GateFailure("Pokémon reference catalog has an unexpected SQLite sidecar", 2, "candidate_binding")
+        self._require_database_closed(database)
+        with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro&immutable=1", uri=True)) as connection:
+            input_identity = json.loads(REFERENCE_BASELINE.read_bytes())["inputIdentitySHA256"]
+            schema = native_schema(connection, input_identity)
+            migrations = connection.execute("SELECT identifier FROM grdb_migrations ORDER BY identifier").fetchall()
+            tables = {name for (name,) in connection.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+            if migrations != [("native-reference-v1",)] or not {
+                "dataset", "pokemon", "pokemonForm", "formStats", "pokedexNumber",
+                "ability", "abilityDescription", "formAbility",
+            }.issubset(tables):
+                raise GateFailure("Incomplete native Pokémon reference schema", 2, "candidate_binding")
+            artifacts["database"]["schemaFingerprint"] = hashlib.sha256(schema).hexdigest()
+        return artifacts
+
+    def _bound_reference(self, legacy_hash: str) -> dict:
+        record = self.provenance.get("pokemonReference", {})
+        retained = self.evidence / "reports/pokemon-reference/verification.json"
+        try:
+            artifacts = self._reference_artifacts()
+            if (retained.resolve() != self.evidence.resolve() / retained.relative_to(self.evidence)
+                    or not retained.is_file() or sha256_file(retained) != artifacts["report"]["sha256"]):
+                raise GateFailure("Retained Pokémon reference report changed", 2, "candidate_binding")
+        except (OSError, KeyError, TypeError, ValueError, sqlite3.Error) as error:
+            raise GateFailure(f"Could not verify Pokémon reference artifacts: {error}", 2, "candidate_binding") from error
+        current = {
+            "legacySha256": legacy_hash,
+            "artifacts": artifacts,
+            "retainedReport": retained.relative_to(self.evidence).as_posix(),
+        }
+        if current != record:
+            raise GateFailure("Pokémon reference artifacts changed after verification", 2, "candidate_binding")
+        return current
+
+    def _retain_reference_report(self, path: Path, relative: Path) -> Path:
+        destination = self.evidence / "reports/pokemon-reference" / relative
+        if (path.resolve() != self.work.resolve() / path.relative_to(self.work)
+                or destination.parent.resolve() != self.evidence.resolve() / destination.parent.relative_to(self.evidence)):
+            raise GateFailure(f"Unsafe Pokémon reference evidence path: {relative}", 2, "candidate_binding")
+        information = path.lstat()
+        if (not stat.S_ISREG(information.st_mode) or information.st_nlink != 1 or information.st_uid != os.getuid()
+                or information.st_mode & 0o022):
+            raise GateFailure(f"Unsafe Pokémon reference evidence file: {relative}", 2, "candidate_binding")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("rb") as source, destination.open("xb") as output:
+            shutil.copyfileobj(source, output)
+        return destination
+
+    def _verify_pokemon_reference(self, log: Path) -> None:
+        """Run the same offline scoped verification after either legacy selection path."""
+        if self.work.is_symlink() or os.path.lexists(self.reference_output):
+            raise GateFailure("Pokémon reference verification requires fresh owned output", 2, "candidate_binding")
+        legacy_hash = self._require_validated_candidate_hash()
+        if REFERENCE_BASELINE.is_symlink() or not REFERENCE_BASELINE.is_file():
+            raise GateFailure("The frozen Pokémon reference projection manifest is missing or unsafe", 2, "input_drift")
+        baseline_hash = sha256_file(REFERENCE_BASELINE)
+        environment = dict(os.environ, PIKADEX_PIPELINE_BUILD_ROOT=str(self.work), PIKADEX_CRAWLERS_ROOT=str(self.crawler_root))
+        command = [
+            str(PIPELINE_RUNNER), "verify-pokemon-reference",
+            "--legacy-database", str(self.candidate),
+            "--baseline-manifest", str(REFERENCE_BASELINE),
+            "--output-dir", str(self.reference_output),
+        ]
+        code = self._run_process(command, log, environment)
+        report = self.reference_output / "verification.json"
+        retained = self.evidence / "reports/pokemon-reference/verification.json"
+        if os.path.lexists(report):
+            self._retain_reference_report(report, Path("verification.json"))
+        if code:
+            for name in (
+                "inspect-legacy-reference.log", "generate-native-reference.log", "stages/preflight.json",
+                "stages/validation.json", "stages/typed-reads.json", "stages/typed-error.json",
+                "stages/legacy-native-differences.jsonl",
+            ):
+                relative = Path("diagnostics") / name
+                path = self.reference_output / relative
+                if os.path.lexists(path):
+                    self._retain_reference_report(path, relative)
+            raise GateFailure(f"Offline Pokémon reference verification exited with status {code}", code)
+        try:
+            artifacts = self._reference_artifacts()
+            result = json.loads(retained.read_bytes())
+            baseline = load_baseline(REFERENCE_BASELINE)
+            frozen, original = baseline["manifest"], baseline["original"]
+        except (OSError, KeyError, TypeError, ValueError, sqlite3.Error) as error:
+            raise GateFailure(f"Incomplete Pokémon reference verification: {error}", 2, "incomplete") from error
+        if not isinstance(result, dict) or result.get("passed") is not True or result.get("scope") != REFERENCE_SCOPE:
+            raise GateFailure("Pokémon reference verification report lacks a passing scoped result", 2, "candidate_binding")
+        if (result.get("exclusions") != baseline["definition"]["exclusions"] or any(
+                result.get(field) != frozen[field] for field in
+                ("projectionVersion", "inputIdentitySHA256", "originalCommit", "crawlerRevision"))):
+            raise GateFailure("Pokémon reference report has the wrong baseline or schema version", 2, "candidate_binding")
+        legacy_report = result.get("legacy")
+        legacy_model = {key: original[key] for key in ("modelFingerprint", "semanticDigest", "rowCounts", "schemaVersion")}
+        if (not isinstance(legacy_report, dict) or legacy_report.get("expected") != legacy_model
+                or legacy_report.get("snapshotSchemaVersion") != legacy_model["schemaVersion"]
+                or any(legacy_report.get(key) != legacy_model[key] for key in ("modelFingerprint", "semanticDigest", "rowCounts"))):
+            raise GateFailure("Missing or incompatible legacy catalog schema evidence", 2, "candidate_binding")
+        expected = {
+            "legacy": {"sha256": legacy_hash, "bytes": self.candidate.stat().st_size},
+            "native": artifacts["database"],
+        }
+        for key, identity in expected.items():
+            reported = result.get(key)
+            if not isinstance(reported, dict) or any(reported.get(k) != v for k, v in identity.items()):
+                raise GateFailure(f"Pokémon reference report does not identify the verified {key} file", 2, "candidate_binding")
+            projection = reported.get("projection")
+            findings = result.get("findings")
+            side_findings = findings.get(key) if isinstance(findings, dict) else None
+            expected_occurrences = sum(
+                item["occurrences"] for item in baseline["findings"]["entries"]
+                if key == "legacy" or item["scope"] == "projected"
+            )
+            if (reported.get("differences") != [] or not isinstance(projection, dict)
+                    or any(projection.get(level) != frozen[level] for level in ("total", "byFamily", "byDataset", "byFamilyAndDataset"))
+                    or not isinstance(side_findings, dict)
+                    or side_findings.get("expectedOccurrences") != expected_occurrences
+                    or side_findings.get("observedOccurrences") != expected_occurrences
+                    or side_findings.get("changes") != []):
+                raise GateFailure(f"Incomplete {key} projection or findings in the reference report", 2, "candidate_binding")
+        typed = result.get("typedReads")
+        try:
+            verify_typed_fixture(typed, baseline["doduo"])
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as error:
+            raise GateFailure(f"Incomplete typed Pokémon reference reads: {error}", 2, "candidate_binding") from error
+        binding = {
+            "legacySHA256": legacy_hash, "nativeSHA256": artifacts["database"]["sha256"],
+            "valuesSHA256": hashlib.sha256(reference_json_bytes(typed)).hexdigest(),
+        }
+        if result.get("typedReadBinding") != binding:
+            raise GateFailure("Typed Pokémon reference reads are not bound to the verified catalogs", 2, "candidate_binding")
+        if (result.get("baselineManifestSHA256") != baseline_hash or artifacts["baseline"]["sha256"] != baseline_hash
+                or sha256_file(retained) != artifacts["report"]["sha256"] or self._require_validated_candidate_hash() != legacy_hash):
+            raise GateFailure("Pokémon reference verification inputs or report changed", 2, "candidate_binding")
+        self.provenance["pokemonReference"] = {
+            "legacySha256": legacy_hash, "artifacts": artifacts,
+            "retainedReport": retained.relative_to(self.evidence).as_posix(),
         }
         atomic_json(self.evidence / "provenance.json", self.provenance)
 
@@ -2253,6 +2450,7 @@ class VerificationRunner:
         return validated_hash
 
     def _xcode_build_args(self, scheme: str, destination: str, action: str) -> list[str]:
+        candidate_hash = self.provenance.get("candidateDatabase", {}).get("sha256")
         return [
             "/usr/bin/xcodebuild",
             action,
@@ -2269,12 +2467,29 @@ class VerificationRunner:
             "NO",
             *([] if scheme == "UserJourneyUITests" else ["CODE_SIGNING_ALLOWED=NO"]),
             f"PIKADEX_GENERATED_DATABASE_PATH={self.candidate}",
+            *([f"PIKADEX_GENERATED_DATABASE_SHA256={candidate_hash}"] if candidate_hash else []),
         ]
 
     def _app_build(self, log: Path) -> None:
         args = self._xcode_build_args("Pokedex", "generic/platform=iOS Simulator", "build")
         self._require_process(args, log)
         self._verify_packaged_candidate(log, "ios-simulator", require_app_bundle=True)
+
+    @staticmethod
+    def _inspect_app_catalog_resources(bundle: Path) -> None:
+        allowed = bundle / "Frameworks/PokedexCore.framework/Pokedex.sqlite"
+        if not allowed.is_file() or allowed.resolve() != bundle.resolve() / allowed.relative_to(bundle):
+            raise GateFailure("The app is missing its regular PokedexCore catalog resource", 2, "candidate_binding")
+        for resource in bundle.rglob("*"):
+            if resource == allowed:
+                continue
+            name = resource.name.lower()
+            if name.endswith((".sqlite", ".sqlite-wal", ".sqlite-shm", ".sqlite-journal")):
+                raise GateFailure(f"Unexpected app catalog resource: {resource.relative_to(bundle)}", 2, "candidate_binding")
+            if resource.is_file():
+                with resource.open("rb") as source:
+                    if source.read(16) == b"SQLite format 3\0":
+                        raise GateFailure(f"Unexpected SQLite content: {resource.relative_to(bundle)}", 2, "candidate_binding")
 
     def _verify_packaged_candidate(
         self, log: Path, platform: str, require_app_bundle: bool = False
@@ -2298,12 +2513,15 @@ class VerificationRunner:
                 expected_products.append(resource)
         if not expected_products:
             raise GateFailure(f"No packaged PokedexCore.sqlite resource was built for {platform}", 2)
-        if require_app_bundle and not any(
-            any(part.endswith(".app") for part in resource.relative_to(products).parts)
-            and any(parent.name == "PokedexCore.framework" for parent in resource.parents)
-            for resource in expected_products
-        ):
-            raise GateFailure("Pokedex.app does not contain the bundled PokedexCore.sqlite resource", 2)
+        if platform == "ios-simulator":
+            bundles = {
+                parent for resource in expected_products for parent in resource.parents
+                if parent.suffix == ".app"
+            }
+            if require_app_bundle and not bundles:
+                raise GateFailure("Pokedex.app does not contain the bundled PokedexCore.sqlite resource", 2)
+            for bundle in sorted(bundles):
+                self._inspect_app_catalog_resources(bundle)
         candidate_hash = self._require_validated_candidate_hash()
         observed = []
         for resource in expected_products:
@@ -2620,6 +2838,7 @@ class VerificationRunner:
         if observed != expected:
             raise GateFailure("Installed app catalog differs from the verified candidate", 2, "candidate_binding")
         self.provenance["installedUICatalog"]["extensions"] = self._installed_extension_catalogs(bundle)
+        self._inspect_app_catalog_resources(bundle)
         atomic_json(self.evidence / "provenance.json", self.provenance)
 
     def _export_xcresult(self, bundle: Path, kind: str, suite_name: str, log: Path) -> object | None:
@@ -2733,6 +2952,14 @@ class VerificationRunner:
         if not (self.evidence / "provenance.json").is_file():
             missing.append("provenance.json")
         if self.gates.get("catalog_verify", {}).get("status") == "passed":
+            relative_report = "reports/pokemon-reference/verification.json"
+            reference = self.provenance.get("pokemonReference", {})
+            report = self.evidence / relative_report
+            if not report.is_file() or report.is_symlink():
+                missing.append(relative_report)
+            elif (reference.get("retainedReport") != relative_report or
+                  reference.get("artifacts", {}).get("report", {}).get("sha256") != sha256_file(report)):
+                invalid.append(relative_report)
             reported_pipeline_files = set(self.provenance.get("pipelineReports", []))
             required_pipeline_reports = (
                 "preflight.json",

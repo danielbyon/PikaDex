@@ -218,6 +218,14 @@ if [[ "${COMMAND}" == "acquire" ]]; then
     --repository-root "${REPOSITORY_ROOT}"
 fi
 
+if [[ "${COMMAND}" == "verify-pokemon-reference" ]]; then
+  shift
+  exec "${NETWORK_DENIED_RUNNER}" /usr/bin/env python3 -I -B \
+    "${SCRIPT_DIR}/pokemon_reference_verification.py" "$@" \
+    --repository-root "${REPOSITORY_ROOT}" --crawlers-root "${CRAWLERS_ROOT}" \
+    --tool "${PRODUCT_DIRECTORY}/DatabasePipeline"
+fi
+
 exec "${NETWORK_DENIED_RUNNER}" \
   "${DERIVED_DATA}/Build/Products/${CONFIGURATION}/DatabasePipeline" \
     "$@" \

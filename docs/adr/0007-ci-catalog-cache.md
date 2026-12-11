@@ -2,6 +2,10 @@
 
 Status: Accepted, 2026-11-26.
 
+**Amended 2026-12-10.** The current full-catalog cache serves the legacy Core Data file. A validated exact hit and fresh generation must each be followed by the scoped native checks in [#71](https://github.com/danielbyon/PikaDex/issues/71) and [#72](https://github.com/danielbyon/PikaDex/issues/72). A partial artifact is ineligible for complete-catalog caching or packaging. Each format needs its own identity and fresh offline validation. Preserve safe path and sidecar handling, rejection and handoff evidence, immutable exact keys, uncached local verification, forced regeneration and uncached shipping verification. [Persistence decision](0009-sqlitedata-persistence.md)
+
+When the replacement qualifies, update the concrete fingerprint inventory and key version to cover the native schema/migrations, table mappings, transformation, generation and validation sources, dependency lock, pinned reviewed inputs and finite effective build settings. In complete coexistence, bind both exact artifact digests to one validated generation and shared input identity. Reject partial or mixed generations before packaging. Record retirement of obsolete format keys and payloads without overwriting keys or changing historical results. [#73](https://github.com/danielbyon/PikaDex/issues/73) owns complete-catalog coexistence. The four suites listed below were the original inventory. The [current registry](../../Scripts/release-verification-suites.json) governs qualification until an approved change replaces its evidence.
+
 This decision adds an exact-key CI cache for the source-generated SQLite
 catalog. It does not change the catalog's source of truth or the final shipping
 verification contract.

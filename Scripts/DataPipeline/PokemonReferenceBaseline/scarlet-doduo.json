@@ -1,0 +1,127 @@
+{
+  "dexCoverage": {
+    "absent": 433093,
+    "fieldsPerRow": 31,
+    "otherPresent": 172803,
+    "rows": 19546,
+    "zero": 30
+  },
+  "generated": {
+    "dex": {
+      "akala": -1,
+      "alola": -1,
+      "blueberry": 1,
+      "centralKalos": 94,
+      "coastalKalos": -1,
+      "crownTundra": -1,
+      "galar": -1,
+      "hisui": -1,
+      "hoenn": 92,
+      "isleOfArmor": -1,
+      "johto": 199,
+      "kanto": 84,
+      "kitakami": -1,
+      "letsGoKanto": 84,
+      "melemele": -1,
+      "mountainKalos": -1,
+      "national": 84,
+      "newHoenn": 95,
+      "newJohto": 204,
+      "newSinnoh": -1,
+      "newUnova": -1,
+      "paldea": -1,
+      "poni": -1,
+      "sinnoh": -1,
+      "ulaula": -1,
+      "ultraAkala": -1,
+      "ultraAlola": -1,
+      "ultraMelemele": -1,
+      "ultraPoni": -1,
+      "ultraUlaula": -1,
+      "unova": -1
+    },
+    "hidden": [
+      "Tangled Feet"
+    ],
+    "primary": [
+      "Run Away"
+    ],
+    "secondary": [
+      "Early Bird"
+    ]
+  },
+  "generatedNationalBlueberry": [
+    84,
+    1
+  ],
+  "identity": [
+    "scarlet",
+    84,
+    0,
+    "Doduo"
+  ],
+  "matches": true,
+  "reviewedNationalBlueberry": [
+    84,
+    1
+  ],
+  "reviewedRows": [
+    {
+      "name": "Doduo",
+      "national": "084"
+    },
+    {
+      "blueberry": "1",
+      "name": "Doduo",
+      "national": "0084"
+    },
+    {
+      "abilityHidden": "Tangled Feet",
+      "abilityPrimary": "Run Away",
+      "abilitySecondary": "Early Bird",
+      "baseATK": "85",
+      "baseDEF": "45",
+      "baseFriendship": "70",
+      "baseHP": "35",
+      "baseSATK": "35",
+      "baseSDEF": "35",
+      "baseSPD": "75",
+      "baseXPYield": "62",
+      "color": "Brown",
+      "evATK": "1",
+      "evDEF": "0",
+      "evHP": "0",
+      "evSATK": "0",
+      "evSDEF": "0",
+      "evSPD": "0",
+      "familyName": "Doduo",
+      "formName": "Doduo",
+      "game": "Scarlet",
+      "height": "1.4",
+      "name": "Doduo",
+      "number": "84",
+      "pokedexEntry": "Its twin heads have exactly the same genes and battle in perfect sync with each other.",
+      "primaryType": "Normal",
+      "secondaryType": "Flying",
+      "species": "Twin Bird",
+      "weight": "39.2"
+    }
+  ],
+  "sourceFiles": [
+    {
+      "normalizedPath": "legacy/normalized-inputs/Research/PokedexNumbers/National-Table 1.tsv",
+      "normalizedSHA256": "572832d9e7398d0aaad10cc48c22dccadb9c875e0b149f19e74376f8e4cda426",
+      "originalInputSHA256": "58c10196f2b67dbefa23168ed76a92c8e1ec98c696e21faeb5f3dbd1264970fa"
+    },
+    {
+      "normalizedPath": "legacy/normalized-inputs/Research/PokedexNumbers/Blueberry-Table 1.tsv",
+      "normalizedSHA256": "75bbbc150839aafc53db920a9bbc602f5ab136dc10ca8c6277bfb71299880b08",
+      "originalInputSHA256": "415a63f0c4d9ad2447fa45423d96118ce3e47b6a4aba9dcea422163a8837f997"
+    },
+    {
+      "normalizedPath": "legacy/normalized-inputs/Research/PokemonForms.tsv",
+      "normalizedSHA256": "8d8dd9e7bd753c565d7557a1cb7d6f4c81af6df50850787e5e98341baf364b30",
+      "originalInputSHA256": "85849d34cf345c27d515e95afa39315b5625ecbcd4fbee11d433a59e9b1aec11"
+    }
+  ]
+}

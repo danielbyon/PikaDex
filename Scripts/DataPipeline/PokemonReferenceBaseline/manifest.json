@@ -1,0 +1,59 @@
+{
+  "disposition": "PASS",
+  "familyCount": 15,
+  "lookup": {
+    "abilities": 306,
+    "absent": 15664,
+    "discrepancies": 0,
+    "forms": 21234,
+    "present": 48038,
+    "slots": 63702,
+    "unreferencedAbilities": 2
+  },
+  "modelFingerprint": "d9cdb9e541ae902c4fcb12a8065518295c3d19b3cae61624e95b52695e3137a3",
+  "provenanceSha256": {
+    "legacy/reports/summary.json": "d36e8922bd0b75f69fbc5faed66538955c6c390fb82f9f24c8360ca09bf4240c",
+    "legacy/reports/validation.json": "99ed9fee0263a22576356d1a99dbd1801d7cecfef316813274e3c0fa7910732b",
+    "original-inputs-and-tools.json": "12bf268e1d400ed86e91469587c116df9695808c54deae4247101f443ff67dde"
+  },
+  "records": 1450918,
+  "rowCounts": {
+    "StoredAbility": 306,
+    "StoredBagItemInfo": 15665,
+    "StoredBerryItemInfo": 1684,
+    "StoredEvolution": 9809,
+    "StoredItem": 17349,
+    "StoredLearnsetEntry": 1204937,
+    "StoredLocation": 2899,
+    "StoredLocationMap": 3212,
+    "StoredLocationPokemon": 67029,
+    "StoredMachine": 3868,
+    "StoredMove": 21366,
+    "StoredPokedexNumbers": 19546,
+    "StoredPokemon": 19546,
+    "StoredPokemonForm": 21234,
+    "StoredStats": 42468
+  },
+  "schemaVersion": 2,
+  "semanticDigest": "c9fc24ecd94fe8062308af1eeed973194b895be48c7daec796860892a6c6a037",
+  "sha256": {
+    "Pokedex.sqlite": "ec61815fa396b95e1f962d75044e86f4a0116a7df719bcdaed3725edc70b294f",
+    "abilities.json": "9f3c76763000333342123476111d167f249dc763a41c94704b0067365c7cc43a",
+    "canonical-snapshot.json": "c9fc24ecd94fe8062308af1eeed973194b895be48c7daec796860892a6c6a037",
+    "capture": "b9350580d372c95d34476897713853779332a62fbb1f7a798ee97fea60fe5420",
+    "capture.swift": "fdeaa68896838f7425d852afa1d1894033a0fb25061dde81ca72195693fba059",
+    "form-slots.json": "a4e44e9d6c09c6f5b2368ce253893c5be9bee0ca79f29a6f8323bae225487b92",
+    "lookup-discrepancies.json": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "lookup-summary.json": "6c141b4de9a525ac1fa4c128f4cb42156c194abbc3037a49bbf7f6a82ff2a176",
+    "row-counts.json": "c4e6243965eba48a386889471c43dfd6fd803c2dead6943b60e56ff58928f383",
+    "validation-findings.json": "50d9dd4682604de3cd6670e40c493c44b8567ad2de6eed78fb0fe8518c99e675",
+    "verify.py": "fc49cd74d456024fb24682d076f9728aa388ff0e3d70143b565c05dbd18499c2"
+  },
+  "sourceCommit": "0e5ce84fd19a66501f2981bb6ea2186204f4f29f",
+  "validationFindingsByCode": {
+    "duplicate_stable_key": 246
+  },
+  "validationFindingsBySeverity": {
+    "warning": 246
+  }
+}

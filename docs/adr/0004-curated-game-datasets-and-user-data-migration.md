@@ -2,6 +2,8 @@
 
 Status: Accepted, 2026-11-05.
 
+**Amended 2026-12-10.** The initial release now includes reference-catalog and caught-store migration alongside Swift 6 and Duo. The release boundary and Core Data descriptions below record the November decision. Preserve game semantics, valid unresolved references, teams and purchase access. Only a genuine non-storage failure of the initial caught import permits one bounded attempt to initialize an empty active caught store, with user notification and retention of the failed source. This exception is specific to caught-store import. The later namespaced Game Identity design still applies. [Revised release sequence](../product-direction.md#release-sequence) · [Persistence and recovery](0009-sqlitedata-persistence.md)
+
 PikaDex will treat official core RPGs and curated ROM hacks as first-class game datasets with explicit game-specific capabilities. All supported datasets and their reviewed media ship with the application; runtime plugin systems and user-imported content packs are out of scope. The bundled catalog is generated, replaceable reference content: its model and internal dataset identifiers may evolve, but existing **user-owned state and purchase access** must survive the transition.
 
 ## Context and rationale

@@ -1,0 +1,3180 @@
+{
+  "entries": [
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationMap",
+      "key": "StoredLocationMap:U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbVZ0WlhKaGJHUT0uYzNSeWFXNW5PbWh2Wlc1dS5jM1J5YVc1bk9rWnZjblJ5WldVZ1EybDBlUT09.c3RyaW5nOk1haW4=.c3RyaW5nOmhvZW5uLWZvcnRyZWUtY2l0eQ==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm1vb24=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTF2YjI0PS5jM1J5YVc1bk9tRnNiMnhoLmMzUnlhVzVuT2xKdmRYUmxJREUy.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tMXZiMjQ9LmJuVnRZbVZ5T2pjeE9BPT0=.c3RyaW5nOkFzc2VtYmxlIHVzaW5nIFp5Z2FyZGUgQ3ViZSBhZnRlciBkZWZlYXRpbmcgRWxpdGUgRm91cg==.c3RyaW5nOk1haW4=.c3RyaW5nOkdpZnQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjUw.bnVsbA==.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm1vb24=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTF2YjI0PS5jM1J5YVc1bk9tRnNiMnhoLmMzUnlhVzVuT2xKdmRYUmxJREUy.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tMXZiMjQ9LmJuVnRZbVZ5T2pjeE9BPT0=.c3RyaW5nOkFzc2VtYmxlIHVzaW5nIFp5Z2FyZGUgQ3ViZSBiZWZvcmUgZGVmZWF0aW5nIEVsaXRlIEZvdXI=.c3RyaW5nOk1haW4=.c3RyaW5nOkdpZnQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjMw.bnVsbA==.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm1vb24=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTF2YjI0PS5jM1J5YVc1bk9tRnNiMnhoLmMzUnlhVzVuT2xaaGMzUWdVRzl1YVNCRFlXNTViMjQ9.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tMXZiMjQ9LmJuVnRZbVZ5T2pjME5RPT0=.bnVsbA==.c3RyaW5nOk91dHNpZGU=.c3RyaW5nOldhbGtpbmc=.c3RyaW5nOm5vbmU=.c3RyaW5nOjIw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjQx.bnVtYmVyOjQ0.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbWRoYkdGeS5jM1J5YVc1bk9sSnZkWFJsSURRPQ==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qY3hNQT09.bnVsbA==.c3RyaW5nOk1haW4=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOkFsbCBXZWF0aGVy.c3RyaW5nOjU=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE0.bnVtYmVyOjE2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa05oYzNObGNtOTVZU0JNWVd0bA==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa05oYzNObGNtOTVZU0JNWVd0bA==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa05oYzNObGNtOTVZU0JNWVd0bA==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkZvcmVzdA==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa0Z6WVdSdklFUmxjMlZ5ZEE9PQ==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVDI1bEtRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVDI1bEtRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qYzBOUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjQ=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjM0.bnVtYmVyOjU2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVDI1bEtRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkZvcmVzdA==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVDI1bEtRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkdyYXNz.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVDI1bEtRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkhkdktRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkhkdktRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkZvcmVzdA==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkhkdktRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkdyYXNz.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkhkdktRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PazV2Y25Sb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PazV2Y25Sb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PazV2Y25Sb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qYzBOUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjQ=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjM0.bnVtYmVyOjU2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PazV2Y25Sb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qZzNOZz09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjQw.bnVtYmVyOjUw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PazV2Y25Sb0lGQnliM1pwYm1ObElDaEJjbVZoSUZSM2J5az0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PazV2Y25Sb0lGQnliM1pwYm1ObElDaEJjbVZoSUZSb2NtVmxLUT09.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQmhiR1JsWVc0Z1UyVmg=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkZvcmVzdA==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkdyYXNz.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVacGRtVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVacGRtVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVacGRtVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qYzBOUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjQ=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjM0.bnVtYmVyOjU2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVacGRtVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkdyYXNz.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVadmRYSXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVadmRYSXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVadmRYSXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qYzBOUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjQ=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjM0.bnVtYmVyOjU2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVadmRYSXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qZzBPUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjY=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjMw.bnVtYmVyOjQ5.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZOcGVDaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZOcGVDaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZOcGVDaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qYzBOUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjQ=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjM0.bnVtYmVyOjU2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZOcGVDaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qZzBPUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjY=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjMw.bnVtYmVyOjQ5.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZOcGVDaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qZzBPUT09.bnVsbA==.c3RyaW5nOkNhdmU=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjY=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjMw.bnVtYmVyOjQ5.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZOcGVDaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZSM2J5az0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZSM2J5az0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qYzBOUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjQ=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjM0.bnVtYmVyOjU2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZSM2J5az0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZSb2NtVmxLUT09.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbFJoWjNSeVpXVWdWR2hwWTJ0bGRBPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbFJoWjNSeVpXVWdWR2hwWTJ0bGRBPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbFJoWjNSeVpXVWdWR2hwWTJ0bGRBPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkZvcmVzdA==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbFJvWlNCUWIydkRxVzF2YmlCTVpXRm5kV1U9.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkdyYXNz.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbFJvWlNCUWIydkRxVzF2YmlCTVpXRm5kV1U9.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVDI1bEtRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVDI1bEtRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qYzBOUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjQ=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjM0.bnVtYmVyOjU2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkZvcmVzdA==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkdyYXNz.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkhkdktRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkhkdktRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkdyYXNz.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm5hdGlvbmFs.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTVoZEdsdmJtRnMuYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkhkdktRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tNWhkR2x2Ym1Gcy5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm9tZWdhUnVieQ==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTl0WldkaFVuVmllUT09LmMzUnlhVzVuT21odlpXNXUuYzNSeWFXNW5PbE5sWVd4bFpDQkRhR0Z0WW1WeQ==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tOXRaV2RoVW5WaWVRPT0uYm5WdFltVnlPak15TUE9PQ==.bnVsbA==.c3RyaW5nOk1haW4=.c3RyaW5nOkdvb2QgUm9k.c3RyaW5nOm5vbmU=.c3RyaW5nOjU=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjI1.bnVsbA==.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm9tZWdhUnVieQ==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTl0WldkaFVuVmllUT09LmMzUnlhVzVuT21odlpXNXUuYzNSeWFXNW5PbE5sWVd4bFpDQkRhR0Z0WW1WeQ==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tOXRaV2RoVW5WaWVRPT0uYm5WdFltVnlPak15TUE9PQ==.bnVsbA==.c3RyaW5nOk1haW4=.c3RyaW5nOlN1cGVyIFJvZA==.c3RyaW5nOm5vbmU=.c3RyaW5nOjYw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjM1.bnVsbA==.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm9tZWdhUnVieQ==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTl0WldkaFVuVmllUT09LmMzUnlhVzVuT21odlpXNXUuYzNSeWFXNW5PbE5sWVd4bFpDQkRhR0Z0WW1WeQ==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tOXRaV2RoVW5WaWVRPT0uYm5WdFltVnlPakV4Tmc9PQ==.bnVsbA==.c3RyaW5nOk1haW4=.c3RyaW5nOlN1cGVyIFJvZA==.c3RyaW5nOm5vbmU=.c3RyaW5nOjQw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjMw.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm9tZWdhUnVieQ==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTl0WldkaFVuVmllUT09LmMzUnlhVzVuT21odlpXNXUuYzNSeWFXNW5PbE5sWVd4bFpDQkRhR0Z0WW1WeQ==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tOXRaV2RoVW5WaWVRPT0uYm5WdFltVnlPakV5T1E9PQ==.bnVsbA==.c3RyaW5nOk1haW4=.c3RyaW5nOk9sZCBSb2Q=.c3RyaW5nOm5vbmU=.c3RyaW5nOjY1.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEw.bnVtYmVyOjE1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm9tZWdhUnVieQ==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTl0WldkaFVuVmllUT09LmMzUnlhVzVuT21odlpXNXUuYzNSeWFXNW5PbE5sWVd4bFpDQkRhR0Z0WW1WeQ==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tOXRaV2RoVW5WaWVRPT0uYm5WdFltVnlPakV5T1E9PQ==.bnVsbA==.c3RyaW5nOk1haW4=.c3RyaW5nOkdvb2QgUm9k.c3RyaW5nOm5vbmU=.c3RyaW5nOjYw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjI1.bnVsbA==.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm9tZWdhUnVieQ==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTl0WldkaFVuVmllUT09LmMzUnlhVzVuT21odlpXNXUuYzNSeWFXNW5PbE5sWVd4bFpDQkRhR0Z0WW1WeQ==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tOXRaV2RoVW5WaWVRPT0uYm5WdFltVnlPalF4.bnVsbA==.c3RyaW5nOk1haW4=.c3RyaW5nOlN1cmZpbmc=.c3RyaW5nOm5vbmU=.c3RyaW5nOjMw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjIw.bnVsbA==.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm9tZWdhUnVieQ==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTl0WldkaFVuVmllUT09LmMzUnlhVzVuT21odlpXNXUuYzNSeWFXNW5PbE5sWVd4bFpDQkRhR0Z0WW1WeQ==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tOXRaV2RoVW5WaWVRPT0uYm5WdFltVnlPalF5.bnVsbA==.c3RyaW5nOk1haW4=.c3RyaW5nOlN1cmZpbmc=.c3RyaW5nOm5vbmU=.c3RyaW5nOjU=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjI1.bnVtYmVyOjMw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm9tZWdhUnVieQ==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTl0WldkaFVuVmllUT09LmMzUnlhVzVuT21odlpXNXUuYzNSeWFXNW5PbE5sWVd4bFpDQkRhR0Z0WW1WeQ==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tOXRaV2RoVW5WaWVRPT0uYm5WdFltVnlPamN5.bnVsbA==.c3RyaW5nOk1haW4=.c3RyaW5nOk9sZCBSb2Q=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM1.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjU=.bnVsbA==.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm9tZWdhUnVieQ==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTl0WldkaFVuVmllUT09LmMzUnlhVzVuT21odlpXNXUuYzNSeWFXNW5PbE5sWVd4bFpDQkRhR0Z0WW1WeQ==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tOXRaV2RoVW5WaWVRPT0uYm5WdFltVnlPamN5.bnVsbA==.c3RyaW5nOk1haW4=.c3RyaW5nOkdvb2QgUm9k.c3RyaW5nOm5vbmU=.c3RyaW5nOjM1.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjI1.bnVsbA==.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOm9tZWdhUnVieQ==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbTl0WldkaFVuVmllUT09LmMzUnlhVzVuT21odlpXNXUuYzNSeWFXNW5PbE5sWVd4bFpDQkRhR0Z0WW1WeQ==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tOXRaV2RoVW5WaWVRPT0uYm5WdFltVnlPamN5.bnVsbA==.c3RyaW5nOk1haW4=.c3RyaW5nOlN1cmZpbmc=.c3RyaW5nOm5vbmU=.c3RyaW5nOjY1.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjIw.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOmFscGhhU2FwcGhpcmU=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbUZzY0doaFUyRndjR2hwY21VPS5jM1J5YVc1bk9taHZaVzV1LmMzUnlhVzVuT2xObFlXeGxaQ0JEYUdGdFltVnk=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tRnNjR2hoVTJGd2NHaHBjbVU9LmJuVnRZbVZ5T2pFeE5nPT0=.bnVsbA==.c3RyaW5nOk1haW4=.c3RyaW5nOlN1cGVyIFJvZA==.c3RyaW5nOm5vbmU=.c3RyaW5nOjQw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjMw.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOmFscGhhU2FwcGhpcmU=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbUZzY0doaFUyRndjR2hwY21VPS5jM1J5YVc1bk9taHZaVzV1LmMzUnlhVzVuT2xObFlXeGxaQ0JEYUdGdFltVnk=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tRnNjR2hoVTJGd2NHaHBjbVU9LmJuVnRZbVZ5T2pFeU9RPT0=.bnVsbA==.c3RyaW5nOk1haW4=.c3RyaW5nOk9sZCBSb2Q=.c3RyaW5nOm5vbmU=.c3RyaW5nOjY1.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEw.bnVtYmVyOjE1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOmFscGhhU2FwcGhpcmU=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbUZzY0doaFUyRndjR2hwY21VPS5jM1J5YVc1bk9taHZaVzV1LmMzUnlhVzVuT2xObFlXeGxaQ0JEYUdGdFltVnk=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tRnNjR2hoVTJGd2NHaHBjbVU9LmJuVnRZbVZ5T2pFeU9RPT0=.bnVsbA==.c3RyaW5nOk1haW4=.c3RyaW5nOkdvb2QgUm9k.c3RyaW5nOm5vbmU=.c3RyaW5nOjYw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjI1.bnVsbA==.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOmFscGhhU2FwcGhpcmU=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbUZzY0doaFUyRndjR2hwY21VPS5jM1J5YVc1bk9taHZaVzV1LmMzUnlhVzVuT2xObFlXeGxaQ0JEYUdGdFltVnk=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tRnNjR2hoVTJGd2NHaHBjbVU9LmJuVnRZbVZ5T2pNeU1BPT0=.bnVsbA==.c3RyaW5nOk1haW4=.c3RyaW5nOkdvb2QgUm9k.c3RyaW5nOm5vbmU=.c3RyaW5nOjU=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjI1.bnVsbA==.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOmFscGhhU2FwcGhpcmU=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbUZzY0doaFUyRndjR2hwY21VPS5jM1J5YVc1bk9taHZaVzV1LmMzUnlhVzVuT2xObFlXeGxaQ0JEYUdGdFltVnk=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tRnNjR2hoVTJGd2NHaHBjbVU9LmJuVnRZbVZ5T2pNeU1BPT0=.bnVsbA==.c3RyaW5nOk1haW4=.c3RyaW5nOlN1cGVyIFJvZA==.c3RyaW5nOm5vbmU=.c3RyaW5nOjYw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjM1.bnVsbA==.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOmFscGhhU2FwcGhpcmU=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbUZzY0doaFUyRndjR2hwY21VPS5jM1J5YVc1bk9taHZaVzV1LmMzUnlhVzVuT2xObFlXeGxaQ0JEYUdGdFltVnk=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tRnNjR2hoVTJGd2NHaHBjbVU9LmJuVnRZbVZ5T2pReA==.bnVsbA==.c3RyaW5nOk1haW4=.c3RyaW5nOlN1cmZpbmc=.c3RyaW5nOm5vbmU=.c3RyaW5nOjMw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjIw.bnVsbA==.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOmFscGhhU2FwcGhpcmU=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbUZzY0doaFUyRndjR2hwY21VPS5jM1J5YVc1bk9taHZaVzV1LmMzUnlhVzVuT2xObFlXeGxaQ0JEYUdGdFltVnk=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tRnNjR2hoVTJGd2NHaHBjbVU9LmJuVnRZbVZ5T2pReQ==.bnVsbA==.c3RyaW5nOk1haW4=.c3RyaW5nOlN1cmZpbmc=.c3RyaW5nOm5vbmU=.c3RyaW5nOjU=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjI1.bnVtYmVyOjMw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOmFscGhhU2FwcGhpcmU=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbUZzY0doaFUyRndjR2hwY21VPS5jM1J5YVc1bk9taHZaVzV1LmMzUnlhVzVuT2xObFlXeGxaQ0JEYUdGdFltVnk=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tRnNjR2hoVTJGd2NHaHBjbVU9LmJuVnRZbVZ5T2pjeQ==.bnVsbA==.c3RyaW5nOk1haW4=.c3RyaW5nOk9sZCBSb2Q=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM1.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjU=.bnVsbA==.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOmFscGhhU2FwcGhpcmU=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbUZzY0doaFUyRndjR2hwY21VPS5jM1J5YVc1bk9taHZaVzV1LmMzUnlhVzVuT2xObFlXeGxaQ0JEYUdGdFltVnk=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tRnNjR2hoVTJGd2NHaHBjbVU9LmJuVnRZbVZ5T2pjeQ==.bnVsbA==.c3RyaW5nOk1haW4=.c3RyaW5nOkdvb2QgUm9k.c3RyaW5nOm5vbmU=.c3RyaW5nOjM1.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjI1.bnVsbA==.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOmFscGhhU2FwcGhpcmU=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbUZzY0doaFUyRndjR2hwY21VPS5jM1J5YVc1bk9taHZaVzV1LmMzUnlhVzVuT2xObFlXeGxaQ0JEYUdGdFltVnk=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tRnNjR2hoVTJGd2NHaHBjbVU9LmJuVnRZbVZ5T2pjeQ==.bnVsbA==.c3RyaW5nOk1haW4=.c3RyaW5nOlN1cmZpbmc=.c3RyaW5nOm5vbmU=.c3RyaW5nOjY1.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjIw.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOmNyeXN0YWw=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbU55ZVhOMFlXdz0uYzNSeWFXNW5PbXB2YUhSdi5jM1J5YVc1bk9rMTBMaUJOYjNKMFlYST0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tTnllWE4wWVd3PS5iblZ0WW1WeU9qSXc=.bnVsbA==.c3RyaW5nOjFGIE5vcnRo.c3RyaW5nOldhbGtpbmc=.c3RyaW5nOm5vbmU=.c3RyaW5nOnVuY29tbW9u.c3RyaW5nOnJhcml0eQ==.bnVtYmVyOjE0.bnVsbA==.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOmNyeXN0YWw=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbU55ZVhOMFlXdz0uYzNSeWFXNW5PbXB2YUhSdi5jM1J5YVc1bk9rMTBMaUJOYjNKMFlYST0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tTnllWE4wWVd3PS5iblZ0WW1WeU9qSXc=.bnVsbA==.c3RyaW5nOjJG.c3RyaW5nOldhbGtpbmc=.c3RyaW5nOm5vbmU=.c3RyaW5nOnVuY29tbW9u.c3RyaW5nOnJhcml0eQ==.bnVtYmVyOjMw.bnVsbA==.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOmNyeXN0YWw=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbU55ZVhOMFlXdz0uYzNSeWFXNW5PbXB2YUhSdi5jM1J5YVc1bk9rMTBMaUJUYVd4MlpYST0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tTnllWE4wWVd3PS5iblZ0WW1WeU9qUXk=.bnVsbA==.c3RyaW5nOjJG.c3RyaW5nOldhbGtpbmc=.c3RyaW5nOm5vbmU=.c3RyaW5nOmNvbW1vbg==.c3RyaW5nOnJhcml0eQ==.bnVtYmVyOjQ2.bnVtYmVyOjQ4.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOmNyeXN0YWw=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbU55ZVhOMFlXdz0uYzNSeWFXNW5PbXB2YUhSdi5jM1J5YVc1bk9rMTBMaUJUYVd4MlpYST0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tTnllWE4wWVd3PS5iblZ0WW1WeU9qUXk=.bnVsbA==.c3RyaW5nOlNpZGUgY2hhbWJlcnM=.c3RyaW5nOldhbGtpbmc=.c3RyaW5nOm5vbmU=.c3RyaW5nOmNvbW1vbg==.c3RyaW5nOnJhcml0eQ==.bnVtYmVyOjQ2.bnVtYmVyOjUw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOmNyeXN0YWw=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbU55ZVhOMFlXdz0uYzNSeWFXNW5PbXB2YUhSdi5jM1J5YVc1bk9rUmhjbXNnUTJGMlpRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tTnllWE4wWVd3PS5iblZ0WW1WeU9qUXg=.bnVsbA==.c3RyaW5nOldlc3Q=.c3RyaW5nOldhbGtpbmc=.c3RyaW5nOm5vbmU=.c3RyaW5nOmNvbW1vbg==.c3RyaW5nOnJhcml0eQ==.bnVtYmVyOjI=.bnVtYmVyOjQ=.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOmNyeXN0YWw=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbU55ZVhOMFlXdz0uYzNSeWFXNW5PbXB2YUhSdi5jM1J5YVc1bk9rbGpaU0JRWVhSbw==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tTnllWE4wWVd3PS5iblZ0WW1WeU9qSXlNQT09.bnVsbA==.c3RyaW5nOkIzRg==.c3RyaW5nOldhbGtpbmc=.c3RyaW5nOm5vbmU=.c3RyaW5nOmNvbW1vbg==.c3RyaW5nOnJhcml0eQ==.bnVtYmVyOjIz.bnVtYmVyOjI2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOmNyeXN0YWw=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbU55ZVhOMFlXdz0uYzNSeWFXNW5PbXB2YUhSdi5jM1J5YVc1bk9sVnVhVzl1SUVOaGRtVT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tTnllWE4wWVd3PS5iblZ0WW1WeU9qUXg=.bnVsbA==.c3RyaW5nOkIyRg==.c3RyaW5nOldhbGtpbmc=.c3RyaW5nOm5vbmU=.c3RyaW5nOmNvbW1vbg==.c3RyaW5nOnJhcml0eQ==.bnVtYmVyOjIy.bnVsbA==.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOmNyeXN0YWw=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbU55ZVhOMFlXdz0uYzNSeWFXNW5PbXB2YUhSdi5jM1J5YVc1bk9sZG9hWEpzSUVsemJHRnVaSE09.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tTnllWE4wWVd3PS5iblZ0WW1WeU9qazQ=.bnVsbA==.c3RyaW5nOjFG.c3RyaW5nOldhbGtpbmc=.c3RyaW5nOm5vbmU=.c3RyaW5nOmNvbW1vbg==.c3RyaW5nOnJhcml0eQ==.bnVtYmVyOjIy.bnVtYmVyOjI0.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOmNyeXN0YWw=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbU55ZVhOMFlXdz0uYzNSeWFXNW5PbXB2YUhSdi5jM1J5YVc1bk9sZG9hWEpzSUVsemJHRnVaSE09.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tTnllWE4wWVd3PS5iblZ0WW1WeU9qazQ=.bnVsbA==.c3RyaW5nOkIxRg==.c3RyaW5nOldhbGtpbmc=.c3RyaW5nOm5vbmU=.c3RyaW5nOmNvbW1vbg==.c3RyaW5nOnJhcml0eQ==.bnVtYmVyOjIz.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOmNyeXN0YWw=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbU55ZVhOMFlXdz0uYzNSeWFXNW5PbXB2YUhSdi5jM1J5YVc1bk9sZG9hWEpzSUVsemJHRnVaSE09.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tTnllWE4wWVd3PS5iblZ0WW1WeU9qazQ=.bnVsbA==.c3RyaW5nOkIyRg==.c3RyaW5nOldhbGtpbmc=.c3RyaW5nOm5vbmU=.c3RyaW5nOmNvbW1vbg==.c3RyaW5nOnJhcml0eQ==.bnVtYmVyOjI0.bnVtYmVyOjI2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOmNyeXN0YWw=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbU55ZVhOMFlXdz0uYzNSeWFXNW5PbXB2YUhSdi5jM1J5YVc1bk9sZG9hWEpzSUVsemJHRnVaSE09.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tTnllWE4wWVd3PS5iblZ0WW1WeU9qazQ=.bnVsbA==.c3RyaW5nOkIyRiBJbm5lciBDYXZl.c3RyaW5nOldhbGtpbmc=.c3RyaW5nOm5vbmU=.c3RyaW5nOmNvbW1vbg==.c3RyaW5nOnJhcml0eQ==.bnVtYmVyOjI1.bnVtYmVyOjI3.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOmNyeXN0YWw=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PbU55ZVhOMFlXdz0uYzNSeWFXNW5PbXRoYm5Sdi5jM1J5YVc1bk9sWnBZM1J2Y25rZ1VtOWhaQT09.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9tTnllWE4wWVd3PS5iblZ0WW1WeU9qYzE=.bnVsbA==.c3RyaW5nOjFG.c3RyaW5nOldhbGtpbmc=.c3RyaW5nOm5vbmU=.c3RyaW5nOmNvbW1vbg==.c3RyaW5nOnJhcml0eQ==.bnVtYmVyOjM0.bnVsbA==.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnN1bg==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk4xYmc9PS5jM1J5YVc1bk9tRnNiMnhoLmMzUnlhVzVuT2xKdmRYUmxJREUy.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTjFiZz09LmJuVnRZbVZ5T2pjeE9BPT0=.c3RyaW5nOkFzc2VtYmxlIHVzaW5nIFp5Z2FyZGUgQ3ViZSBhZnRlciBkZWZlYXRpbmcgRWxpdGUgRm91cg==.c3RyaW5nOk1haW4=.c3RyaW5nOkdpZnQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjUw.bnVsbA==.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnN1bg==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk4xYmc9PS5jM1J5YVc1bk9tRnNiMnhoLmMzUnlhVzVuT2xKdmRYUmxJREUy.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTjFiZz09LmJuVnRZbVZ5T2pjeE9BPT0=.c3RyaW5nOkFzc2VtYmxlIHVzaW5nIFp5Z2FyZGUgQ3ViZSBiZWZvcmUgZGVmZWF0aW5nIEVsaXRlIEZvdXI=.c3RyaW5nOk1haW4=.c3RyaW5nOkdpZnQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjMw.bnVsbA==.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnN1bg==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk4xYmc9PS5jM1J5YVc1bk9tRnNiMnhoLmMzUnlhVzVuT2xaaGMzUWdVRzl1YVNCRFlXNTViMjQ9.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTjFiZz09LmJuVnRZbVZ5T2pjME5RPT0=.bnVsbA==.c3RyaW5nOk91dHNpZGU=.c3RyaW5nOldhbGtpbmc=.c3RyaW5nOm5vbmU=.c3RyaW5nOjIw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjQx.bnVtYmVyOjQ0.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnN3b3Jk.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk4zYjNKay5jM1J5YVc1bk9tZGhiR0Z5LmMzUnlhVzVuT2toaGJXMWxjbXh2WTJ0bElFaHBiR3h6.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTjNiM0prLmJuVnRZbVZ5T2pRM09RPT0=.bnVsbA==.c3RyaW5nOkRlbiBG.c3RyaW5nOldpbGQgRGVu.c3RyaW5nOlJhcmUgcG9vbA==.c3RyaW5nOjI1.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOi01.bnVtYmVyOjA=.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnN3b3Jk.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk4zYjNKay5jM1J5YVc1bk9tZGhiR0Z5LmMzUnlhVzVuT2toaGJXMWxjbXh2WTJ0bElFaHBiR3h6.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTjNiM0prLmJuVnRZbVZ5T2pRM09RPT0=.bnVsbA==.c3RyaW5nOkRlbiBG.c3RyaW5nOldpbGQgRGVu.c3RyaW5nOlJhcmUgcG9vbA==.c3RyaW5nOjIw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOi00.bnVtYmVyOjA=.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnN3b3Jk.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk4zYjNKay5jM1J5YVc1bk9tZGhiR0Z5LmMzUnlhVzVuT2xKdmRYUmxJRFE9.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTjNiM0prLmJuVnRZbVZ5T2pjeE1BPT0=.bnVsbA==.c3RyaW5nOk1haW4=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOkFsbCBXZWF0aGVy.c3RyaW5nOjU=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE0.bnVtYmVyOjE2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnN3b3Jk.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk4zYjNKay5jM1J5YVc1bk9tZGhiR0Z5LmMzUnlhVzVuT2xOMGIyNTVJRmRwYkdSbGNtNWxjM009.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTjNiM0prLmJuVnRZbVZ5T2pFek1nPT0=.bnVsbA==.c3RyaW5nOkRlbiBB.c3RyaW5nOldpbGQgRGVu.c3RyaW5nOlJhcmUgcG9vbA==.c3RyaW5nOjUw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOi00.bnVtYmVyOjA=.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnN3b3Jk.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk4zYjNKay5jM1J5YVc1bk9tZGhiR0Z5LmMzUnlhVzVuT2xOMGIyNTVJRmRwYkdSbGNtNWxjM009.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTjNiM0prLmJuVnRZbVZ5T2pFek1nPT0=.bnVsbA==.c3RyaW5nOkRlbiBB.c3RyaW5nOldpbGQgRGVu.c3RyaW5nOlJhcmUgcG9vbA==.c3RyaW5nOjUw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOi0x.bnVtYmVyOjA=.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnN3b3Jk.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk4zYjNKay5jM1J5YVc1bk9tZGhiR0Z5LmMzUnlhVzVuT2xOMGIyNTVJRmRwYkdSbGNtNWxjM009.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTjNiM0prLmJuVnRZbVZ5T2pFek1nPT0=.bnVsbA==.c3RyaW5nOkRlbiBB.c3RyaW5nOldpbGQgRGVu.c3RyaW5nOlJhcmUgcG9vbA==.c3RyaW5nOjUw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOi0y.bnVtYmVyOjA=.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa05oYzNObGNtOTVZU0JNWVd0bA==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa05oYzNObGNtOTVZU0JNWVd0bA==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa05oYzNObGNtOTVZU0JNWVd0bA==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkZvcmVzdA==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa0Z6WVdSdklFUmxjMlZ5ZEE9PQ==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVDI1bEtRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVDI1bEtRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qYzBOUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjQ=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjM0.bnVtYmVyOjU2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVDI1bEtRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkZvcmVzdA==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVDI1bEtRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkdyYXNz.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVDI1bEtRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkhkdktRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkhkdktRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkZvcmVzdA==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkhkdktRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkdyYXNz.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkhkdktRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PazV2Y25Sb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PazV2Y25Sb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PazV2Y25Sb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qYzBOUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjQ=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjM0.bnVtYmVyOjU2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PazV2Y25Sb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qZzNOZz09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjQw.bnVtYmVyOjUw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PazV2Y25Sb0lGQnliM1pwYm1ObElDaEJjbVZoSUZSM2J5az0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PazV2Y25Sb0lGQnliM1pwYm1ObElDaEJjbVZoSUZSb2NtVmxLUT09.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQmhiR1JsWVc0Z1UyVmg=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkZvcmVzdA==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkdyYXNz.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVacGRtVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVacGRtVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVacGRtVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qYzBOUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjQ=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjM0.bnVtYmVyOjU2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVacGRtVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkdyYXNz.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVadmRYSXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVadmRYSXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVadmRYSXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qYzBOUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjQ=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjM0.bnVtYmVyOjU2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVadmRYSXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qZzBPUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjY=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjMw.bnVtYmVyOjQ5.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZOcGVDaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZOcGVDaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZOcGVDaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qYzBOUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjQ=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjM0.bnVtYmVyOjU2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZOcGVDaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qZzBPUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjY=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjMw.bnVtYmVyOjQ5.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZOcGVDaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qZzBPUT09.bnVsbA==.c3RyaW5nOkNhdmU=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjY=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjMw.bnVtYmVyOjQ5.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZOcGVDaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZSM2J5az0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZSM2J5az0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qYzBOUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjQ=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjM0.bnVtYmVyOjU2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZSM2J5az0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZSb2NtVmxLUT09.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbFJoWjNSeVpXVWdWR2hwWTJ0bGRBPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbFJoWjNSeVpXVWdWR2hwWTJ0bGRBPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbFJoWjNSeVpXVWdWR2hwWTJ0bGRBPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkZvcmVzdA==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbFJvWlNCUWIydkRxVzF2YmlCTVpXRm5kV1U9.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkdyYXNz.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbFJvWlNCUWIydkRxVzF2YmlCTVpXRm5kV1U9.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVDI1bEtRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVDI1bEtRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qYzBOUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjQ=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjM0.bnVtYmVyOjU2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkZvcmVzdA==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkdyYXNz.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkhkdktRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkhkdktRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkdyYXNz.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNjYXJsZXQ=.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5qWVhKc1pYUT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkhkdktRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTmpZWEpzWlhRPS5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNoaWVsZA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5vYVdWc1pBPT0uYzNSeWFXNW5PbWRoYkdGeS5jM1J5YVc1bk9rUjFjM1I1SUVKdmQydz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTm9hV1ZzWkE9PS5iblZ0WW1WeU9qVTU=.bnVsbA==.c3RyaW5nOkRlbiBH.c3RyaW5nOldpbGQgRGVu.c3RyaW5nOkNvbW1vbiBwb29s.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOi01.bnVtYmVyOjA=.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNoaWVsZA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5vYVdWc1pBPT0uYzNSeWFXNW5PbWRoYkdGeS5jM1J5YVc1bk9rZHBZVzUwSjNNZ1EyRnc=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTm9hV1ZzWkE9PS5iblZ0WW1WeU9qVTU=.bnVsbA==.c3RyaW5nOkRlbiBC.c3RyaW5nOldpbGQgRGVu.c3RyaW5nOkNvbW1vbiBwb29s.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOi01.bnVtYmVyOjA=.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNoaWVsZA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5vYVdWc1pBPT0uYzNSeWFXNW5PbWRoYkdGeS5jM1J5YVc1bk9rZHBZVzUwSjNNZ1UyVmhkQT09.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTm9hV1ZzWkE9PS5iblZ0WW1WeU9qSXdPQT09.bnVsbA==.c3RyaW5nOkRlbiBD.c3RyaW5nOldpbGQgRGVu.c3RyaW5nOkNvbW1vbiBwb29s.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOi01.bnVtYmVyOjA=.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNoaWVsZA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5vYVdWc1pBPT0uYzNSeWFXNW5PbWRoYkdGeS5jM1J5YVc1bk9raGhiVzFsY214dlkydGxJRWhwYkd4eg==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTm9hV1ZzWkE9PS5iblZ0WW1WeU9qSXdPQT09.bnVsbA==.c3RyaW5nOkRlbiBC.c3RyaW5nOldpbGQgRGVu.c3RyaW5nOkNvbW1vbiBwb29s.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOi01.bnVtYmVyOjA=.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNoaWVsZA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5vYVdWc1pBPT0uYzNSeWFXNW5PbWRoYkdGeS5jM1J5YVc1bk9raGhiVzFsY214dlkydGxJRWhwYkd4eg==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTm9hV1ZzWkE9PS5iblZ0WW1WeU9qUTNPUT09.bnVsbA==.c3RyaW5nOkRlbiBG.c3RyaW5nOldpbGQgRGVu.c3RyaW5nOlJhcmUgcG9vbA==.c3RyaW5nOjI1.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOi01.bnVtYmVyOjA=.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNoaWVsZA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5vYVdWc1pBPT0uYzNSeWFXNW5PbWRoYkdGeS5jM1J5YVc1bk9raGhiVzFsY214dlkydGxJRWhwYkd4eg==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTm9hV1ZzWkE9PS5iblZ0WW1WeU9qUTNPUT09.bnVsbA==.c3RyaW5nOkRlbiBG.c3RyaW5nOldpbGQgRGVu.c3RyaW5nOlJhcmUgcG9vbA==.c3RyaW5nOjIw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOi00.bnVtYmVyOjA=.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNoaWVsZA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5vYVdWc1pBPT0uYzNSeWFXNW5PbWRoYkdGeS5jM1J5YVc1bk9raGhiVzFsY214dlkydGxJRWhwYkd4eg==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTm9hV1ZzWkE9PS5iblZ0WW1WeU9qYzFPQT09.bnVsbA==.c3RyaW5nOkRlbiBE.c3RyaW5nOldpbGQgRGVu.c3RyaW5nOkNvbW1vbiBwb29s.c3RyaW5nOjIw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOi0z.bnVtYmVyOjA=.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNoaWVsZA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5vYVdWc1pBPT0uYzNSeWFXNW5PbWRoYkdGeS5jM1J5YVc1bk9reGhhMlVnYjJZZ1QzVjBjbUZuWlE9PQ==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTm9hV1ZzWkE9PS5iblZ0WW1WeU9qVTU=.bnVsbA==.c3RyaW5nOkRlbiBD.c3RyaW5nOldpbGQgRGVu.c3RyaW5nOkNvbW1vbiBwb29s.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOi01.bnVtYmVyOjA=.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNoaWVsZA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5vYVdWc1pBPT0uYzNSeWFXNW5PbWRoYkdGeS5jM1J5YVc1bk9sSnZkWFJsSURRPQ==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTm9hV1ZzWkE9PS5iblZ0WW1WeU9qY3hNQT09.bnVsbA==.c3RyaW5nOk1haW4=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOkFsbCBXZWF0aGVy.c3RyaW5nOjU=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE0.bnVtYmVyOjE2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNoaWVsZA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5vYVdWc1pBPT0uYzNSeWFXNW5PbWRoYkdGeS5jM1J5YVc1bk9sTjBiMjU1SUZkcGJHUmxjbTVsYzNNPQ==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTm9hV1ZzWkE9PS5iblZ0WW1WeU9qRXpNZz09.bnVsbA==.c3RyaW5nOkRlbiBB.c3RyaW5nOldpbGQgRGVu.c3RyaW5nOlJhcmUgcG9vbA==.c3RyaW5nOjUw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOi00.bnVtYmVyOjA=.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNoaWVsZA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5vYVdWc1pBPT0uYzNSeWFXNW5PbWRoYkdGeS5jM1J5YVc1bk9sTjBiMjU1SUZkcGJHUmxjbTVsYzNNPQ==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTm9hV1ZzWkE9PS5iblZ0WW1WeU9qRXpNZz09.bnVsbA==.c3RyaW5nOkRlbiBB.c3RyaW5nOldpbGQgRGVu.c3RyaW5nOlJhcmUgcG9vbA==.c3RyaW5nOjUw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOi0x.bnVtYmVyOjA=.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNoaWVsZA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5vYVdWc1pBPT0uYzNSeWFXNW5PbWRoYkdGeS5jM1J5YVc1bk9sTjBiMjU1SUZkcGJHUmxjbTVsYzNNPQ==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTm9hV1ZzWkE9PS5iblZ0WW1WeU9qRXpNZz09.bnVsbA==.c3RyaW5nOkRlbiBB.c3RyaW5nOldpbGQgRGVu.c3RyaW5nOlJhcmUgcG9vbA==.c3RyaW5nOjUw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOi0y.bnVtYmVyOjA=.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNoaWVsZA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5vYVdWc1pBPT0uYzNSeWFXNW5PbWRoYkdGeS5jM1J5YVc1bk9sTjBiMjU1SUZkcGJHUmxjbTVsYzNNPQ==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTm9hV1ZzWkE9PS5iblZ0WW1WeU9qSXdPQT09.bnVsbA==.c3RyaW5nOkRlbiBI.c3RyaW5nOldpbGQgRGVu.c3RyaW5nOkNvbW1vbiBwb29s.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOi01.bnVtYmVyOjA=.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNoaWVsZA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5vYVdWc1pBPT0uYzNSeWFXNW5PbWRoYkdGeS5jM1J5YVc1bk9sTjBiMjU1SUZkcGJHUmxjbTVsYzNNPQ==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTm9hV1ZzWkE9PS5iblZ0WW1WeU9qVTU=.bnVsbA==.c3RyaW5nOkRlbiBD.c3RyaW5nOldpbGQgRGVu.c3RyaW5nOkNvbW1vbiBwb29s.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOi01.bnVtYmVyOjA=.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnNoaWVsZA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5Pbk5vYVdWc1pBPT0uYzNSeWFXNW5PbWRoYkdGeS5jM1J5YVc1bk9sTjBiMjU1SUZkcGJHUmxjbTVsYzNNPQ==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uTm9hV1ZzWkE9PS5iblZ0WW1WeU9qYzFPQT09.bnVsbA==.c3RyaW5nOkRlbiBH.c3RyaW5nOldpbGQgRGVu.c3RyaW5nOkNvbW1vbiBwb29s.c3RyaW5nOjIw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOi0z.bnVtYmVyOjA=.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnVsdHJhTW9vbg==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblZzZEhKaFRXOXZiZz09LmMzUnlhVzVuT21Gc2IyeGguYzNSeWFXNW5PbFpoYzNRZ1VHOXVhU0JEWVc1NWIyND0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uVnNkSEpoVFc5dmJnPT0uYm5WdFltVnlPamMwTlE9PQ==.bnVsbA==.c3RyaW5nOk91dHNpZGU=.c3RyaW5nOldhbGtpbmc=.c3RyaW5nOm5vbmU=.c3RyaW5nOjIw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjQz.bnVtYmVyOjQ2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnVsdHJhU3Vu.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblZzZEhKaFUzVnUuYzNSeWFXNW5PbUZzYjJ4aC5jM1J5YVc1bk9sWmhjM1FnVUc5dWFTQkRZVzU1YjI0PQ==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uVnNkSEpoVTNWdS5iblZ0WW1WeU9qYzBOUT09.bnVsbA==.c3RyaW5nOk91dHNpZGU=.c3RyaW5nOldhbGtpbmc=.c3RyaW5nOm5vbmU=.c3RyaW5nOjIw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjQz.bnVtYmVyOjQ2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa05oYzNObGNtOTVZU0JNWVd0bA==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa05oYzNObGNtOTVZU0JNWVd0bA==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa05oYzNObGNtOTVZU0JNWVd0bA==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkZvcmVzdA==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa0Z6WVdSdklFUmxjMlZ5ZEE9PQ==.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVDI1bEtRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVDI1bEtRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qYzBOUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjQ=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjM0.bnVtYmVyOjU2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVDI1bEtRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkZvcmVzdA==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVDI1bEtRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkdyYXNz.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVDI1bEtRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkhkdktRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkhkdktRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkZvcmVzdA==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkhkdktRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkdyYXNz.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5Pa1ZoYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkhkdktRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PazV2Y25Sb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PazV2Y25Sb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PazV2Y25Sb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qYzBOUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjQ=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjM0.bnVtYmVyOjU2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PazV2Y25Sb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qZzNOZz09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjQw.bnVtYmVyOjUw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PazV2Y25Sb0lGQnliM1pwYm1ObElDaEJjbVZoSUZSM2J5az0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PazV2Y25Sb0lGQnliM1pwYm1ObElDaEJjbVZoSUZSb2NtVmxLUT09.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQmhiR1JsWVc0Z1UyVmg=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkZvcmVzdA==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkdyYXNz.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUU5dVpTaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVacGRtVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVacGRtVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVacGRtVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qYzBOUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjQ=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjM0.bnVtYmVyOjU2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVacGRtVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkdyYXNz.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVadmRYSXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVadmRYSXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVadmRYSXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qYzBOUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjQ=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjM0.bnVtYmVyOjU2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUVadmRYSXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qZzBPUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjY=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjMw.bnVtYmVyOjQ5.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZOcGVDaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZOcGVDaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZOcGVDaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qYzBOUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjQ=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjM0.bnVtYmVyOjU2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZOcGVDaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qZzBPUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjY=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjMw.bnVtYmVyOjQ5.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZOcGVDaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qZzBPUT09.bnVsbA==.c3RyaW5nOkNhdmU=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjY=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjMw.bnVtYmVyOjQ5.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZOcGVDaz0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZSM2J5az0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZSM2J5az0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qYzBOUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjQ=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjM0.bnVtYmVyOjU2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZSM2J5az0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbE52ZFhSb0lGQnliM1pwYm1ObElDaEJjbVZoSUZSb2NtVmxLUT09.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbFJoWjNSeVpXVWdWR2hwWTJ0bGRBPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbFJoWjNSeVpXVWdWR2hwWTJ0bGRBPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbFJoWjNSeVpXVWdWR2hwWTJ0bGRBPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkZvcmVzdA==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbFJvWlNCUWIydkRxVzF2YmlCTVpXRm5kV1U9.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkdyYXNz.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbFJvWlNCUWIydkRxVzF2YmlCTVpXRm5kV1U9.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVDI1bEtRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVDI1bEtRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qYzBOUT09.bnVsbA==.c3RyaW5nOk1vdW50YWlu.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjQ=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjM0.bnVtYmVyOjU2.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOkxha2U=.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkZvcmVzdA==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkdyYXNz.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkdoeVpXVXA=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkhkdktRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qVTFNQT09.bnVsbA==.c3RyaW5nOlJpdmVy.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjM2.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE1.bnVtYmVyOjQw.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkhkdktRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qa3hOZz09.bnVsbA==.c3RyaW5nOkdyYXNz.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjEw.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjE4.bnVtYmVyOjM1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "duplicate_stable_key",
+      "entity": "StoredLocationPokemon",
+      "key": "StoredLocationPokemon:c3RyaW5nOnZpb2xldA==.U3RvcmVkTG9jYXRpb246YzNSeWFXNW5PblpwYjJ4bGRBPT0uYzNSeWFXNW5PbkJoYkdSbFlRPT0uYzNSeWFXNW5PbGRsYzNRZ1VISnZkbWx1WTJVZ0tFRnlaV0VnVkhkdktRPT0=.U3RvcmVkUG9rZW1vbjpjM1J5YVc1bk9uWnBiMnhsZEE9PS5iblZ0WW1WeU9qa3pNUT09.bnVsbA==.c3RyaW5nOk5lYXIgVG93bg==.c3RyaW5nOldhbGtpbmcgLSBPdmVyd29ybGQ=.c3RyaW5nOm5vbmU=.c3RyaW5nOjE=.c3RyaW5nOnBlcmNlbnQ=.bnVtYmVyOjEy.bnVtYmVyOjI1.bnVsbA==",
+      "message": "Found 2 records with the same stable key",
+      "occurrences": 1,
+      "phase": "database",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "legacy_blank_header",
+      "entity": "ReviewedInput",
+      "key": "Research/Berries.tsv",
+      "message": "Pinned positional layout contains blank header columns accepted by the loader",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "legacy_duplicate_header",
+      "entity": "ReviewedInput",
+      "key": "Research/Berries.tsv",
+      "message": "Pinned layout contains duplicate header values accepted with last-column-wins lookup",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "warning"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Crawlers/Data/Abilities.json",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Crawlers/Data/BulbapediaItems.json",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Crawlers/Data/LearnsetBreeding.json",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Crawlers/Data/LearnsetLevel3.json",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Crawlers/Data/LearnsetMachines3.json",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Crawlers/Data/LearnsetTutoring3.json",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Crawlers/Data/MoveDescriptions.json",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Crawlers/Data/Moves.json",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Crawlers/Data/PokemonDBItems.json",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Crawlers/Data/PokemonLocations.json",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Crawlers/Data/PokemonWildDen.json",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/AbilitiesGeneration9.json",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/AbilityExternalLinks.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/Berries.tsv",
+      "message": "Declared policy: positionalTable",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/Evolutions.tsv",
+      "message": "Declared policy: unorderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/HMs/DPPt-Table 1.tsv",
+      "message": "Declared policy: uniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/HMs/FRLG-Table 1.tsv",
+      "message": "Declared policy: uniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/HMs/Gen 1-Table 1.tsv",
+      "message": "Declared policy: uniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/HMs/Gen 2-Table 1.tsv",
+      "message": "Declared policy: uniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/HMs/Gen 5-Table 1.tsv",
+      "message": "Declared policy: uniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/HMs/HGSS-Table 1.tsv",
+      "message": "Declared policy: uniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/HMs/ORAS-Table 1.tsv",
+      "message": "Declared policy: uniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/HMs/RSE-Table 1.tsv",
+      "message": "Declared policy: uniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/HMs/XY-Table 1.tsv",
+      "message": "Declared policy: uniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/ItemExternalLinksBulbapedia.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/ItemExternalLinksPokemonDB.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/LocationExternalLinks.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/LocationMaps.tsv",
+      "message": "Declared policy: unorderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/ManualPokemonLocations.json",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/MoveExternalLinks.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/MoveFormNameMappings.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokedexNumbers/Alola-Table 1.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokedexNumbers/Blueberry-Table 1.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokedexNumbers/CentralKalos-Table 1.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokedexNumbers/CoastalKalos-Table 1.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokedexNumbers/CrownTundra-Table 1.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokedexNumbers/Galar-Table 1.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokedexNumbers/Hisui-Table 1.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokedexNumbers/Hoenn-Table 1.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokedexNumbers/IsleOfArmor-Table 1.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokedexNumbers/Johto-Table 1.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokedexNumbers/Kanto-Table 1.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokedexNumbers/Kitakami-Table 1.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokedexNumbers/MountainKalos-Table 1.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokedexNumbers/National-Table 1.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokedexNumbers/NewHoenn-Table 1.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokedexNumbers/NewJohto-Table 1.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokedexNumbers/NewKanto-Table 1.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokedexNumbers/NewUnova-Table 1.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokedexNumbers/Paldea-Table 1.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokedexNumbers/PearlSinnoh-Table 1.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokedexNumbers/Sinnoh-Table 1.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokedexNumbers/UltraAlola-Table 1.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokedexNumbers/Unova-Table 1.tsv",
+      "message": "Declared policy: orderedMultiset",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/Pokemon.tsv",
+      "message": "Declared policy: uniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/PokemonForms.tsv",
+      "message": "Declared policy: compositeUniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "projected",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/TMs/BDSP-Table 1.tsv",
+      "message": "Declared policy: uniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/TMs/Gen 1-Table 1.tsv",
+      "message": "Declared policy: uniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/TMs/Gen 2-Table 1.tsv",
+      "message": "Declared policy: uniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/TMs/Gen 3-Table 1.tsv",
+      "message": "Declared policy: uniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/TMs/Gen 4-Table 1.tsv",
+      "message": "Declared policy: uniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/TMs/Gen 5-Table 1.tsv",
+      "message": "Declared policy: uniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/TMs/Gen 8-Table 1.tsv",
+      "message": "Declared policy: uniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/TMs/LGPLGE-Table 1.tsv",
+      "message": "Declared policy: uniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/TMs/ORAS-Table 1.tsv",
+      "message": "Declared policy: uniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/TMs/SMUSUM-Table 1.tsv",
+      "message": "Declared policy: uniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/TMs/SV-Table 1.tsv",
+      "message": "Declared policy: uniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/TMs/XY-Table 1.tsv",
+      "message": "Declared policy: uniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    },
+    {
+      "code": "row_identity_policy",
+      "entity": "ReviewedInput",
+      "key": "Research/TRs.tsv",
+      "message": "Declared policy: uniqueKey",
+      "occurrences": 1,
+      "phase": "preflight",
+      "scope": "outsideProjection",
+      "severity": "info"
+    }
+  ],
+  "originalAbilityLookup": [],
+  "phaseCounts": {
+    "database": 246,
+    "originalAbilityLookup": 0,
+    "preflight": 71
+  }
+}
