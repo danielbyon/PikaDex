@@ -1,6 +1,6 @@
 """Check relationship destinations in the retained schema-v2 capture.
 
-Run as a module from the repository root. The capture is read twice. The first
+Run this file directly from the repository root. The capture is read twice. The first
 pass indexes domain keys in a private SQLite file. The second resolves each
 relationship and checks the two membership lists on each form.
 """

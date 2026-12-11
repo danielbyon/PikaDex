@@ -209,7 +209,7 @@ membership, including National entries with a source-game machine. Run it on
 the retained capture to reproduce the separate audit receipt.
 
 ```sh
-python3 -m Scripts.DataPipeline.MoveReferenceBaseline.audit_destinations \
+python3 Scripts/DataPipeline/MoveReferenceBaseline/audit_destinations.py \
   --capture "$capture" --scratch "$scratch" --receipt "$scratch/destinations.json"
 ```
 
