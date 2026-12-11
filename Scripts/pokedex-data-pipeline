@@ -191,6 +191,13 @@ prepare_tools() {
 }
 
 if [[ "${COMMAND}" == "prepare-tools" ]]; then
+  if [[ "${2:-}" == "-skipMacroValidation" ]]; then
+    if [[ "${GITHUB_ACTIONS:-}" != "true" ]]; then
+      print -u2 "error: skipping macro validation requires hosted qualification"
+      return 2
+    fi
+    XCODE_OFFLINE_FLAGS+=(-skipMacroValidation)
+  fi
   prepare_tools
   exit 0
 fi

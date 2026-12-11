@@ -90,6 +90,12 @@ the pinned package versions before building. Xcode may fetch package sources
 that are not cached; database generation uses only the reviewed repository
 inputs. Developers can run `prepare-tools` to build the tools explicitly.
 
+On GitHub Actions, the CI verifier passes `-skipMacroValidation` to the three
+tool builds and to app and test builds, including test enumeration and
+execution through Xcode. This skips fingerprint validation for every macro in
+those commands. Local verification uses Xcode’s usual macro validation. The
+reviewed package lock and package-plugin validation still apply.
+
 `verify` runs source preflight, generation, and validation without installing
 the candidate. It does not require or inspect an existing bundled database:
 

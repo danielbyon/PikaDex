@@ -1082,6 +1082,8 @@ def resolve_simulator_descriptor(destination_text: str, inventory: dict) -> dict
 
 
 class VerificationRunner:
+    macro_validation_flags: tuple[str, ...] = ()
+
     def __init__(self) -> None:
         self.root_input = Path(
             os.environ.get("PIKADEX_RELEASE_BUILD_ROOT", str(REPOSITORY_ROOT / "build" / "release-verification"))
@@ -2148,7 +2150,7 @@ class VerificationRunner:
                 "PIKADEX_CRAWLERS_ROOT": str(self.crawler_root),
             }
         )
-        self._require_process([str(PIPELINE_RUNNER), "prepare-tools"], log, env)
+        self._require_process([str(PIPELINE_RUNNER), "prepare-tools", *self.macro_validation_flags], log, env)
         workspace_lock = PROJECT_PATH / "project.xcworkspace" / "xcshareddata" / "swiftpm" / "Package.resolved"
         if not workspace_lock.is_file() or sha256_file(workspace_lock) != self.initial_lock_sha:
             raise GateFailure("Xcode package lock is missing or differs from the pinned lock after provisioning", 2)
@@ -2461,6 +2463,7 @@ class VerificationRunner:
             "-destination",
             destination,
             *XCODE_OFFLINE_FLAGS,
+            *self.macro_validation_flags,
             "-derivedDataPath",
             str(self.derived_data),
             "-parallel-testing-enabled",

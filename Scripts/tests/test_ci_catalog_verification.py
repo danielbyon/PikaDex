@@ -45,6 +45,27 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.runner._write_manifest()
         self.runner._save_stage_state()
 
+    def test_macro_validation_flag_is_limited_to_hosted_ci_builds(self):
+        for runner_type, hosted, expected in (
+            (release_verification.VerificationRunner, "false", False),
+            (release_verification.VerificationRunner, "true", False),
+            (ci_verification.CICatalogVerificationRunner, "false", False),
+            (ci_verification.CICatalogVerificationRunner, "true", True),
+        ):
+            with self.subTest(runner=runner_type.__name__, hosted=hosted), patch.dict(os.environ, GITHUB_ACTIONS=hosted):
+                runner = runner_type()
+                for action in ("build", "build-for-testing", "test", "test-without-building"):
+                    args = runner._xcode_build_args("PokedexTests", "platform=iOS Simulator", action)
+                    self.assertEqual(args.count("-skipMacroValidation"), int(expected))
+                    self.assertNotIn("-skipPackagePluginValidation", args)
+                    self.assertTrue(set(release_verification.XCODE_OFFLINE_FLAGS).issubset(args))
+                with patch.object(runner, "_require_process", side_effect=RuntimeError("captured")) as process:
+                    with self.assertRaisesRegex(RuntimeError, "captured"):
+                        runner._package_provision(self.root / "log")
+                args = process.call_args.args[0]
+                self.assertEqual(args, [str(release_verification.PIPELINE_RUNNER), "prepare-tools"]
+                                 + (["-skipMacroValidation"] if expected else []))
+
     def test_workflow_identity_records_workflow_definition_revision(self):
         identity = self.runner._workflow_identity()
 

@@ -61,6 +61,8 @@ class CICatalogVerificationRunner(release.VerificationRunner):
 
     def __init__(self) -> None:
         super().__init__()
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            self.macro_validation_flags = ("-skipMacroValidation",)
         self.stage_state_path = self.evidence / "stage-state.json"
         self.cache_fingerprint: dict | None = None
         self.cache_restore: dict = {}
