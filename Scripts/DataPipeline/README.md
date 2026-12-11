@@ -90,6 +90,12 @@ the pinned package versions before building. Xcode may fetch package sources
 that are not cached; database generation uses only the reviewed repository
 inputs. Developers can run `prepare-tools` to build the tools explicitly.
 
+On GitHub Actions, the CI verifier passes `-skipMacroValidation` to the three
+tool builds and to app and test builds, including test enumeration and
+execution through Xcode. This skips fingerprint validation for every macro in
+those commands. Local verification uses Xcode’s usual macro validation. The
+reviewed package lock and package-plugin validation still apply.
+
 `verify` runs source preflight, generation, and validation without installing
 the candidate. It does not require or inspect an existing bundled database:
 
@@ -102,7 +108,7 @@ Scripts/pokedex-data-pipeline verify \
 crawlers, opens Numbers, updates manifest hashes, or repairs missing inputs.
 The pipeline, loader, and validator processes run with network access denied.
 
-Semantic comparison is optional and requires an explicit baseline:
+The standalone legacy `compare` command takes an explicit Core Data baseline. Scoped native qualification has a separate required comparison against the frozen semantic baseline.
 
 ```sh
 Scripts/pokedex-data-pipeline compare \
@@ -110,10 +116,11 @@ Scripts/pokedex-data-pipeline compare \
   --baseline /path/to/reviewed-baseline.sqlite
 ```
 
-Xcode checks that the generated resource exists, then copies `Pokedex.sqlite`
-into `PokedexCore`. Ordinary builds do not generate or download the database.
-CI's catalog stage provides the verified candidate to the app stage without
-installing it in the checkout.
+Before copying `Pokedex.sqlite` into `PokedexCore`, the Xcode build phase
+checks the legacy catalog metadata. Renaming `PokemonReference.sqlite` does
+not make it an app resource. Ordinary builds consume an existing catalog.
+CI passes the verified legacy candidate to the app stage without installing
+it in the checkout. [Build-phase checks](../check-generated-pokedex-database.sh)
 
 Exit codes are `0` for success, `2` for usage, prerequisite, manifest, path,
 checksum, reviewed-input preflight, or acquisition-policy failures, `3` for
@@ -121,8 +128,69 @@ generation or installation failures, `4` for validation failures, and `5`
 for semantic drift when an explicit baseline is supplied. Exit code `6` marks
 a rejected cached database candidate. Exit code `7` marks an infrastructure
 failure while checking a cache candidate or running a pipeline process. A
-signal-terminated process is reported as infrastructure failure; it cannot be
-mistaken for the candidate-rejection status.
+signal-terminated cache validation process is reported as infrastructure failure.
+The scoped `verify-pokemon-reference` command rejects an unsafe output with
+status `2`, reports a semantic or validation error with `5`, and propagates
+a positive nonzero status from its compiled tool.
+
+### Native Pokémon reference candidate
+
+The production artifact is still the complete Core Data `Pokedex.sqlite`. The
+SQLiteData candidate covers Pokémon, ordered forms, attributes and stats,
+National and game-specific Pokédex numbers, and abilities with their scoped
+relationships. Qualification of this partial file is pending in
+[#71](https://github.com/danielbyon/PikaDex/issues/71). It has no app or
+extension consumer, installation step or complete-catalog cache entry.
+[#72](https://github.com/danielbyon/PikaDex/issues/72) adds move-related
+families and evolutions. [#73](https://github.com/danielbyon/PikaDex/issues/73)
+owns complete-catalog qualification and coherent two-format publication.
+
+Local and hosted catalog verification both call this command from the checkout.
+`run_root` is the external build root supplied to that run. Its `work` directory
+must contain the pinned macOS tools, the reviewed crawler checkout and the
+accepted legacy candidate. The runner requires `NativePokemonVerification`
+to be absent when it starts. For a separate diagnostic, give `--output-dir`
+a new directory so the original output and any failure evidence survive.
+
+```sh
+W="${run_root:?Set run_root to the recorded release build root}/work"
+PIKADEX_PIPELINE_BUILD_ROOT="$W" PIKADEX_CRAWLERS_ROOT="$W/PikaDexCrawlers" \
+  Scripts/pokedex-data-pipeline verify-pokemon-reference \
+    --legacy-database "$W/PipelineOutput/candidate/Pokedex.sqlite" \
+    --baseline-manifest "$PWD/Scripts/DataPipeline/PokemonReferenceBaseline/projection-manifest.json" \
+    --output-dir "$W/NativePokemonVerification"
+```
+
+The wrapper denies network access. The tool prepares normalized inputs from
+the pinned sources, including after a freshly validated exact legacy cache hit.
+It checks the legacy file and the separately generated native file against the
+same frozen projection, reopens the native file read-only and exercises typed
+queries. A native failure stops the catalog gate on either path. A passing
+legacy check cannot authorize cache save or handoff to the app after that failure.
+
+A successful invocation produces `PokemonReference.sqlite` and
+`verification.json` under `work/NativePokemonVerification`. The canonical
+runner binds their hashes and the frozen manifest to the legacy candidate.
+When the command produces a safe report, the runner copies it to
+`evidence/reports/pokemon-reference/verification.json` before evaluating the
+exit status. A rejected output path can fail before a report exists. Keep the
+gate log, exit status and any partial report. Generated databases stay out of
+Git and the evidence upload.
+
+The full capture of the original loader's records, relationships and findings
+is retained outside the disposable verification workspace. Local and hosted
+runs, including fork pull requests, read the compact baseline from the checkout.
+The verifier checks the projection manifest's pinned digest and its companion
+files before comparing either candidate. It never rebuilds those expectations
+from the candidate. Use the full capture to investigate a difference. Changing
+an expectation requires a reviewed content decision. [Frozen projection manifest](PokemonReferenceBaseline/projection-manifest.json)
+
+Compare format and schema identity, semantic differences and exact file hashes
+separately. Reconcile finding identities, severities and counts, including a
+missing warning. Within the legacy catalog, check each form's three ability
+slots against the named relationships and ability index inventory. Compare
+stable ability names, slot roles and query results across formats. Reuse the
+baseline only where the reviewed inputs and scope still match. [Persistence engineering guide](../../docs/agents/persistence.md)
 
 ## 3. Automated phases
 
@@ -166,7 +234,8 @@ semantic attributes and relationships through domain keys rather than Core
 Data object IDs. The comparison excludes generated ability-index lookup caches
 because named relationships remain canonical. Shared baseline warnings pass;
 new errors, severity increases, and semantic differences appear in the report.
-Comparison is not required for generation or CI.
+The legacy `compare` command is optional. The scoped Pokémon baseline
+comparisons are required in canonical local and hosted verification.
 
 Preflight, validation, and semantic-comparison reports contain no runtime
 timestamps, UUIDs, current directories, or machine-specific paths. The
@@ -228,10 +297,14 @@ image sets require a separate redistribution review before they are committed.
 
 ## 6. Tool targets and legacy scheme
 
-`DatabaseLoader`, `DatabaseValidator`, `DatabasePipeline`, and the static
-`DatabasePipelineSupport` framework are tooling-only macOS targets.
-`DatabasePipelineTests` is the dedicated macOS test target. Shared support
-code has one source membership and is not duplicated into production targets.
+The static macOS `DatabasePipelineSupport` framework owns the native schema,
+`@Table` mappings and typed queries. It links the `SQLiteData` package product.
+`DatabaseLoader`, `DatabaseValidator`, `DatabasePipeline` and the
+`DatabasePipelineTests` XCTest bundle also link `SQLiteData` directly. The
+support-only configuration left `IssueReporting` symbols unresolved at final
+link. Each product can now resolve those references while the shared source
+stays in one target. The iOS app and extensions have no
+SQLiteData product link. [Xcode target configuration](../../Pokedex.xcodeproj/project.pbxproj)
 
 `DatabaseLoader/Config.txt` remains temporarily as legacy developer
 configuration. The shared `DatabaseLoader` scheme supplies explicit safe
@@ -240,7 +313,7 @@ command ignores the legacy file and always uses normalized manifest inputs.
 
 ## 7. Baseline characterization and follow-ups
 
-1. Current source data produces 246 duplicate snapshot-key warnings: one for
+1. The historical legacy run recorded 246 duplicate snapshot-key warnings: one for
    `StoredLocationMap` and 245 for `StoredLocationPokemon`. These warnings
    reflect repeated rows preserved by multiset inputs. The snapshot keys do
    not establish uniqueness, so the findings remain visible in validation
@@ -301,14 +374,15 @@ rollback directories until the restored database is confirmed.
 
 ## 9. Release verification
 
-Run release verification from a PikaDex checkout. The runner provisions the
-exact `PikaDexCrawlers` revision recorded in `crawler-source.json` and prepares
-packages from the checked-in lock file. Set the build root to a temporary path
-outside the checkout:
+Run uncached local verification from a PikaDex checkout. The runner provisions
+the crawler revision in `crawler-source.json` and the packages in the checked-in
+lock. Use a fresh external build root for every run. The runner clears its own
+`work` and `evidence` directories when it starts in an existing root.
 
 ```sh
-PIKADEX_RELEASE_BUILD_ROOT="$TMPDIR/pokedex-release-verification" \
-  Scripts/pokedex-release-verification
+scratch=$(cd "${TMPDIR:-/tmp}" && pwd -P) &&
+  run_root=$(mktemp -d "$scratch/pokedex-release-verification.XXXXXXXX") &&
+  PIKADEX_RELEASE_BUILD_ROOT="$run_root" Scripts/pokedex-release-verification
 ```
 
 The runner calls `verify` with
@@ -318,6 +392,11 @@ Catalog generation and validation run offline. Builds select the candidate at
 The runner leaves the checkout's generated database and SQLite sidecars
 unchanged. DerivedData is stored under
 `$PIKADEX_RELEASE_BUILD_ROOT/work/DerivedData`.
+
+Hosted CI first runs `python3 -m Scripts.run_python_regression_tests`. It then
+calls `python3 Scripts/ci_catalog_verification.py` with `prepare`, `catalog`,
+`app` and `finalize` in separate workflow steps. The `catalog` step owns both
+legacy selection and the scoped native check. [Simulator CI workflow](../../.github/workflows/ci.yml)
 
 The `DatabasePipelineTests` gate records Xcode's compiled test inventory, then
 uses `xcodebuild build-for-testing` with the `platform=macOS,arch=arm64`
@@ -340,9 +419,12 @@ the tracked Swift files in `DatabaseLoader/`, `DatabaseValidator/`,
 `Modules/PokedexCore/`, excluding tests and DocC documentation. It also hashes
 the complete `Pokedex.xcdatamodeld` bundle, including `.xccurrentversion`, the
 project configuration, the database tool schemes, generation and verification
-scripts, pipeline manifest, crawler pin, and canonical package lock. The
-manifest's reviewed-source and model identities and the pinned crawler revision
-are recorded in the fingerprint.
+scripts, pipeline manifest, crawler pin and canonical package lock. The key
+includes the native schema and mappings in the support target, the Python
+projection and verification code, and the files in `PokemonReferenceBaseline/`.
+The fingerprint records the reviewed-source and model identities and the
+pinned crawler revision. The cache payload still contains only the complete
+legacy database and its metadata. [Fingerprint inputs](../catalog_cache.py)
 
 The scalar inputs are the Python, Xcode, and Swift versions; macOS version and
 build; macOS SDK version and build; architecture; and
@@ -365,6 +447,8 @@ command overrides `PIKADEX_SKIP_GENERATED_DATABASE_CHECK=YES` and
 does not use the checkout commit, simulator identity, or complete resolved
 build-setting output. It excludes unrelated artwork, app-only resources, the
 UserData model, tests, and documentation.
+
+The cache behavior below applies to the complete legacy artifact. The scoped native candidate has its own verification step.
 
 GitHub Actions restores only the exact key; there are no fallback restore keys.
 The stable payload path is `build/ci-catalog-cache/payload`. A restored database

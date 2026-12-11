@@ -458,7 +458,7 @@ private enum StoreClientKey: DependencyKey {
 }
 
 extension DependencyValues {
-    @MainActor
+    /// The dependency carries the reference across isolation boundaries. Access to its client stays on the main actor.
     var storeClient: StoreClientReference {
         get { self[StoreClientKey.self] }
         set { self[StoreClientKey.self] = newValue }

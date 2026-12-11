@@ -20,7 +20,7 @@ else:
 
 
 STAGE_STATE_SCHEMA_VERSION = 2
-STAGE_HANDOFF_SCHEMA_VERSION = 2
+STAGE_HANDOFF_SCHEMA_VERSION = 3
 VERIFICATION_PURPOSE = "CI catalog verification"
 CATALOG_PREREQUISITE_GATES = (
     "preflight",
@@ -61,6 +61,8 @@ class CICatalogVerificationRunner(release.VerificationRunner):
 
     def __init__(self) -> None:
         super().__init__()
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            self.macro_validation_flags = ("-skipMacroValidation",)
         self.stage_state_path = self.evidence / "stage-state.json"
         self.cache_fingerprint: dict | None = None
         self.cache_restore: dict = {}
@@ -786,6 +788,24 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             output.write(json.dumps(self.cache_restore, sort_keys=True) + "\n")
 
     def _catalog_verify(self, log: Path) -> None:
+        self._select_legacy_catalog(log)
+        try:
+            self._verify_pokemon_reference(log)
+        except Exception:
+            self.cache_save_eligible = False
+            self.cache_decision["saveEligible"] = False
+            self.cache_decision["pokemonReference"] = {"status": "failed"}
+            self._write_cache_decision()
+            raise
+        self.cache_decision["pokemonReference"] = {"status": "passed"}
+        if self.cache_decision.get("generation", {}).get("status") != "not_run_exact_cache_hit":
+            self._prepare_cache_save()
+        self.cache_decision["saveEligible"] = self.cache_save_eligible
+        self.provenance["catalogCache"] = self.cache_decision
+        release.atomic_json(self.evidence / "provenance.json", self.provenance)
+        self._write_cache_decision()
+
+    def _select_legacy_catalog(self, log: Path) -> None:
         if self.cache_fingerprint is None:
             raise release.GateFailure("Catalog fingerprint is missing before cache restore", 2, "incomplete")
         self._capture_cache_restore(log)
@@ -797,7 +817,6 @@ class CICatalogVerificationRunner(release.VerificationRunner):
         if restore.get("accepted"):
             self._validate_exact_cache_candidate(log)
             if self.cache_decision.get("candidateValidation", {}).get("status") == "passed":
-                self._write_cache_decision()
                 return
             exact_key_observed = True
 
@@ -811,13 +830,20 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                     "status": "unavailable",
                     "reason": str(error),
                 }
-        super()._catalog_verify(log)
+        super()._select_legacy_catalog(log)
         self.cache_decision["generation"] = {
             "status": "passed",
             "candidateSha256": self.provenance["candidateDatabase"]["sha256"],
             "candidateBytes": self.provenance["candidateDatabase"]["bytes"],
         }
 
+    def _prepare_cache_save(self) -> None:
+        restore = self.cache_restore
+        cache_usable = self.cache_fingerprint.get("cacheUsable", True)
+        exact_key_observed = (
+            restore.get("accepted") or restore.get("cacheHit") == "true"
+            or restore.get("matchedKey") == restore.get("expectedKey")
+        )
         if restore.get("forced"):
             self.cache_decision["savePreparation"] = {"status": "bypassed"}
         elif not cache_usable:
@@ -852,6 +878,8 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                     generation,
                     repository_root=release.REPOSITORY_ROOT,
                     source_root=self.work,
+                    expected_sha256=self.provenance["candidateDatabase"]["sha256"],
+                    expected_bytes=self.provenance["candidateDatabase"]["bytes"],
                 )
                 self.cache_decision["savePreparation"] = {
                     "status": "ready",
@@ -865,10 +893,8 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                     "reason": f"{type(error).__name__}: {error}",
                 }
                 self.cache_save_eligible = False
-        self.cache_decision["saveEligible"] = self.cache_save_eligible
-        self.provenance["catalogCache"] = self.cache_decision
-        release.atomic_json(self.evidence / "provenance.json", self.provenance)
-        self._write_cache_decision()
+                if isinstance(error, catalog_cache.CacheCandidateRejected):
+                    self._require_validated_candidate_hash()
 
     def _retain_rejected_candidate_reports(self, reason: str) -> str:
         evidence_reports = self.evidence / "reports"
@@ -1306,6 +1332,7 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             },
             "sourceDatabaseBefore": self.source_database_snapshot,
             "sourceDatabaseAtHandoff": source_at_handoff,
+            "pokemonReference": self._bound_reference(candidate_hash),
             "packageLock": {
                 "canonicalSha256Before": self.initial_lock_sha,
                 "canonicalSha256AtHandoff": canonical_lock_sha,
@@ -1427,6 +1454,8 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             or current_candidate.get("fileIdentity") != expected_file_identity
         ):
             raise release.GateFailure("Candidate database no longer matches the stage handoff", 2, "candidate_binding")
+        if handoff.get("pokemonReference") != self._bound_reference(actual_hash):
+            raise release.GateFailure("Pokémon reference artifacts differ from the stage handoff", 2, "candidate_binding")
         self.stage_handoff = handoff
         with log.open("a", encoding="utf-8") as output:
             output.write("run, source, inputs, package locks, simulator, suites, fingerprint, and candidate matched the catalog handoff\n")

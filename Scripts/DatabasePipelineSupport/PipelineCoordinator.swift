@@ -1,3 +1,4 @@
+import CoreData
 import Foundation
 import Darwin
 import CryptoKit
@@ -742,6 +743,7 @@ enum DatabaseInstaller {
         try SQLiteDatabase.verifyIntegrity(at: candidate)
         try SQLiteFileAccess.requireClosed(at: candidate)
 
+        let validatedDigest = try PipelineIO.sha256(of: candidate)
         let parent = resourceDirectory.deletingLastPathComponent()
         try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
         guard try itemType(at: parent) == S_IFDIR else {
@@ -775,10 +777,12 @@ enum DatabaseInstaller {
             let stagedDatabase = stagingDirectory.appendingPathComponent("Pokedex.sqlite")
             try fileManager.copyItem(at: candidate, to: stagedDatabase)
             try requireSelfContained(stagedDatabase)
-            guard try PipelineIO.sha256(of: stagedDatabase) == PipelineIO.sha256(of: candidate) else {
+            guard try PipelineIO.sha256(of: stagedDatabase) == validatedDigest else {
                 throw PipelineError.generation("Staged SQLite candidate hash differs from the validated candidate")
             }
             try SQLiteDatabase.verifyIntegrity(at: stagedDatabase)
+            try requireLegacyCatalog(at: stagedDatabase)
+            try requireSelfContained(stagedDatabase)
             try synchronize(stagedDatabase)
             try synchronize(stagingDirectory)
 
@@ -801,7 +805,7 @@ enum DatabaseInstaller {
             let installedDatabase = resourceDirectory.appendingPathComponent("Pokedex.sqlite")
             try requireSelfContained(installedDatabase)
             try SQLiteDatabase.verifyIntegrity(at: installedDatabase)
-            guard try PipelineIO.sha256(of: installedDatabase) == PipelineIO.sha256(of: candidate) else {
+            guard try PipelineIO.sha256(of: installedDatabase) == validatedDigest else {
                 throw PipelineError.generation("Installed SQLite database does not match the validated candidate")
             }
             try synchronize(installedDatabase)
@@ -827,6 +831,19 @@ enum DatabaseInstaller {
                 try? fileManager.removeItem(at: stagingDirectory)
             }
             throw PipelineError.generation("SQLite installation failed; previous database resources were restored: \(error.localizedDescription)")
+        }
+    }
+
+    private static func requireLegacyCatalog(at url: URL) throws {
+        guard let modelURL = Bundle.pokedexCore.url(forResource: "Pokedex", withExtension: "momd"),
+              let model = NSManagedObjectModel(contentsOf: modelURL) else {
+            throw PipelineError.missingPrerequisite("Compiled Pokedex Core Data model is unavailable")
+        }
+        let metadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(
+            ofType: NSSQLiteStoreType, at: url, options: [NSReadOnlyPersistentStoreOption: true]
+        )
+        guard model.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata) else {
+            throw PipelineError.validation("Only a store compatible with the complete Pokedex catalog model can be installed")
         }
     }
 

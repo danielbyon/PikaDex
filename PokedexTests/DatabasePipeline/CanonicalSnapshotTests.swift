@@ -302,6 +302,181 @@ final class CanonicalSnapshotTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testStaleAbilityCacheChangesProductionLookupButPreservesSemanticDigest() throws {
+        let url = try makeAbilityCatalog()
+        let (before, originalIssues) = try CanonicalSnapshotBuilder.build(databaseURL: url)
+        XCTAssertTrue(originalIssues.isEmpty, "\(originalIssues)")
+        let formKey = try XCTUnwrap(before.entities.first { $0.name == "StoredPokemonForm" }?.records.first {
+            $0.attributes.contains(.init(name: "z_game", value: "string:\(Game.sword.rawValue)"))
+        }?.key)
+
+        try withAbilityStore(url) { context in
+            XCTAssertEqual(try matchingForms("A", in: context), ["Example"])
+            XCTAssertEqual(try matchingForms("B", in: context), [])
+            try swordForm(in: context).i_primaryAbilityIndex = 7
+            try context.save()
+        }
+        try withAbilityStore(url) { context in
+            XCTAssertEqual(try matchingForms("A", in: context), [])
+            XCTAssertEqual(try matchingForms("B", in: context), ["Example"])
+        }
+        let (after, issues) = try CanonicalSnapshotBuilder.buildCacheCandidate(databaseURL: url)
+        XCTAssertEqual(before.entities, after.entities)
+        XCTAssertEqual(try before.digest(), try after.digest())
+        XCTAssertEqual(issues, [.init(code: "invalid_ability_slot_index", entity: "StoredPokemonForm",
+            key: formKey, message: "primary slot expected unique index number:0 for A, observed 7")])
+        XCTAssertFalse(try DatabaseValidationReport(databaseRole: "candidate", snapshot: after, issues: issues).passed)
+    }
+
+    @MainActor
+    func testAbsentAndPresentAbilitySlotsRequireTheirOwnIndices() throws {
+        let url = try makeAbilityCatalog()
+        try withAbilityStore(url) { context in
+            let form = try swordForm(in: context)
+            form.i_primaryAbilityIndex = -1
+            form.i_hiddenAbilityIndex = 0
+            try context.save()
+        }
+        let (_, issues) = try CanonicalSnapshotBuilder.build(databaseURL: url)
+        XCTAssertEqual(issues.map(\.message), [
+            "hidden slot expected -1 for an absent ability, observed 0",
+            "primary slot expected unique index number:0 for A, observed -1"
+        ])
+    }
+
+    @MainActor
+    func testUnreferencedAbilitiesMustHaveUniqueNonnegativeIndices() throws {
+        let url = try makeAbilityCatalog()
+        try withAbilityStore(url) { context in
+            try ability("C", in: context).index = 7
+            try ability("D", in: context).index = -2
+            try context.save()
+        }
+        let (snapshot, issues) = try CanonicalSnapshotBuilder.build(databaseURL: url)
+        let records = try XCTUnwrap(snapshot.entities.first { $0.name == "StoredAbility" }).records
+        for name in ["B", "C", "D"] {
+            let key = try XCTUnwrap(records.first { $0.attributes.contains(.init(name: "z_name", value: "string:\(name)")) }).key
+            let issue = try XCTUnwrap(issues.first { $0.key == key })
+            XCTAssertEqual(issue.code, name == "D" ? "invalid_ability_index" : "duplicate_ability_index")
+            XCTAssertEqual(issue.severity, .error)
+        }
+        XCTAssertEqual(issues.count, 3)
+    }
+
+    @MainActor
+    func testConsistentPermutationPassesAndSwappingOnlySlotCachesFails() throws {
+        let url = try makeAbilityCatalog()
+        try withAbilityStore(url) { context in
+            let form = try swordForm(in: context)
+            form.secondaryAbility = try ability("B", in: context)
+            form.hiddenAbility = form.primaryAbility
+            try context.save()
+            // A occupies two slots, but the production fetch returns the form once.
+            XCTAssertEqual(try matchingForms("A", in: context), ["Example"])
+        }
+        let (original, originalIssues) = try CanonicalSnapshotBuilder.build(databaseURL: url)
+        XCTAssertTrue(originalIssues.isEmpty)
+        try withAbilityStore(url) { context in
+            let form = try swordForm(in: context)
+            try ability("A", in: context).index = 7
+            try ability("B", in: context).index = 0
+            form.i_primaryAbilityIndex = 7
+            form.i_secondaryAbilityIndex = 0
+            form.i_hiddenAbilityIndex = 7
+            try context.save()
+        }
+        let (permuted, permutedIssues) = try CanonicalSnapshotBuilder.build(databaseURL: url)
+        XCTAssertEqual(original, permuted)
+        XCTAssertTrue(permutedIssues.isEmpty, "\(permutedIssues)")
+        try withAbilityStore(url) { context in
+            let form = try swordForm(in: context)
+            form.i_primaryAbilityIndex = 0
+            form.i_secondaryAbilityIndex = 7
+            try context.save()
+            for name in ["A", "B"] {
+                XCTAssertEqual(try matchingForms(name, in: context), ["Example"])
+            }
+        }
+        let (swapped, issues) = try CanonicalSnapshotBuilder.build(databaseURL: url)
+        XCTAssertEqual(swapped, original)
+        XCTAssertEqual(issues.map(\.message), [
+            "primary slot expected unique index number:7 for A, observed 0",
+            "secondary slot expected unique index number:0 for B, observed 7"
+        ])
+    }
+
+    /// A minimal catalog with every required dataset. Only Sword has an ability relationship.
+    @MainActor
+    private func makeAbilityCatalog() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("catalog.sqlite")
+        try withAbilityStore(url) { context in
+            func insert(_ entity: String) -> NSManagedObject {
+                NSEntityDescription.insertNewObject(forEntityName: entity, into: context)
+            }
+            for (name, index) in [("A", 0), ("B", 7), ("C", 8), ("D", 9)] {
+                let ability = try XCTUnwrap(insert("StoredAbility") as? StoredAbility)
+                ability.name = name
+                ability.index = index
+                ability.z_generationIntroduced = 3
+                ability.z_bulbapediaURL = "https://example.org/ability"
+                ability.z_pokemonDBURL = "https://example.org/ability"
+            }
+            for game in Game.allDatasets {
+                for entity in ["StoredItem", "StoredMove", "StoredPokemon"] {
+                    let object = insert(entity)
+                    object.setValue("example", forKey: "z_canonicalName")
+                    object.setValue(game.rawValue, forKey: "z_game")
+                    object.setValue(game.databaseIndex, forKey: "i_gameIndex")
+                    if let pokemon = object as? StoredPokemon {
+                        let form = try XCTUnwrap(insert("StoredPokemonForm") as? StoredPokemonForm)
+                        form.game = game
+                        form.name = "Example"
+                        form.z_pokemon = pokemon
+                        form.z_baseStats = try XCTUnwrap(insert("StoredStats") as? StoredStats)
+                        form.z_evYield = try XCTUnwrap(insert("StoredStats") as? StoredStats)
+                        if game == .sword { form.primaryAbility = try ability("A", in: context) }
+                    }
+                }
+            }
+            try context.save()
+        }
+        return url
+    }
+
+    @MainActor
+    private func withAbilityStore(_ url: URL, body: (NSManagedObjectContext) throws -> Void) throws {
+        let modelURL = try XCTUnwrap(Bundle.pokedexCore.url(forResource: "Pokedex", withExtension: "momd"))
+        let model = try XCTUnwrap(NSManagedObjectModel(contentsOf: modelURL))
+        let coordinator = NSPersistentStoreCoordinator(managedObjectModel: model)
+        let store = try coordinator.addPersistentStore(ofType: NSSQLiteStoreType, configurationName: nil, at: url,
+                                                       options: [NSSQLitePragmasOption: ["journal_mode": "DELETE"]])
+        let context = NSManagedObjectContext(concurrencyType: .mainQueueConcurrencyType)
+        context.persistentStoreCoordinator = coordinator
+        try body(context)
+        try coordinator.remove(store)
+    }
+
+    private func ability(_ name: String, in context: NSManagedObjectContext) throws -> StoredAbility {
+        let request = AbilityFilter(game: .sword, query: .exact(name)).makeFetchRequest()
+        return try XCTUnwrap(context.fetch(request).first)
+    }
+
+    private func swordForm(in context: NSManagedObjectContext) throws -> StoredPokemonForm {
+        let request: NSFetchRequest<StoredPokemonForm> = StoredPokemonForm.fetchRequest()
+        request.predicate = NSPredicate(format: "z_game == %@", Game.sword.rawValue)
+        return try XCTUnwrap(context.fetch(request).first)
+    }
+
+    private func matchingForms(_ name: String, in context: NSManagedObjectContext) throws -> [String] {
+        let value = Ability(result: try ability(name, in: context))
+        let request = AbilityPokemonFormFilter(ability: value, game: .sword).makeFetchRequest()
+        return try context.fetch(request).map(\.name)
+    }
+
     func testDuplicateDetectionUsesExplicitStableKeys() {
         let record = CanonicalDatabaseSnapshot.Record(key: "same", attributes: [], relationships: [])
         let issues = CanonicalSnapshotBuilder.duplicateStableKeyIssues(

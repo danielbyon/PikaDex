@@ -650,6 +650,8 @@ public enum CanonicalSnapshotBuilder {
         var entities = [CanonicalDatabaseSnapshot.Entity]()
         var keyCache = [NSManagedObjectID: String]()
 
+        // Entity names are sorted, so the complete ability index is available before forms.
+        var abilitiesByIndex = [Int16: [NSManagedObjectID]]()
         for entity in model.entities.compactMap({ $0.name }).sorted() {
             guard stableKeyComponents[entity] != nil else {
                 issues.append(.init(
@@ -672,9 +674,33 @@ public enum CanonicalSnapshotBuilder {
                 throw PipelineError.validation("Failed to fetch \(entity): \(error.localizedDescription)")
             }
 
+            if entity == "StoredAbility" {
+                for ability in objects {
+                    // The model permits NULL even though its generated scalar accessor returns Int16.
+                    guard let number = ability.primitiveValue(forKey: "z_index") as? NSNumber,
+                          let index = Int16(exactly: number.int64Value), index >= 0 else {
+                        issues.append(.init(code: "invalid_ability_index", entity: entity,
+                            key: stableKey(for: ability, cache: &keyCache),
+                            message: "Expected a nonnegative Int16 index, observed \(scalar(ability.primitiveValue(forKey: "z_index")))"))
+                        continue
+                    }
+                    abilitiesByIndex[index, default: []].append(ability.objectID)
+                }
+                for (index, ids) in abilitiesByIndex where ids.count > 1 {
+                    for id in ids {
+                        issues.append(.init(code: "duplicate_ability_index", entity: entity,
+                            key: stableKey(for: context.object(with: id), cache: &keyCache),
+                            message: "Expected a unique ability index, observed \(ids.count) abilities at index \(index)"))
+                    }
+                }
+            }
+
             var records = [CanonicalDatabaseSnapshot.Record]()
             for object in objects {
                 let key = stableKey(for: object, cache: &keyCache)
+                if let form = object as? StoredPokemonForm {
+                    issues.append(contentsOf: abilitySlotIssues(form, key: key, abilitiesByIndex: abilitiesByIndex))
+                }
                 let excludedAttributes = excludedDerivedAttributes[entity, default: []]
                 let attributes = object.entity.attributesByName.keys
                     .filter { !excludedAttributes.contains($0) }
@@ -715,6 +741,30 @@ public enum CanonicalSnapshotBuilder {
             entities: entities.sorted(by: { $0.name < $1.name })
         )
         return (snapshot, issues.sorted())
+    }
+
+    /// The production reverse lookup uses these three scalar caches. The snapshot compares
+    /// the named relationships, so a stale cache needs a separate format-specific error.
+    private static func abilitySlotIssues(
+        _ form: StoredPokemonForm, key: String, abilitiesByIndex: [Int16: [NSManagedObjectID]]
+    ) -> [ValidationIssue] {
+        let slots: [(String, StoredAbility?, Int16)] = [
+            ("primary", form.z_primaryAbility, form.i_primaryAbilityIndex),
+            ("secondary", form.z_secondaryAbility, form.i_secondaryAbilityIndex),
+            ("hidden", form.z_hiddenAbility, form.i_hiddenAbilityIndex)
+        ]
+        return slots.compactMap { role, target, observed in
+            let expected: String
+            if let target {
+                if let ids = abilitiesByIndex[observed], ids.count == 1, ids.first == target.objectID { return nil }
+                expected = "unique index \(scalar(target.primitiveValue(forKey: "z_index"))) for \(target.z_name ?? "<unnamed>")"
+            } else {
+                if observed == -1 { return nil }
+                expected = "-1 for an absent ability"
+            }
+            return .init(code: "invalid_ability_slot_index", entity: "StoredPokemonForm", key: key,
+                         message: "\(role) slot expected \(expected), observed \(observed)")
+        }
     }
 
     static func cacheCandidateFailure(_ error: Error, operation: String) -> PipelineError {

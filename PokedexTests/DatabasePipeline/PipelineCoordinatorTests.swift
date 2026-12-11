@@ -1,4 +1,6 @@
 @testable import DatabasePipelineSupport
+import CoreData
+import PokedexCore
 import SQLite3
 import XCTest
 
@@ -112,7 +114,7 @@ final class PipelineCoordinatorTests: XCTestCase {
         ProcessRunner(statuses: statuses) { executable, arguments, _, _ in
             if executable.lastPathComponent == "DatabaseLoader" {
                 let candidatePath = try XCTUnwrap(Self.value(after: "--output-database", in: arguments))
-                try Self.createSQLiteDatabase(at: URL(fileURLWithPath: candidatePath))
+                try Self.createCatalogStore(at: URL(fileURLWithPath: candidatePath))
             } else if executable.lastPathComponent == "DatabaseValidator" {
                 let reportPath = try XCTUnwrap(Self.value(after: "--report", in: arguments))
                 let summaryPath = try XCTUnwrap(Self.value(after: "--summary", in: arguments))
@@ -147,7 +149,30 @@ final class PipelineCoordinatorTests: XCTestCase {
         return arguments[index + 1]
     }
 
-    private static func createSQLiteDatabase(at url: URL) throws {
+    private static func createCatalogStore(at url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let modelURL = try XCTUnwrap(Bundle.pokedexCore.url(forResource: "Pokedex", withExtension: "momd"))
+        let model = try XCTUnwrap(NSManagedObjectModel(contentsOf: modelURL))
+        let coordinator = NSPersistentStoreCoordinator(managedObjectModel: model)
+        let store = try coordinator.addPersistentStore(
+            ofType: NSSQLiteStoreType, configurationName: nil, at: url,
+            options: [NSSQLitePragmasOption: ["journal_mode": "DELETE"]]
+        )
+        let context = NSManagedObjectContext(concurrencyType: .privateQueueConcurrencyType)
+        context.persistentStoreCoordinator = coordinator
+        try context.performAndWait {
+            let ability = NSEntityDescription.insertNewObject(forEntityName: "StoredAbility", into: context)
+            ability.setValue("fixture", forKey: "z_canonicalName")
+            try context.save()
+            context.reset()
+        }
+        try coordinator.remove(store)
+    }
+
+    private static func createSQLiteDatabase(
+        at url: URL,
+        sql: String = "CREATE TABLE sample (value TEXT); INSERT INTO sample VALUES ('candidate');"
+    ) throws {
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
             withIntermediateDirectories: true
@@ -169,7 +194,7 @@ final class PipelineCoordinatorTests: XCTestCase {
         defer { sqlite3_close_v2(database) }
         let sqlStatus = sqlite3_exec(
             database,
-            "CREATE TABLE sample (value TEXT); INSERT INTO sample VALUES ('candidate');",
+            sql,
             nil,
             nil,
             nil
@@ -502,7 +527,7 @@ final class PipelineCoordinatorTests: XCTestCase {
         let runner = ProcessRunner(statuses: [0, 0]) { executable, arguments, _, _ in
             if executable.lastPathComponent == "DatabaseLoader" {
                 let candidatePath = try XCTUnwrap(Self.value(after: "--output-database", in: arguments))
-                try Self.createSQLiteDatabase(at: URL(fileURLWithPath: candidatePath))
+                try Self.createCatalogStore(at: URL(fileURLWithPath: candidatePath))
             } else {
                 XCTAssertEqual(try Data(contentsOf: database), originalDatabase)
                 XCTAssertEqual(try Data(contentsOf: wal), originalWAL)
@@ -610,6 +635,23 @@ final class PipelineCoordinatorTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: shm), originalSHM)
     }
 
+    func testInstallerRejectsScopedCatalogRenamedPokedexAndPreservesExistingStore() throws {
+        let resource = root.appendingPathComponent("Modules/PokedexCore/Resources/Database")
+        let installed = resource.appendingPathComponent("Pokedex.sqlite")
+        try Self.createCatalogStore(at: installed)
+        let original = try Data(contentsOf: installed)
+        let candidate = root.appendingPathComponent("native/Pokedex.sqlite")
+        try Self.createSQLiteDatabase(at: candidate, sql: """
+            CREATE TABLE catalogMetadata(format TEXT, version INTEGER, scope TEXT);
+            INSERT INTO catalogMetadata VALUES ('PokemonReference', 1, 'dataset,pokemon,formsAndStats,pokedexNumbers,abilities');
+            """)
+        let scoped = try Data(contentsOf: candidate)
+        XCTAssertThrowsError(try DatabaseInstaller.install(candidate: candidate, resourceDirectory: resource))
+        XCTAssertEqual(try Data(contentsOf: installed), original)
+        XCTAssertEqual(try Data(contentsOf: candidate), scoped)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: resource.path), ["Pokedex.sqlite"])
+    }
+
     func testDatabaseInstallerRollsBackAfterInterruptionFollowingExchange() throws {
         let resourceDirectory = root.appendingPathComponent("Modules/PokedexCore/Resources/Database")
         try FileManager.default.createDirectory(at: resourceDirectory, withIntermediateDirectories: true)
@@ -623,13 +665,18 @@ final class PipelineCoordinatorTests: XCTestCase {
         let originalWAL = try Data(contentsOf: wal)
         let originalSHM = try Data(contentsOf: shm)
         let candidate = root.appendingPathComponent("candidate/Pokedex.sqlite")
-        try Self.createSQLiteDatabase(at: candidate)
+        try Self.createCatalogStore(at: candidate)
 
+        var reachedExchange = false
         XCTAssertThrowsError(try DatabaseInstaller.install(
             candidate: candidate,
             resourceDirectory: resourceDirectory,
-            afterExchange: { _ in throw PipelineError.generation("simulated interruption") }
+            afterExchange: { _ in
+                reachedExchange = true
+                throw PipelineError.generation("simulated interruption")
+            }
         ))
+        XCTAssertTrue(reachedExchange)
         XCTAssertEqual(try Data(contentsOf: database), originalDatabase)
         XCTAssertEqual(try Data(contentsOf: wal), originalWAL)
         XCTAssertEqual(try Data(contentsOf: shm), originalSHM)

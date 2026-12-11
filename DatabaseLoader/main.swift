@@ -20,7 +20,6 @@ private final class LoaderState {
 
     var allPokemon: [Int: [Game: StoredPokemon]] = [:]
     var allPokemonByName: [String: [Game: StoredPokemon]] = [:]
-    var pokemonNameIndices: [String: Int] = [:]
     var allAbilities: [String: StoredAbility] = [:]
     var allItems: [String: [Game: StoredItem]] = [:]
     var allMoves: [String: [Game: StoredMove]] = [:]
@@ -28,9 +27,6 @@ private final class LoaderState {
     var allHMs: [Game: [Int: StoredMachine]] = [:]
     var allTRs: [Game: [Int: StoredMachine]] = [:]
     var allLocations: [Game: [String: StoredLocation]] = [:]
-    var abilityIndex = 0
-    var allPokedexNumbers: [Int: [Game: StoredPokedexNumbers]] = [:]
-    var pokemonFormDebugKeys: Set<String> = []
     var levelLearnsetEntries: [String: StoredLearnsetEntry] = [:]
     var breedingLearnsetEntries: [StoredLearnsetEntry] = []
     var locationCaptureMethods: Set<CaptureMethod> = []
@@ -99,9 +95,11 @@ private final class LoaderState {
 
 let loaderOptions: DatabaseLoaderOptions
 let loader: Helper
+let referenceInputs: CatalogReferenceInputs
 do {
     loaderOptions = try DatabaseLoaderOptions.parse(Array(CommandLine.arguments.dropFirst()))
     loader = Helper(options: loaderOptions)
+    referenceInputs = try CatalogReferenceInputs(loader: loader)
 } catch let error as PipelineError {
     FileHandle.standardError.write(Data("error: \(error.description)\n".utf8))
     exit(error.exitCode)
@@ -118,53 +116,19 @@ print()
 
 // MARK: - Abilities
 print("--- Abilities ---")
-let abilitiesExternalLinksDict = loader.loadExternalLinksTSV(from: "Research/AbilityExternalLinks.tsv")
-
-func abilityDescriptionKeyCandidates(for game: Game) -> [String] {
-    var candidates = [game]
-    if game == .omegaRuby {
-        candidates.append(.ruby)
-    } else if game == .alphaSapphire {
-        candidates.append(.sapphire)
-    }
-
-    let keys = candidates.map(Game.pokemonDBKey)
-    return keys
-}
-
-let abilityDicts = (loader.loadJSON(from: "Data/Abilities.json") as! [String: [String: String]]).merging(
-    loader.loadJSON(from: "Research/AbilitiesGeneration9.json") as! [String: [String: String]],
-    uniquingKeysWith: { $1 }
-)
-for (abilityName, dict) in abilityDicts.sorted(by: { $0.key < $1.key }) {
+for (index, input) in referenceInputs.abilities.enumerated() {
+    let row = input.ability
     let ability = StoredAbility(context: loaderState.context)
-    loaderState.allAbilities[sanitizedName(abilityName)] = ability
-    ability.name = abilityName
-    ability.index = loaderState.abilityIndex; loaderState.abilityIndex += 1
-
-    let externalLinks = abilitiesExternalLinksDict[sanitizedName(abilityName)]!
-    ability.bulbapediaURL = Helper.sanitizedURL(from: externalLinks["bulbapediaURL"]!)!
-    ability.pokemonDBURL = Helper.sanitizedURL(from: externalLinks["pokemonDBURL"]!)!
-
-    for (gameKey, description) in dict.sorted(by: { $0.key < $1.key }) {
-        if gameKey == "generationIntroduced" { continue }
-        let game = Game(pokemonDBKey: gameKey)
+    loaderState.allAbilities[sanitizedName(row.name)] = ability
+    ability.name = row.name
+    ability.index = index
+    ability.z_bulbapediaURL = row.bulbapediaURL
+    ability.z_pokemonDBURL = row.pokemonDBURL
+    ability.z_generationIntroduced = Int16(row.generationIntroduced)
+    for (game, description) in input.descriptions {
         ability.setDescription(description, forGame: game)
     }
-
-    ability.generationIntroduced = Generation(rawValue: Int(dict["generationIntroduced"]!)!)!
 }
-
-// Copy abilities to national
-for (_, ability) in loaderState.allAbilities.sorted(by: { $0.key < $1.key }) {
-    for game in Game.allGamesNewestFirst {
-        if let latestDescription = ability.description(forGame: game) {
-            ability.setDescription(latestDescription, forGame: .national)
-            break
-        }
-    }
-}
-
 
 // MARK: - Moves
 print("--- Moves ---")
@@ -364,194 +328,78 @@ loaderState.allTRs[.national] = processMachineTSV(filename: "Research/TRs.tsv", 
 
 // MARK: - Pokemon
 print("--- Pokemon ---")
-for dict in loader.loadTSV(from: "Research/Pokemon.tsv") {
-    let name = dict["name"]!
-    let index = Int(dict["number"]!)!
-    var pokemons: [Game: StoredPokemon] = [:]
-
-    for game in Game.allCases {
-        let pokemon = StoredPokemon(context: loaderState.context)
-        pokemon.index = index
-        pokemon.name = name
-        pokemon.game = game
-        pokemon.primaryType = PokemonType(rawValue: dict["primaryType"]!)!
-        if let secondaryTypeString = dict["secondaryType"], !secondaryTypeString.isEmpty {
-            pokemon.secondaryType = PokemonType(rawValue: secondaryTypeString)!
-        }
-        pokemon.generationIntroduced = Generation(rawValue: Int(dict["introduced"]!)!)!
-        pokemon.catchRate = Int(dict["catchRate"]!)!
-        pokemon.levelingRate = LevelingRate(dictValue: dict["levelingRate"]!)!
-        if let maleRatioString = dict["maleRatio"], !maleRatioString.isEmpty {
-            pokemon.maleRatio = Double(maleRatioString)
-        } else {
-            pokemon.maleRatio = nil
-        }
-        pokemon.eggGroups = [dict["eggGroup1"], dict["eggGroup2"]]
-            .compactMap { $0 }
-            .filter { !$0.isEmpty }
-            .map { EggGroup(dictValue: $0)! }
-        pokemon.bulbapediaURL = Helper.sanitizedURL(from: dict["bulbapediaURL"]!)!
-        pokemon.pokemonDBURL = Helper.sanitizedURL(from: dict["pokemonDBURL"]!)!
-
-        pokemons[game] = pokemon
-    }
-
-    loaderState.allPokemon[index] = pokemons
-    loaderState.allPokemonByName[sanitizedName(name)] = pokemons
-}
-
-loaderState.allPokemonByName.keys
-    .sorted { $0 < $1 }
-    .enumerated()
-    .forEach {
-        loaderState.pokemonNameIndices[$0.element] = $0.offset
-    }
-
-
-// MARK: - Pokedex Numbers
-print("--- Pokedex Numbers ---")
-loaderState.allPokedexNumbers = loaderState.allPokemon.keys.sorted()
-    .reduce(into: [:]) { dict, index in
-        var numbers: [Game: StoredPokedexNumbers] = [:]
-        for game in Game.allCases {
-            numbers[game] = StoredPokedexNumbers(context: loaderState.context)
-        }
-        dict[index] = numbers
-    }
-for index in loaderState.allPokemon.keys.sorted() {
-    let pokemon = loaderState.allPokemon[index]!
-    let pokedexNumbers = loaderState.allPokedexNumbers[index]!
-    for game in Game.allCases {
-        pokemon[game]!.pokedexNumbers = pokedexNumbers[game]!
-    }
-}
+let speciesNames = Set(referenceInputs.pokemon.map { sanitizedName($0.pokemon.name) }).sorted()
+let nameIndices = Dictionary(uniqueKeysWithValues: speciesNames.enumerated().map { ($1, $0) })
 
 @MainActor
-func processPokedexNumberTSV(filename: String, dictKey: String, pokedexNumberKey: String) {
-
-    func convertNumberString(_ numberString: String) -> Int { Int(numberString.replacingOccurrences(of: "#", with: ""))! }
-
-    for dict in loader.loadTSV(from: filename) {
-        let national = convertNumberString(dict["national"]!)
-        let numberString = dict[dictKey]!
-        guard !numberString.isEmpty else { continue }
-        let regionalNumber = convertNumberString(numberString)
-        let pokedexNumbers = loaderState.allPokedexNumbers[national]!
-        pokedexNumbers.sorted(by: { $0.key.databaseIndex < $1.key.databaseIndex })
-            .forEach { $0.value.setValue(regionalNumber, forKey: pokedexNumberKey) }
-    }
+func storedStats(_ row: NativeFormStats) -> StoredStats {
+    let stats = StoredStats(context: loaderState.context)
+    stats.hp = row.hp
+    stats.attack = row.attack
+    stats.defense = row.defense
+    stats.specialAttack = row.specialAttack
+    stats.specialDefense = row.specialDefense
+    stats.speed = row.speed
+    return stats
 }
 
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/Alola-Table 1.tsv", dictKey: "alola", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_alola))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/Alola-Table 1.tsv", dictKey: "melemele", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_melemele))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/Alola-Table 1.tsv", dictKey: "akala", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_akala))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/Alola-Table 1.tsv", dictKey: "ulaula", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_ulaula))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/Alola-Table 1.tsv", dictKey: "poni", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_poni))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/CentralKalos-Table 1.tsv", dictKey: "centralKalos", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_centralKalos))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/CoastalKalos-Table 1.tsv", dictKey: "coastalKalos", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_coastalKalos))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/CrownTundra-Table 1.tsv", dictKey: "crownTundra", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_crownTundra))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/Galar-Table 1.tsv", dictKey: "galar", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_galar))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/Hoenn-Table 1.tsv", dictKey: "hoenn", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_hoenn))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/IsleOfArmor-Table 1.tsv", dictKey: "isleOfArmor", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_isleOfArmor))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/Johto-Table 1.tsv", dictKey: "johto", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_johto))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/Kanto-Table 1.tsv", dictKey: "kanto", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_kanto))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/MountainKalos-Table 1.tsv", dictKey: "mountainKalos", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_mountainKalos))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/National-Table 1.tsv", dictKey: "national", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_national))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/NewHoenn-Table 1.tsv", dictKey: "newHoenn", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_newHoenn))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/NewJohto-Table 1.tsv", dictKey: "newJohto", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_newJohto))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/NewKanto-Table 1.tsv", dictKey: "kanto", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_letsGoKanto))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/NewUnova-Table 1.tsv", dictKey: "newUnova", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_newUnova))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/PearlSinnoh-Table 1.tsv", dictKey: "sinnoh", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_sinnoh)) // "PearlSinnoh" should actually be "PlatinumSinnoh" but w/e
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/Sinnoh-Table 1.tsv", dictKey: "sinnoh", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_newSinnoh)) // Brilliant Diamond & Shining Pearl
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/UltraAlola-Table 1.tsv", dictKey: "alola", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_ultraAlola))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/UltraAlola-Table 1.tsv", dictKey: "melemele", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_ultraMelemele))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/UltraAlola-Table 1.tsv", dictKey: "akala", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_ultraAkala))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/UltraAlola-Table 1.tsv", dictKey: "ulaula", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_ultraUlaula))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/UltraAlola-Table 1.tsv", dictKey: "poni", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_ultraPoni))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/Unova-Table 1.tsv", dictKey: "unova", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_unova))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/Hisui-Table 1.tsv", dictKey: "hisui", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_hisui))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/Paldea-Table 1.tsv", dictKey: "paldea", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_paldea))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/Kitakami-Table 1.tsv", dictKey: "kitakami", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_kitakami))
-processPokedexNumberTSV(filename: "Research/PokedexNumbers/Blueberry-Table 1.tsv", dictKey: "blueberry", pokedexNumberKey: #keyPath(StoredPokedexNumbers.z_blueberry))
+for input in referenceInputs.pokemon {
+    let row = input.pokemon
+    let pokemon = StoredPokemon(context: loaderState.context)
+    pokemon.name = row.name
+    pokemon.index = row.speciesIndex
+    pokemon.game = input.game
+    pokemon.z_overallPrimaryType = row.overallPrimaryType
+    pokemon.z_overallSecondaryType = row.overallSecondaryType
+    pokemon.z_generationIntroduced = Int16(row.generationIntroduced)
+    pokemon.catchRate = row.catchRate
+    pokemon.z_levelingRate = row.levelingRate
+    pokemon.maleRatio = row.maleRatio
+    pokemon.z_eggGroups = row.eggGroups
+    pokemon.z_bulbapediaURL = row.bulbapediaURL
+    pokemon.z_pokemonDBURL = row.pokemonDBURL
+    if !input.forms.isEmpty { pokemon.spriteName = row.spriteName }
 
-
-// MARK: - Pokemon Forms
-print("--- Pokemon Forms ---")
-for dict in loader.loadTSV(from: "Research/PokemonForms.tsv") {
-    let index = Int(dict["number"]!)!
-    let game = Game(dictValue: dict["game"]!)!
-
-    let pokemon = loaderState.allPokemon[index]![game]!
-    var gameForms = pokemon.forms
-
-    let formName = dict["formName"]!
-
-    let debugKey = ["\(index)", pokemon.name, formName, game.rawValue].joined(separator: ",")
-    assert(!loaderState.pokemonFormDebugKeys.contains(debugKey), debugKey)
-    loaderState.pokemonFormDebugKeys.insert(debugKey)
-
-    let storedForm = StoredPokemonForm(context: loaderState.context)
-    storedForm.name = formName
-    storedForm.index = index
-    storedForm.formIndex = gameForms.count
-    storedForm.pokemonIndex = pokemon.index
-    storedForm.i_pokemonNameIndex = Int16(loaderState.pokemonNameIndices[sanitizedName(pokemon.name)]!)
-    storedForm.game = game
-    storedForm.familyName = dict["familyName"]!
-    storedForm.species = dict["species"]!
-    storedForm.primaryType = PokemonType(rawValue: dict["primaryType"]!)!
-    if let secondaryTypeString = dict["secondaryType"], !secondaryTypeString.isEmpty {
-        storedForm.secondaryType = PokemonType(rawValue: secondaryTypeString)!
+    let numbers = StoredPokedexNumbers(context: loaderState.context)
+    for (kind, number) in referenceInputs.numbersBySpecies[row.speciesIndex] ?? [:] {
+        numbers.setValue(number, forKey: "z_" + kind)
     }
-    storedForm.color = PokemonColor(rawValue: dict["color"]!.lowercased())!
-    storedForm.pokedexEntry = dict["pokedexEntry"]!.removingQuotes()
-    storedForm.heightInMeters = Double(dict["height"]!)!
-    storedForm.weightInKilograms = Double(dict["weight"]!)!
-    storedForm.baseExperienceYield = Int(dict["baseXPYield"]!)!
-    storedForm.baseFriendship = Int(dict["baseFriendship"]!)!
-
-    let primaryAbility = loaderState.getAbility(forName: sanitizedName(dict["abilityPrimary"]!))
-    if !game.hasAbilities
-        || (game.metadata?.generation)! >= primaryAbility.generationIntroduced {
-        storedForm.primaryAbility = primaryAbility
-    }
-
-    if let ability2Name = dict["abilitySecondary"], !ability2Name.isEmpty {
-        let secondaryAbility = loaderState.getAbility(forName: sanitizedName(ability2Name))
-        if !game.hasAbilities
-            || secondaryAbility.generationIntroduced <= (game.metadata?.generation)! {
-            storedForm.secondaryAbility = secondaryAbility
+    pokemon.pokedexNumbers = numbers
+    let key = sanitizedName(row.name)
+    pokemon.forms = input.forms.map { source in
+        let value = source.form
+        let form = StoredPokemonForm(context: loaderState.context)
+        form.name = value.name
+        form.game = input.game
+        form.index = row.speciesIndex
+        form.pokemonIndex = row.speciesIndex
+        form.i_pokemonNameIndex = Int16(nameIndices[key]!)
+        form.formIndex = value.ordinal
+        form.familyName = value.familyName
+        form.species = value.species
+        form.pokedexEntry = value.pokedexEntry
+        form.z_primaryType = value.primaryType
+        form.z_secondaryType = value.secondaryType
+        form.z_color = value.color
+        form.heightInMeters = value.heightInMeters
+        form.weightInKilograms = value.weightInKilograms
+        form.baseExperienceYield = value.baseExperienceYield
+        form.baseFriendship = value.baseFriendship
+        form.baseStats = storedStats(source.baseStats)
+        form.evYield = storedStats(source.evYield)
+        for slot in source.slots {
+            let ability = loaderState.getAbility(forName: slot.abilityName)
+            switch slot.role {
+            case "primary": form.primaryAbility = ability
+            case "secondary": form.secondaryAbility = ability
+            case "hidden": form.hiddenAbility = ability
+            default: preconditionFailure("Unknown form ability role: \(slot.role)")
+            }
         }
+        return form
     }
-
-    if let abilityHiddenName = dict["abilityHidden"], !abilityHiddenName.isEmpty {
-        let hiddenAbility = loaderState.getAbility(forName: sanitizedName(abilityHiddenName))
-        if !game.hasAbilities
-            || hiddenAbility.generationIntroduced <= (game.metadata?.generation)! {
-            storedForm.hiddenAbility = hiddenAbility
-        }
-    }
-
-    let baseStats = StoredStats(context: loaderState.context)
-    baseStats.hp = Int(dict["baseHP"]!)!
-    baseStats.attack = Int(dict["baseATK"]!)!
-    baseStats.defense = Int(dict["baseDEF"]!)!
-    baseStats.specialAttack = Int(dict["baseSATK"]!)!
-    baseStats.specialDefense = Int(dict["baseSDEF"]!)!
-    baseStats.speed = Int(dict["baseSPD"]!)!
-    storedForm.baseStats = baseStats
-
-    let evYield = StoredStats(context: loaderState.context)
-    evYield.hp = Int(dict["evHP"]!)!
-    evYield.attack = Int(dict["evATK"]!)!
-    evYield.defense = Int(dict["evDEF"]!)!
-    evYield.specialAttack = Int(dict["evSATK"]!)!
-    evYield.specialDefense = Int(dict["evSDEF"]!)!
-    evYield.speed = Int(dict["evSPD"]!)!
-    storedForm.evYield = evYield
-
-    gameForms.append(storedForm)
-    pokemon.forms = gameForms
+    loaderState.allPokemon[row.speciesIndex, default: [:]][input.game] = pokemon
+    loaderState.allPokemonByName[key, default: [:]][input.game] = pokemon
 }
 
 func latestPokemon(_ pokemons: [Game: StoredPokemon]) -> StoredPokemon {
@@ -1618,15 +1466,6 @@ loaderState.allPokemon.keys.sorted()
     .forEach { form in
         form.evolutions = loaderState.allEvolutions[form.familyName]?[form.game]
     }
-
-
-// Compute sprite name and save to Pokemon
-for (_, gameToPokemon) in loaderState.allPokemon.sorted(by: { $0.key < $1.key }) {
-    for (_, pokemon) in gameToPokemon.sorted(by: { $0.key.databaseIndex < $1.key.databaseIndex }) {
-        guard !pokemon.forms.isEmpty else { continue }
-        pokemon.spriteName = PokemonImageNameFormatter.menuSpriteName(forPokemonName: pokemon.name, formName: pokemon.defaultForm.name, index: pokemon.index)
-    }
-}
 
 
 // MARK: - Cleanup

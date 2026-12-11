@@ -73,16 +73,27 @@ F9000000000000000000000E = { isa = "XCConfigurationList"; buildConfigurations = 
 F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "F9000000000000000000000E"; buildPhases = ( "F90000000000000000000006", "F90000000000000000000007", ); buildRules = ( ); dependencies = ( "F9000000000000000000000A", "F9000000000000000000000B", ); name = "PokedexUIComponentTests"; productName = "PokedexUIComponentTests"; productReference = "F90000000000000000000002"; productType = "com.apple.product-type.bundle.unit-test"; };
 
 /* Begin PBXBuildFile section */
+		3996FC6C41ECC6377B79F371 /* SQLiteData in Frameworks */ = {isa = PBXBuildFile; productRef = FBC732ACD4DBBCD09254D538 /* SQLiteData */; };
+		59D4C69B47CC94B14A34F08F /* SQLiteData in Frameworks */ = {isa = PBXBuildFile; productRef = E625E64B72042972421A39C5 /* SQLiteData */; };
+		98CF6890B1F30A7D4B65A4F5 /* SQLiteData in Frameworks */ = {isa = PBXBuildFile; productRef = 194BC9C5FB35064C948C02AC /* SQLiteData */; };
+		CD7100000000000000000011 /* SQLiteData in Frameworks */ = {isa = PBXBuildFile; productRef = CD7100000000000000000012 /* SQLiteData */; };
+		FFC66B3799F5462995F33B6F /* SQLiteData in Frameworks */ = {isa = PBXBuildFile; productRef = 8BF50BCBD7CF455DA76E226A /* SQLiteData */; };
 		F60000000000000000000030 /* PipelineManifest.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000020 /* PipelineManifest.swift */; };
 		F60000000000000000000031 /* PipelinePath.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000021 /* PipelinePath.swift */; };
 		F60000000000000000000032 /* PipelineIO.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000022 /* PipelineIO.swift */; };
 		F60000000000000000000033 /* CanonicalDatabaseSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000023 /* CanonicalDatabaseSnapshot.swift */; };
+		48940E257277A2426D7835C1 /* PokemonReferenceQueries.swift in Sources */ = {isa = PBXBuildFile; fileRef = 838F920820132E61305875B1 /* PokemonReferenceQueries.swift */; };
+		3EC09325B1947AE0BB538D0F /* NativeCatalogGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA9FD19A31F52246B51E7773 /* NativeCatalogGenerator.swift */; };
+		454F53F00E9E56B1A5BD101F /* NativeCatalogReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35A421ADF62B6297BC5D854E /* NativeCatalogReader.swift */; };
+		5B583A4B7D78FAFEE29C3701 /* NativeCatalogInputs.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1B56843E9F97323ACC6E48E /* NativeCatalogInputs.swift */; };
+		E14C7BC1F5C9A240A875ED49 /* NativeCatalogSchema.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAA5B57F09D21573693A00C9 /* NativeCatalogSchema.swift */; };
 		F60000000000000000000034 /* PipelineCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000024 /* PipelineCoordinator.swift */; };
 		F60000000000000000000035 /* LoaderSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000025 /* LoaderSupport.swift */; };
 		F60000000000000000000036 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000026 /* main.swift */; };
 		F60000000000000000000037 /* PipelineManifestTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000027 /* PipelineManifestTests.swift */; };
 		F60000000000000000000038 /* PipelinePathAndNormalizationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000028 /* PipelinePathAndNormalizationTests.swift */; };
 		F60000000000000000000039 /* CanonicalSnapshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000029 /* CanonicalSnapshotTests.swift */; };
+		8AE771C990564E03810039AD /* NativeReaderQualificationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AE771C990564E03810029AD /* NativeReaderQualificationTests.swift */; };
 		F6000000000000000000003A /* PipelineCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6000000000000000000002A /* PipelineCoordinatorTests.swift */; };
 		F60000000000000000000040 /* PokedexCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 65401F422978EA91005BF4DC /* PokedexCore.framework */; };
 		F60000000000000000000041 /* DatabasePipelineSupport.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F60000000000000000000001 /* DatabasePipelineSupport.framework */; };
@@ -793,12 +804,18 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 		F60000000000000000000021 /* PipelinePath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PipelinePath.swift; sourceTree = "<group>"; };
 		F60000000000000000000022 /* PipelineIO.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PipelineIO.swift; sourceTree = "<group>"; };
 		F60000000000000000000023 /* CanonicalDatabaseSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanonicalDatabaseSnapshot.swift; sourceTree = "<group>"; };
+		838F920820132E61305875B1 /* PokemonReferenceQueries.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PokemonReferenceQueries.swift; sourceTree = "<group>"; };
+		CA9FD19A31F52246B51E7773 /* NativeCatalogGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCatalogGenerator.swift; sourceTree = "<group>"; };
+		35A421ADF62B6297BC5D854E /* NativeCatalogReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCatalogReader.swift; sourceTree = "<group>"; };
+		C1B56843E9F97323ACC6E48E /* NativeCatalogInputs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCatalogInputs.swift; sourceTree = "<group>"; };
+		EAA5B57F09D21573693A00C9 /* NativeCatalogSchema.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCatalogSchema.swift; sourceTree = "<group>"; };
 		F60000000000000000000024 /* PipelineCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PipelineCoordinator.swift; sourceTree = "<group>"; };
 		F60000000000000000000025 /* LoaderSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoaderSupport.swift; sourceTree = "<group>"; };
 		F60000000000000000000026 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		F60000000000000000000027 /* PipelineManifestTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PipelineManifestTests.swift; sourceTree = "<group>"; };
 		F60000000000000000000028 /* PipelinePathAndNormalizationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PipelinePathAndNormalizationTests.swift; sourceTree = "<group>"; };
 		F60000000000000000000029 /* CanonicalSnapshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanonicalSnapshotTests.swift; sourceTree = "<group>"; };
+		8AE771C990564E03810029AD /* NativeReaderQualificationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeReaderQualificationTests.swift; sourceTree = "<group>"; };
 		F6000000000000000000002A /* PipelineCoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PipelineCoordinatorTests.swift; sourceTree = "<group>"; };
 		65188C082B5C7E7600CA8393 /* Binding+SearchQuery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Binding+SearchQuery.swift"; sourceTree = "<group>"; };
 		6518ACB123BED1D7004B7C58 /* DatabaseLoader */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = DatabaseLoader; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -1207,6 +1224,7 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				CD7100000000000000000011,
 				F60000000000000000000041 /* DatabasePipelineSupport.framework in Frameworks */,
 				65188C0A2B5CA23C00CA8393 /* PokedexCore.framework in Frameworks */,
 			);
@@ -1298,6 +1316,7 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				59D4C69B47CC94B14A34F08F,
 				F60000000000000000000042 /* DatabasePipelineSupport.framework in Frameworks */,
 				F60000000000000000000045 /* PokedexCore.framework in Frameworks */,
 			);
@@ -1336,6 +1355,7 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FFC66B3799F5462995F33B6F /* SQLiteData in Frameworks */,
 				F60000000000000000000040 /* PokedexCore.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1344,6 +1364,7 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				98CF6890B1F30A7D4B65A4F5,
 				F60000000000000000000043 /* DatabasePipelineSupport.framework in Frameworks */,
 				F60000000000000000000046 /* PokedexCore.framework in Frameworks */,
 			);
@@ -1353,6 +1374,7 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				3996FC6C41ECC6377B79F371,
 				F60000000000000000000044 /* DatabasePipelineSupport.framework in Frameworks */,
 				F60000000000000000000047 /* PokedexCore.framework in Frameworks */,
 			);
@@ -2283,6 +2305,11 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			isa = PBXGroup;
 			children = (
 				F60000000000000000000023 /* CanonicalDatabaseSnapshot.swift */,
+				838F920820132E61305875B1 /* PokemonReferenceQueries.swift */,
+				CA9FD19A31F52246B51E7773 /* NativeCatalogGenerator.swift */,
+				35A421ADF62B6297BC5D854E /* NativeCatalogReader.swift */,
+				C1B56843E9F97323ACC6E48E /* NativeCatalogInputs.swift */,
+				EAA5B57F09D21573693A00C9 /* NativeCatalogSchema.swift */,
 				F60000000000000000000025 /* LoaderSupport.swift */,
 				F60000000000000000000024 /* PipelineCoordinator.swift */,
 				F60000000000000000000022 /* PipelineIO.swift */,
@@ -2304,6 +2331,7 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			isa = PBXGroup;
 			children = (
 				F60000000000000000000029 /* CanonicalSnapshotTests.swift */,
+				8AE771C990564E03810029AD /* NativeReaderQualificationTests.swift */,
 				F6000000000000000000002A /* PipelineCoordinatorTests.swift */,
 				F60000000000000000000027 /* PipelineManifestTests.swift */,
 				F60000000000000000000028 /* PipelinePathAndNormalizationTests.swift */,
@@ -3006,6 +3034,7 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			);
 			name = DatabaseLoader;
 			packageProductDependencies = (
+				CD7100000000000000000012,
 			);
 			productName = DatabaseLoader;
 			productReference = 6518ACB123BED1D7004B7C58 /* DatabaseLoader */;
@@ -3230,6 +3259,7 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			);
 			name = DatabaseValidator;
 			packageProductDependencies = (
+				E625E64B72042972421A39C5,
 			);
 			productName = DatabaseValidator;
 			productReference = 6584844F293D0A8300BF985C /* DatabaseValidator */;
@@ -3249,6 +3279,7 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			);
 			name = DatabasePipelineSupport;
 			packageProductDependencies = (
+				8BF50BCBD7CF455DA76E226A /* SQLiteData */,
 			);
 			productName = DatabasePipelineSupport;
 			productReference = F60000000000000000000001 /* DatabasePipelineSupport.framework */;
@@ -3269,6 +3300,7 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			);
 			name = DatabasePipeline;
 			packageProductDependencies = (
+				194BC9C5FB35064C948C02AC,
 			);
 			productName = DatabasePipeline;
 			productReference = F60000000000000000000002 /* DatabasePipeline */;
@@ -3289,6 +3321,7 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			);
 			name = DatabasePipelineTests;
 			packageProductDependencies = (
+				FBC732ACD4DBBCD09254D538,
 			);
 			productName = DatabasePipelineTests;
 			productReference = F60000000000000000000003 /* DatabasePipelineTests.xctest */;
@@ -3409,6 +3442,8 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			);
 			mainGroup = 6547F7E9237968D20091A083;
 			packageReferences = (
+				E59BB78D017B411B90718DA1 /* XCRemoteSwiftPackageReference "sqlite-data" */,
+				5DC2BB6D404745D1A03F00D4 /* XCRemoteSwiftPackageReference "swift-structured-queries" */,
 				65D6A68123DB07E200542D6C /* XCRemoteSwiftPackageReference "Convert" */,
 				659C7CEE24695FF100E92C1C /* XCRemoteSwiftPackageReference "AppSupport" */,
 				65B83115258229A00035B0B5 /* XCRemoteSwiftPackageReference "SwiftUIExtensions" */,
@@ -4026,6 +4061,11 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			buildActionMask = 2147483647;
 			files = (
 				F60000000000000000000033 /* CanonicalDatabaseSnapshot.swift in Sources */,
+				48940E257277A2426D7835C1 /* PokemonReferenceQueries.swift in Sources */,
+				3EC09325B1947AE0BB538D0F /* NativeCatalogGenerator.swift in Sources */,
+				454F53F00E9E56B1A5BD101F /* NativeCatalogReader.swift in Sources */,
+				5B583A4B7D78FAFEE29C3701 /* NativeCatalogInputs.swift in Sources */,
+				E14C7BC1F5C9A240A875ED49 /* NativeCatalogSchema.swift in Sources */,
 				F60000000000000000000035 /* LoaderSupport.swift in Sources */,
 				F60000000000000000000034 /* PipelineCoordinator.swift in Sources */,
 				F60000000000000000000032 /* PipelineIO.swift in Sources */,
@@ -4047,6 +4087,7 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			buildActionMask = 2147483647;
 			files = (
 				F60000000000000000000039 /* CanonicalSnapshotTests.swift in Sources */,
+				8AE771C990564E03810039AD /* NativeReaderQualificationTests.swift in Sources */,
 				F6000000000000000000003A /* PipelineCoordinatorTests.swift in Sources */,
 				F60000000000000000000037 /* PipelineManifestTests.swift in Sources */,
 				F60000000000000000000038 /* PipelinePathAndNormalizationTests.swift in Sources */,
@@ -5392,6 +5433,22 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
+		5DC2BB6D404745D1A03F00D4 /* XCRemoteSwiftPackageReference "swift-structured-queries" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/pointfreeco/swift-structured-queries";
+			requirement = {
+				kind = exactVersion;
+				version = 0.39.2;
+			};
+		};
+		E59BB78D017B411B90718DA1 /* XCRemoteSwiftPackageReference "sqlite-data" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/pointfreeco/sqlite-data";
+			requirement = {
+				kind = exactVersion;
+				version = 1.13.0;
+			};
+		};
 		65401F612978EB14005BF4DC /* XCRemoteSwiftPackageReference "combine-schedulers" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/pointfreeco/combine-schedulers";
@@ -5443,6 +5500,15 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		FBC732ACD4DBBCD09254D538 /* SQLiteData */ = {isa = XCSwiftPackageProductDependency; package = E59BB78D017B411B90718DA1; productName = SQLiteData; };
+		E625E64B72042972421A39C5 /* SQLiteData */ = {isa = XCSwiftPackageProductDependency; package = E59BB78D017B411B90718DA1; productName = SQLiteData; };
+		194BC9C5FB35064C948C02AC /* SQLiteData */ = {isa = XCSwiftPackageProductDependency; package = E59BB78D017B411B90718DA1; productName = SQLiteData; };
+		CD7100000000000000000012 /* SQLiteData */ = {isa = XCSwiftPackageProductDependency; package = E59BB78D017B411B90718DA1; productName = SQLiteData; };
+		8BF50BCBD7CF455DA76E226A /* SQLiteData */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E59BB78D017B411B90718DA1 /* XCRemoteSwiftPackageReference "sqlite-data" */;
+			productName = SQLiteData;
+		};
 		65401F5F2978EABD005BF4DC /* AppSupport */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 659C7CEE24695FF100E92C1C /* XCRemoteSwiftPackageReference "AppSupport" */;

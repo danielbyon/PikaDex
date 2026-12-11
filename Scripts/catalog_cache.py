@@ -37,7 +37,12 @@ STATIC_FILES = {
     "Scripts/pokedex-data-pipeline",
     "Scripts/pokedex-release-verification",
     "Scripts/release_verification.py",
+    "Scripts/pokemon_reference_verification.py",
+    "Scripts/pokemon_reference_projection.py",
+    "Scripts/pokemon_reference_native.py",
     "Scripts/ci_catalog_verification.py",
+    "Scripts/check-generated-pokedex-database.sh",
+    "Scripts/DataPipeline/PokemonReferenceBaseline/projection-manifest.json",
     "Scripts/catalog_cache.py",
     "Scripts/run-with-network-denied",
     "Scripts/DataPipeline/pipeline-manifest.json",
@@ -149,7 +154,7 @@ def _untracked_relevant_files(root: Path) -> list[str]:
 def _selected_by_path(relative: str) -> bool:
     if relative in STATIC_FILES:
         return True
-    if relative.startswith(MODEL_ROOT):
+    if relative.startswith((MODEL_ROOT, "Scripts/DataPipeline/PokemonReferenceBaseline/")):
         return True
     if relative.startswith(SOURCE_ROOTS):
         return relative.endswith(".swift") and not any(
@@ -883,6 +888,8 @@ def write_cache_payload(
     generation_provenance: Mapping[str, object],
     *,
     repository_root: Path,
+    expected_sha256: str,
+    expected_bytes: int,
     source_root: Path | None = None,
     owner_uid: int | None = None,
 ) -> dict:
@@ -890,6 +897,9 @@ def write_cache_payload(
     owner_uid = os.getuid() if owner_uid is None else owner_uid
     candidate_path = Path(candidate_path)
     payload_root = Path(payload_root)
+    if (not isinstance(expected_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256)
+            or type(expected_bytes) is not int or expected_bytes < 1):
+        raise CacheCandidateRejected("Cache publication requires a verified legacy digest and byte count")
     generation_provenance = _validate_generation_provenance(dict(generation_provenance))
     _lstat_regular_file(candidate_path, owner_uid)
     for suffix in ("-wal", "-shm", "-journal"):
@@ -920,6 +930,8 @@ def write_cache_payload(
         owner_uid,
         repository_root,
         source_root=source_root,
+        expected_sha256=expected_sha256,
+        expected_bytes=expected_bytes,
     )
     if size <= 0:
         temporary_db.unlink()

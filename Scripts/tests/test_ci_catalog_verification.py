@@ -1,5 +1,7 @@
+import hashlib
 import json
 import os
+import sqlite3
 from pathlib import Path
 import tempfile
 import unittest
@@ -42,6 +44,27 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.runner.manifest["cacheVerification"] = {"stage": "prepare", "schemaVersion": 1}
         self.runner._write_manifest()
         self.runner._save_stage_state()
+
+    def test_macro_validation_flag_is_limited_to_hosted_ci_builds(self):
+        for runner_type, hosted, expected in (
+            (release_verification.VerificationRunner, "false", False),
+            (release_verification.VerificationRunner, "true", False),
+            (ci_verification.CICatalogVerificationRunner, "false", False),
+            (ci_verification.CICatalogVerificationRunner, "true", True),
+        ):
+            with self.subTest(runner=runner_type.__name__, hosted=hosted), patch.dict(os.environ, GITHUB_ACTIONS=hosted):
+                runner = runner_type()
+                for action in ("build", "build-for-testing", "test", "test-without-building"):
+                    args = runner._xcode_build_args("PokedexTests", "platform=iOS Simulator", action)
+                    self.assertEqual(args.count("-skipMacroValidation"), int(expected))
+                    self.assertNotIn("-skipPackagePluginValidation", args)
+                    self.assertTrue(set(release_verification.XCODE_OFFLINE_FLAGS).issubset(args))
+                with patch.object(runner, "_require_process", side_effect=RuntimeError("captured")) as process:
+                    with self.assertRaisesRegex(RuntimeError, "captured"):
+                        runner._package_provision(self.root / "log")
+                args = process.call_args.args[0]
+                self.assertEqual(args, [str(release_verification.PIPELINE_RUNNER), "prepare-tools"]
+                                 + (["-skipMacroValidation"] if expected else []))
 
     def test_workflow_identity_records_workflow_definition_revision(self):
         identity = self.runner._workflow_identity()
@@ -158,18 +181,69 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             json.dumps(handoff), encoding="utf-8"
         )
 
+    def _write_legacy_candidate(self):
+        self.runner.candidate.parent.mkdir(parents=True, exist_ok=True)
+        self.runner.candidate.write_bytes(b"verified candidate")
+        self.runner.provenance["candidateDatabase"] = {
+            "sha256": release_verification.sha256_file(self.runner.candidate),
+            "bytes": self.runner.candidate.stat().st_size,
+        }
+
+    def _write_reference_outputs(self, args, log, env):
+        self.assertEqual(args, [
+            str(release_verification.PIPELINE_RUNNER), "verify-pokemon-reference",
+            "--legacy-database", str(self.runner.candidate),
+            "--baseline-manifest", str(release_verification.REFERENCE_BASELINE),
+            "--output-dir", str(self.runner.reference_output),
+        ])
+        output = self.runner.reference_output
+        output.mkdir()
+        native = output / "PokemonReference.sqlite"
+        fixtures = Path(__file__).with_name("fixtures")
+        baseline = release_verification.load_baseline(release_verification.REFERENCE_BASELINE)
+        frozen, original = baseline["manifest"], baseline["original"]
+        with sqlite3.connect(native) as db:
+            db.executescript((fixtures / "pokemon-reference-v1.sql").read_text())
+            db.execute("INSERT INTO catalogMetadata VALUES (?, ?, ?, ?)", (
+                "PokemonReference", 1, release_verification.REFERENCE_SCOPE, frozen["inputIdentitySHA256"],
+            ))
+            schema_hash = hashlib.sha256(release_verification.native_schema(db, frozen["inputIdentitySHA256"])).hexdigest()
+        db.close()
+        legacy_model = {key: original[key] for key in ("modelFingerprint", "semanticDigest", "rowCounts", "schemaVersion")}
+        report = {
+            "passed": True, "scope": release_verification.REFERENCE_SCOPE, "exclusions": baseline["definition"]["exclusions"],
+            "baselineManifestSHA256": release_verification.sha256_file(release_verification.REFERENCE_BASELINE),
+            "native": {"sha256": release_verification.sha256_file(native), "bytes": native.stat().st_size,
+                       "schemaFingerprint": schema_hash},
+            "legacy": {**self.runner.provenance["candidateDatabase"], "expected": legacy_model,
+                       "snapshotSchemaVersion": original["schemaVersion"],
+                       **{key: original[key] for key in ("modelFingerprint", "semanticDigest", "rowCounts")}},
+            "findings": {"legacy": {"changes": []}, "native": {"changes": []}},
+            "typedReads": baseline["typedReads"],
+        }
+        report.update({key: frozen[key] for key in ("projectionVersion", "inputIdentitySHA256", "originalCommit", "crawlerRevision")})
+        for side in ("legacy", "native"):
+            count = sum(x["occurrences"] for x in baseline["findings"]["entries"] if side == "legacy" or x["scope"] == "projected")
+            report["findings"][side].update(expectedOccurrences=count, observedOccurrences=count)
+            report[side].update(differences=[], projection={
+                level: frozen[level] for level in ("total", "byFamily", "byDataset", "byFamilyAndDataset")
+            })
+        report["typedReadBinding"] = {
+            "legacySHA256": report["legacy"]["sha256"], "nativeSHA256": report["native"]["sha256"],
+            "valuesSHA256": hashlib.sha256(release_verification.reference_json_bytes(report["typedReads"])).hexdigest(),
+        }
+        (output / "verification.json").write_text(json.dumps(report))
+        return 0
+
     def _write_valid_stage_handoff(self):
         self._mark_catalog_prerequisites_passed()
         self.runner._save_stage_state()
         key = "pikadex-catalog-v1-" + "6" * 64
         self.runner.cache_fingerprint = {"key": key, "sha256": "6" * 64}
-        self.runner.candidate.parent.mkdir(parents=True, exist_ok=True)
-        self.runner.candidate.write_bytes(b"verified candidate")
-        digest = release_verification.sha256_file(self.runner.candidate)
-        self.runner.provenance["candidateDatabase"] = {
-            "sha256": digest,
-            "bytes": self.runner.candidate.stat().st_size,
-        }
+        self._write_legacy_candidate()
+        digest = self.runner.provenance["candidateDatabase"]["sha256"]
+        with patch.object(self.runner, "_run_process", side_effect=self._write_reference_outputs):
+            self.runner._verify_pokemon_reference(self.runner.evidence / "logs/reference.log")
         first_stage_toolchain = self._toolchain_values()
         first_stage_toolchain["simulator"] = {"udid": "simulator-id"}
         self.runner.evidence.joinpath("toolchain.json").write_text(
@@ -605,19 +679,238 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             self.runner.cache_decision = {"candidateValidation": {"status": "not_run"}}
 
         def validate_candidate(_log):
+            self._write_legacy_candidate()
             self.runner.cache_decision["candidateValidation"] = {"status": "passed"}
             self.runner.cache_decision["generation"] = {"status": "not_run_exact_cache_hit"}
 
         with (
             patch.object(self.runner, "_capture_cache_restore", side_effect=observe_restore),
             patch.object(self.runner, "_validate_exact_cache_candidate", side_effect=validate_candidate),
-            patch.object(release_verification.VerificationRunner, "_catalog_verify") as generate,
+            patch.object(release_verification.VerificationRunner, "_select_legacy_catalog") as generate,
+            patch.object(self.runner, "_run_process", side_effect=self._write_reference_outputs) as native,
         ):
             self.runner._catalog_verify(log)
 
         generate.assert_not_called()
+        native.assert_called_once()
+        self.assertEqual(self.runner.cache_decision["pokemonReference"]["status"], "passed")
         self.assertFalse(self.runner.cache_save_eligible)
         self.assertEqual(self.runner.cache_decision["generation"]["status"], "not_run_exact_cache_hit")
+
+    def test_native_failure_is_terminal_after_either_legacy_selection(self):
+        self._initialize_with_stage_state()
+        self.runner.cache_fingerprint = {"key": "pikadex-catalog-v1-" + "c" * 64}
+        log = self.runner.evidence / "logs" / "reference-failure.log"
+
+        def reject_native(args, _log, _env):
+            self.assertEqual(args[1], "verify-pokemon-reference")
+            self.runner.reference_output.mkdir()
+            diagnostics = self.runner.reference_output / "diagnostics"
+            diagnostics.mkdir()
+            (diagnostics / "generate-native-reference.log").write_text("typed read failed")
+            (self.runner.reference_output / "verification.json").write_text('{"passed":false,"error":"projection mismatch"}')
+            return 5
+
+        def accept_cache(_log):
+            self._write_legacy_candidate()
+            self.runner.cache_decision.update(candidateValidation={"status": "passed"}, generation={"status": "not_run_exact_cache_hit"})
+
+        for warm in (True, False):
+            with self.subTest(warm=warm):
+                self.runner.cache_restore = {"accepted": warm, "cacheHit": str(warm).lower(), "expectedKey": "exact"}
+                self.runner.cache_decision = {}
+                with (
+                    patch.object(self.runner, "_capture_cache_restore"),
+                    patch.object(self.runner, "_validate_exact_cache_candidate", side_effect=accept_cache),
+                    patch.object(ci_verification.catalog_cache, "clear_partial_cache_payload"),
+                    patch.object(release_verification.VerificationRunner, "_select_legacy_catalog",
+                                 side_effect=lambda _log: self._write_legacy_candidate()) as generate,
+                    patch.object(self.runner, "_run_process", side_effect=reject_native) as native,
+                    patch.object(self.runner, "_prepare_cache_save") as save,
+                    self.assertRaises(release_verification.GateFailure) as raised,
+                ):
+                    self.runner._catalog_verify(log)
+                self.assertEqual(raised.exception.exit_code, 5)
+                self.assertEqual(generate.call_count, int(not warm))
+                native.assert_called_once()
+                save.assert_not_called()
+                self.assertFalse(self.runner.cache_save_eligible)
+                self.assertFalse((self.runner.evidence / "stage-handoff.json").exists())
+                self.assertEqual(self.runner.cache_decision["pokemonReference"]["status"], "failed")
+                retained = self.runner.evidence / "reports/pokemon-reference/verification.json"
+                self.assertEqual(json.loads(retained.read_bytes())["error"], "projection mismatch")
+                diagnostic = Path("diagnostics/generate-native-reference.log")
+                self.assertEqual((retained.parent / diagnostic).read_text(), "typed read failed")
+                (retained.parent / diagnostic).unlink()
+                (self.runner.reference_output / diagnostic).unlink()
+                (self.runner.reference_output / diagnostic.parent).rmdir()
+                retained.unlink()
+                (self.runner.reference_output / "verification.json").unlink()
+                self.runner.reference_output.rmdir()
+
+    def test_reference_report_must_identify_both_actual_files_and_the_frozen_baseline(self):
+        self._initialize_with_stage_state()
+        self._write_legacy_candidate()
+        for key in ("native", "legacy", "scope", "baselineManifestSHA256", "passed", "typedReads", "typedReadBinding", "findings", "changedTypedValue"):
+            with self.subTest(field=key):
+                def substitute_identity(args, log, env):
+                    self._write_reference_outputs(args, log, env)
+                    path = self.runner.reference_output / "verification.json"
+                    data = json.loads(path.read_bytes())
+                    if key == "changedTypedValue":
+                        data["typedReads"]["rotom"] = [{"ordinal": 99}]
+                    else:
+                        data[key] = None
+                    path.write_text(json.dumps(data))
+                    return 0
+
+                with patch.object(self.runner, "_run_process", side_effect=substitute_identity):
+                    with self.assertRaises(release_verification.GateFailure):
+                        self.runner._verify_pokemon_reference(self.runner.evidence / "logs/reference.log")
+                self.assertNotIn("pokemonReference", self.runner.provenance)
+                (self.runner.evidence / "reports/pokemon-reference/verification.json").unlink()
+                for path in self.runner.reference_output.iterdir():
+                    path.unlink()
+                self.runner.reference_output.rmdir()
+
+    def test_report_omissions_and_rehashed_incomplete_typed_values_block_handoff(self):
+        self._initialize_with_stage_state()
+        self._write_legacy_candidate()
+        log = self.runner.evidence / "logs/reference.log"
+        report_path = self.runner.reference_output / "verification.json"
+        self._write_reference_outputs([
+            str(release_verification.PIPELINE_RUNNER), "verify-pokemon-reference", "--legacy-database", str(self.runner.candidate),
+            "--baseline-manifest", str(release_verification.REFERENCE_BASELINE), "--output-dir", str(self.runner.reference_output),
+        ], log, {})
+        original = report_path.read_bytes()
+        self.assertEqual(json.loads(original)["typedReads"]["swordForecast"], [])
+        database = (self.runner.reference_output / "PokemonReference.sqlite").read_bytes()
+        report_path.unlink()
+        (self.runner.reference_output / "PokemonReference.sqlite").unlink()
+        self.runner.reference_output.rmdir()
+        cases = [
+            (side, "projection", scope) for side in ("legacy", "native") for scope in ("total", "byFamily", "byDataset", "byFamilyAndDataset")
+        ] + [
+            ("legacy", "projection", "byFamilyAndDataset", "pokemon"), ("native", "projection", "byDataset", "scarlet"),
+            ("native", "schemaFingerprint"), ("legacy", "modelFingerprint"), ("legacy", "snapshotSchemaVersion"),
+            ("legacy", "rowCounts"), ("legacy", "expected"), ("projectionVersion",), ("exclusions",),
+            ("findings", "native", "observedOccurrences"), ("typedReadBinding", "valuesSHA256"),
+        ] + [("typedReads", key) for key in json.loads(original)["typedReads"]]
+        for fields in cases:
+            with self.subTest(fields=fields):
+                def omit_field(*_args):
+                    data = json.loads(original)
+                    target = data
+                    for field in fields[:-1]:
+                        target = target[field]
+                    del target[fields[-1]]
+                    if fields[0] == "typedReads":
+                        data["typedReadBinding"]["valuesSHA256"] = hashlib.sha256(
+                            release_verification.reference_json_bytes(data["typedReads"])
+                        ).hexdigest()
+                    self.runner.reference_output.mkdir()
+                    (self.runner.reference_output / "PokemonReference.sqlite").write_bytes(database)
+                    report_path.write_text(json.dumps(data))
+                    return 0
+
+                with (
+                    patch.object(self.runner, "_require_database_closed"),
+                    patch.object(self.runner, "_require_candidate_closed"),
+                    patch.object(self.runner, "_run_process", side_effect=omit_field),
+                    self.assertRaises(release_verification.GateFailure),
+                ):
+                    self.runner._verify_pokemon_reference(log)
+                self.assertNotIn("pokemonReference", self.runner.provenance)
+                (self.runner.evidence / "reports/pokemon-reference/verification.json").unlink()
+                report_path.unlink()
+                (self.runner.reference_output / "PokemonReference.sqlite").unlink()
+                self.runner.reference_output.rmdir()
+
+    def _assert_rehashed_typed_mutation_blocks_handoff(self, mutate):
+        self._initialize_with_stage_state()
+
+        def accept_legacy(_log):
+            self._write_legacy_candidate()
+            self.runner.cache_decision = {
+                "candidateValidation": {"status": "passed"},
+                "generation": {"status": "not_run_exact_cache_hit"},
+            }
+
+        def changed_producer(args, log, env):
+            self._write_reference_outputs(args, log, env)
+            path = self.runner.reference_output / "verification.json"
+            report = json.loads(path.read_bytes())
+            mutate(report["typedReads"])
+            binding = report["typedReadBinding"]
+            original_digest = binding["valuesSHA256"]
+            binding["valuesSHA256"] = hashlib.sha256(release_verification.reference_json_bytes(report["typedReads"])).hexdigest()
+            self.assertNotEqual(original_digest, binding["valuesSHA256"])
+            path.write_text(json.dumps(report))
+            return 0
+
+        with (
+            patch.object(self.runner, "_provision_crawler", return_value=None),
+            patch.object(self.runner, "_package_provision", return_value=None),
+            patch.object(self.runner, "_network_probe", return_value=None),
+            patch.object(self.runner, "_select_legacy_catalog", side_effect=accept_legacy),
+            patch.object(self.runner, "_run_process", side_effect=changed_producer),
+        ):
+            self.assertEqual(self.runner._catalog(), 2)
+        self.assertEqual(self.runner.first_failure["gate"], "catalog_verify")
+        self.assertIn("Incomplete typed Pokémon reference reads", self.runner.first_failure["message"])
+        self.assertEqual(self.runner.first_failure["failureKind"], "candidate_binding")
+        self.assertEqual(self.runner.cache_decision["pokemonReference"], {"status": "failed"})
+        self.assertFalse(self.runner.cache_save_eligible)
+        self.assertNotIn("pokemonReference", self.runner.provenance)
+        self.assertEqual(self.runner.gates["stage_handoff_write"]["status"], "not_run")
+        self.assertFalse((self.runner.evidence / "stage-handoff.json").exists())
+
+    def test_handoff_rejects_rehashed_rotom_without_base_stats(self):
+        self._assert_rehashed_typed_mutation_blocks_handoff(lambda typed: typed["rotom"][0].pop("base"))
+
+    def test_handoff_rejects_rehashed_empty_scarlet_hidden_members(self):
+        self._assert_rehashed_typed_mutation_blocks_handoff(lambda typed: typed["scarletRoleMembers"]["hidden"].clear())
+
+    def test_app_handoff_rejects_old_receipt_and_scoped_artifact_substitution(self):
+        self._initialize_with_stage_state()
+        log, key, digest, source, lock, handoff = self._write_valid_stage_handoff()
+        path = self.runner.evidence / "stage-handoff.json"
+        old = dict(handoff, schemaVersion=2)
+        old.pop("pokemonReference")
+        path.write_text(json.dumps(old))
+        with self.assertRaises(release_verification.GateFailure):
+            self.runner._validate_stage_handoff(log)
+        path.write_text(json.dumps(handoff))
+
+        with (
+            patch.object(self.runner, "_repository_state", return_value=handoff["repository"]),
+            patch.object(ci_verification.catalog_cache, "build_catalog_fingerprint", return_value={"key": key}),
+            patch.object(self.runner, "_observe_toolchain", return_value=self._toolchain_values()),
+            patch.object(self.runner, "_snapshot_source_database", return_value=source),
+            patch.object(self.runner, "_lock_snapshot", return_value=lock),
+            patch.object(self.runner, "_resolve_simulator"),
+        ):
+            database = self.runner.reference_output / "PokemonReference.sqlite"
+            report = self.runner.reference_output / "verification.json"
+            retained = self.runner.evidence / handoff["pokemonReference"]["retainedReport"]
+            for artifact in (database, report, retained):
+                with self.subTest(artifact=artifact):
+                    original = artifact.read_bytes()
+                    artifact.write_bytes(original + b" ")
+                    with self.assertRaises(release_verification.GateFailure):
+                        self.runner._validate_stage_handoff(log)
+                    artifact.write_bytes(original)
+            sidecar = database.with_name(database.name + "-wal")
+            sidecar.touch()
+            with self.assertRaises(release_verification.GateFailure):
+                self.runner._validate_stage_handoff(log)
+            sidecar.unlink()
+            with database.open("rb"), self.assertRaisesRegex(release_verification.GateFailure, "still open"):
+                self.runner._validate_stage_handoff(log)
+            report.unlink()
+            report.symlink_to(retained)
+            with self.assertRaises(release_verification.GateFailure):
+                self.runner._validate_stage_handoff(log)
 
     def test_rejected_exact_key_regenerates_without_attempting_same_key_save(self):
         self._initialize_with_stage_state()
@@ -647,10 +940,12 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         with (
             patch.object(self.runner, "_capture_cache_restore", side_effect=observe_restore),
             patch.object(self.runner, "_validate_exact_cache_candidate", side_effect=reject_candidate),
-            patch.object(release_verification.VerificationRunner, "_catalog_verify", new=generate),
+            patch.object(release_verification.VerificationRunner, "_select_legacy_catalog", new=generate),
+            patch.object(self.runner, "_verify_pokemon_reference") as verify_reference,
         ):
             self.runner._catalog_verify(log)
 
+        verify_reference.assert_called_once_with(log)
         self.assertEqual(self.runner.cache_decision["generation"]["status"], "passed")
         self.assertEqual(
             self.runner.cache_decision["candidateValidation"]["validatorExitCode"],
@@ -934,9 +1229,10 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             patch.object(self.runner, "_run_process", side_effect=write_rejected_reports),
             patch.object(
                 release_verification.VerificationRunner,
-                "_catalog_verify",
+                "_select_legacy_catalog",
                 new=generate_from_sources,
             ),
+            patch.object(self.runner, "_verify_pokemon_reference") as verify_reference,
         ):
             self.runner._catalog_verify(log)
 
@@ -1240,7 +1536,8 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             patch.object(self.runner, "_validate_exact_cache_candidate") as validate_cache,
             patch.object(ci_verification.catalog_cache, "clear_partial_cache_payload"),
             patch.object(ci_verification.catalog_cache, "write_cache_payload", return_value={"sha256": "e" * 64, "bytes": 31}) as prepare_save,
-            patch.object(release_verification.VerificationRunner, "_catalog_verify", new=generate),
+            patch.object(release_verification.VerificationRunner, "_select_legacy_catalog", new=generate),
+            patch.object(self.runner, "_verify_pokemon_reference") as verify_reference,
         ):
             self.runner._catalog_verify(log)
 
@@ -1248,6 +1545,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         prepare_save.assert_called_once()
         self.assertTrue(self.runner.cache_save_eligible)
         self.assertEqual(self.runner.cache_decision["savePreparation"]["status"], "ready")
+        verify_reference.assert_called_once_with(log)
         self.assertEqual(self.runner.cache_decision["generation"]["status"], "passed")
 
     def test_forced_run_generates_without_cache_staging_or_payload_operations(self):
@@ -1277,7 +1575,8 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             patch.object(self.runner, "_capture_cache_restore", side_effect=observe_forced),
             patch.object(ci_verification.catalog_cache, "clear_partial_cache_payload") as clear_payload,
             patch.object(ci_verification.catalog_cache, "write_cache_payload") as write_payload,
-            patch.object(release_verification.VerificationRunner, "_catalog_verify", new=generate),
+            patch.object(release_verification.VerificationRunner, "_select_legacy_catalog", new=generate),
+            patch.object(self.runner, "_verify_pokemon_reference") as verify_reference,
         ):
             self.runner._catalog_verify(log)
 
@@ -1319,7 +1618,8 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             patch.object(self.runner, "_capture_cache_restore", side_effect=observe_miss),
             patch.object(ci_verification.catalog_cache, "clear_partial_cache_payload") as clear_payload,
             patch.object(ci_verification.catalog_cache, "write_cache_payload") as write_payload,
-            patch.object(release_verification.VerificationRunner, "_catalog_verify", new=generate),
+            patch.object(release_verification.VerificationRunner, "_select_legacy_catalog", new=generate),
+            patch.object(self.runner, "_verify_pokemon_reference") as verify_reference,
         ):
             self.runner._catalog_verify(log)
 

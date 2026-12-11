@@ -2,6 +2,10 @@
 
 Status: Accepted, 2026-11-03.
 
+**Amended 2026-12-10.** Core Data is still the production catalog. For the replacement, the versioned SQL schema and typed table mappings take over the compiled model's role once the native path qualifies. Both generators use the same pinned, reviewed inputs. Compare domain records and relationships across formats and verify each closed artifact separately. The partial native candidate cannot satisfy shipping validation. [Persistence decision](0009-sqlitedata-persistence.md)
+
+Keep generation explicit and offline, source acquisition separate, and generated databases out of Git. Builds consume existing artifacts. Safe installation and recovery, ordinary Git artwork, and the decision against Git LFS and history rewriting still apply. Update operative resource and command references when complete native generation qualifies. Retire obsolete legacy instructions with the last consumer, keeping the historical rationale below.
+
 This decision supersedes ADR-0001's image-to-LFS and history-rewrite decisions.
 Its source-generated database, explicit generation, validation, CI, and
 recovery decisions remain in effect.

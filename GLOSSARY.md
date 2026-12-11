@@ -49,6 +49,9 @@ A user-owned saved reference whose former target is absent or no longer uniquely
 Information created or personalized by the player that must survive application and reference-catalog updates, including caught records, saved teams, preferences, and purchase access.
 _Avoid_: Bundled catalog data
 
+**Caught Record**:
+A flag that a Pokémon species has been caught within a particular Game Dataset or the National Dataset, independent of its forms. There is at most one logical flag per species in a dataset.
+
 **Source Acquisition**:
 The gathering of external game information or media before it is accepted as production content.
 

@@ -1,0 +1,2430 @@
+{
+  "artifactSHA256": {
+    "finding-multisets.json": "2cef520ab5f6a50beff244a4697fb9c8ead1054cb06a925b8285dd25208e8f33",
+    "project.py": "a6bbb208508f3c3660ebab289ed1143486aa748279a256540b64a82ba2c53cbd",
+    "projection-definition.json": "4fe0ddbbfbffe728180fe3a0f2a9b4c92528d41cc9357ad29b9e34da3dff3ab7",
+    "scarlet-doduo.json": "c4b4a3a9d4eadd9082e32d2511e4663d0f761f4de64d9b272f9117b20a1be000"
+  },
+  "baselineManifestSHA256": "002118130004fffcadf3ba0a79295b089066fc2c64c654565a32183723bd72eb",
+  "byDataset": {
+    "alphaSapphire": {
+      "records": {
+        "count": 4140,
+        "sha256": "60595032eb400a9c77c657268519b9027c7ed9c94e6e658ded70cd276d591f5b"
+      },
+      "relationships": {
+        "count": 6945,
+        "sha256": "bd525f76597b90b9755bd5fed3a4dd1868e8a55ecaf11bca951090316a6fcfcc"
+      }
+    },
+    "black": {
+      "records": {
+        "count": 3618,
+        "sha256": "edc91974bfca53a89c3679ccc28f54be3d386f48e73add9e5e7aa2fc3e65117a"
+      },
+      "relationships": {
+        "count": 5973,
+        "sha256": "08cd7e8e5c64ab217c775083b7080dad643342e01121d675504116cc3b940cc5"
+      }
+    },
+    "black2": {
+      "records": {
+        "count": 3618,
+        "sha256": "1eb6a7ac88fb726b5bdd5d35d337ecc32730a42a7f74a23b494f73731a7b7bb4"
+      },
+      "relationships": {
+        "count": 5973,
+        "sha256": "46942456aa6d925e804a5a74d6c4c57ceb5695435bab9103e25ba222a45e298b"
+      }
+    },
+    "blue": {
+      "records": {
+        "count": 1062,
+        "sha256": "354f1aa633f9ae4695f641214708bbae39882a5bcb00fd2cd605e50bb04dc8dd"
+      },
+      "relationships": {
+        "count": 1359,
+        "sha256": "0a57e91c8c24d3e0b5687a5007d6b3e244cbe66abde1122dd425a9e4ba1faee6"
+      }
+    },
+    "brilliantDiamond": {
+      "records": {
+        "count": 2808,
+        "sha256": "17299843c1ea7f4175dd518f8a36bf70a87a04c0a71c13acccb4b29bcecf2f3c"
+      },
+      "relationships": {
+        "count": 4509,
+        "sha256": "8a26061d8688221ae2d078144e5452a183ff3b44efd390026ae4d0becd8d023b"
+      }
+    },
+    "crystal": {
+      "records": {
+        "count": 1562,
+        "sha256": "530f705bfac134560cf481e11c023b4b9f577ac1184e4b6451cde25dafddf955"
+      },
+      "relationships": {
+        "count": 2259,
+        "sha256": "699f509b26e7fb701f46e1e8ce85cea36ce5d90bdddd4cf6747dea3788ddf743"
+      }
+    },
+    "diamond": {
+      "records": {
+        "count": 2799,
+        "sha256": "9ef8abaa3b9fbbb2f77f155ca71549ee9c0f10349c971698f20b347cc920e9e5"
+      },
+      "relationships": {
+        "count": 4491,
+        "sha256": "60055792e0b871ca715091a86d45bfa28d38eb2d6bf0a27c90c40e7817b08900"
+      }
+    },
+    "emerald": {
+      "records": {
+        "count": 2246,
+        "sha256": "47c0332cc0735d0be26e30d37116fce09b9e69f2d5cabbd057d4cb730b6b0d00"
+      },
+      "relationships": {
+        "count": 3492,
+        "sha256": "43f5316b3813526499066b55ffdb9a9ddf14cd54c3d9a5fde5a2dd2a95682493"
+      }
+    },
+    "fireRed": {
+      "records": {
+        "count": 2246,
+        "sha256": "2d27d25f2fc6f65f271fec3490026bd22987ef7f3afbb0dc8c45406d7eca83d2"
+      },
+      "relationships": {
+        "count": 3492,
+        "sha256": "40b71530e3229d2bf8a42c0cd2b0cddaddf317fc4e4f6452b8a6dd047a56655b"
+      }
+    },
+    "global": {
+      "records": {
+        "count": 306,
+        "sha256": "91e1709339796960856de2822c6e7b66e81fd6cbee1372a9c1324860f1b7b0c4"
+      },
+      "relationships": {
+        "count": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    "gold": {
+      "records": {
+        "count": 1562,
+        "sha256": "d3683f4c01db352dbb8a211114c25c8898117a28af1ab4ec292f7ccca3cadcfd"
+      },
+      "relationships": {
+        "count": 2259,
+        "sha256": "51b36a97dec7d1e4ac8402d021a6fe0c5dc582e6acf8c3303005c3b42b14fcd2"
+      }
+    },
+    "heartGold": {
+      "records": {
+        "count": 2799,
+        "sha256": "fcc2ffa2ac61f4893050f869d0c3d4e78eccfa43b92f14abf184197268052a1a"
+      },
+      "relationships": {
+        "count": 4491,
+        "sha256": "1bf60ad44f437afffa35fa92e3bfc472dd094b2f337cefb98285c9f60fbac029"
+      }
+    },
+    "leafGreen": {
+      "records": {
+        "count": 2246,
+        "sha256": "b931f143e43ae7eaae1de3015165da0daa4cf8b9286e5436e5fadde8e3119564"
+      },
+      "relationships": {
+        "count": 3492,
+        "sha256": "624ddf0559416461dd6c3fad37f0c9d0ce8dbc4c3f06e69a30226e10e017b167"
+      }
+    },
+    "legendsArceus": {
+      "records": {
+        "count": 1583,
+        "sha256": "a7503afca609cdbc5876fbe7a6331f381958d4962580831879e77395648a71b8"
+      },
+      "relationships": {
+        "count": 2310,
+        "sha256": "294afa8164552d7be7bc798fca64665dc6a5974e0006d49d0bf8f4910d778f16"
+      }
+    },
+    "letsGoEevee": {
+      "records": {
+        "count": 1171,
+        "sha256": "d4ccf8a1852bc2f90bc0b28863bcb54cd6b17ebddafbfdeb36f5cf823599a903"
+      },
+      "relationships": {
+        "count": 1575,
+        "sha256": "5ec24b4d18855f1806daf948b0c01c9e52c3b7be4473cc781424057570fd094a"
+      }
+    },
+    "letsGoPikachu": {
+      "records": {
+        "count": 1171,
+        "sha256": "32ea72bbfe6bca8541464a460cc3236df68441393bc4150cb59db079cc431131"
+      },
+      "relationships": {
+        "count": 1575,
+        "sha256": "6d5d19f2b3c6f78fe643b125a51b34a9fc51f8fb8a1b708180014c61673050fd"
+      }
+    },
+    "moon": {
+      "records": {
+        "count": 4635,
+        "sha256": "baa3b3b830aac1437fbcc74c555c1fa91b043383a7a6a3d1f6316ab42f17d121"
+      },
+      "relationships": {
+        "count": 7854,
+        "sha256": "7e2b6c44c4e243949dff4fe45cdd7a10d46e3ae68509fc1407cf7787af138bb2"
+      }
+    },
+    "national": {
+      "records": {
+        "count": 6266,
+        "sha256": "8153b0442f4c50791641f2f4322e3548b38266b26cd94ac757150179d0cdc89e"
+      },
+      "relationships": {
+        "count": 10893,
+        "sha256": "f8676ae5bf5110f10f0e045f98ebf49a276874c24dc8eb2257d0cf7766a9409e"
+      }
+    },
+    "omegaRuby": {
+      "records": {
+        "count": 4140,
+        "sha256": "2b1506908fd386530ee91628f39aebaf5cd0dd021b24d6ae2d6656c2e0762025"
+      },
+      "relationships": {
+        "count": 6945,
+        "sha256": "99ee61b7476b3385050d712c0fbb849553bb272f3b15f425ead0cf710cf055f6"
+      }
+    },
+    "pearl": {
+      "records": {
+        "count": 2799,
+        "sha256": "e6b2efb97ad05f7b6040273692a330cf0aad21b0b88b11ef253e6ae655b587a1"
+      },
+      "relationships": {
+        "count": 4491,
+        "sha256": "32b54a7ec51edc879823a4015b07ff5f5b618812f04e3577168d955d6176a662"
+      }
+    },
+    "platinum": {
+      "records": {
+        "count": 2799,
+        "sha256": "7e04e64602387cadd871880311886a4b4079d098052628b3ca9c0f0756f823b0"
+      },
+      "relationships": {
+        "count": 4491,
+        "sha256": "cd21bf4dbb5497f679a5408dacca07f27dd252c30afe6af37b0b76d3ad442e75"
+      }
+    },
+    "red": {
+      "records": {
+        "count": 1062,
+        "sha256": "235a0a80f71935211a1783c666ffaa44522a75d89bdbad574b1a3834dfd83e03"
+      },
+      "relationships": {
+        "count": 1359,
+        "sha256": "82b01d42aad81b27d6388c5328d12606a16ac0ed8ae7b4c084aaf7d08c7726c7"
+      }
+    },
+    "ruby": {
+      "records": {
+        "count": 2246,
+        "sha256": "46737623d8b9499cf05dbe9eeea7f1c39f5673d0c6fc9fe836df9c2bfa8bca82"
+      },
+      "relationships": {
+        "count": 3492,
+        "sha256": "689ab73e526bc90163422536fca8abe20323e71259e03c2625c37b3c81e6636a"
+      }
+    },
+    "sapphire": {
+      "records": {
+        "count": 2246,
+        "sha256": "747b1db7522640dbf91f4c63fd2a94e02e1f17b82e34a38ad202e9f838932df9"
+      },
+      "relationships": {
+        "count": 3492,
+        "sha256": "fe6ebb3349aa4a23f15d7ac220286f71579aa6e7d193a505582f91132e2a8cae"
+      }
+    },
+    "scarlet": {
+      "records": {
+        "count": 4016,
+        "sha256": "874f1825350c735a3aef47fc5eeaa17d77b1c08d1064478464cebe90d0ebb98c"
+      },
+      "relationships": {
+        "count": 6738,
+        "sha256": "4680b283fdeae5fca91a77f5e5f36a9ff8b1011bd797421d95fa50c6a6b158e5"
+      }
+    },
+    "shield": {
+      "records": {
+        "count": 3990,
+        "sha256": "0873052732552f7190d166136e3610db1464f8cfe5450fcae67710a9ebba815e"
+      },
+      "relationships": {
+        "count": 6702,
+        "sha256": "fb622ff77dce951391feb21b8a51ee804f5c12f7a781b6b0d2a9cea5798c0b32"
+      }
+    },
+    "shiningPearl": {
+      "records": {
+        "count": 2808,
+        "sha256": "e90dbca4ac1d9ad9259476cd1ea57be0809821ede79b5afe6654d9b897d1f301"
+      },
+      "relationships": {
+        "count": 4509,
+        "sha256": "269fdd861873a7ac067edb6858f78f57db4efc4800243354496e81208ead1acf"
+      }
+    },
+    "silver": {
+      "records": {
+        "count": 1562,
+        "sha256": "eb268ad7f6e94628711e4d2a053cfc2002c9a65100e16877da37ebed3965b993"
+      },
+      "relationships": {
+        "count": 2259,
+        "sha256": "0a5bba9a0ce3fa84a6c549fb9d1bbde155d5b3b887e58e87e35fdeae582366ec"
+      }
+    },
+    "soulSilver": {
+      "records": {
+        "count": 2799,
+        "sha256": "42916ff9e151aee6da0a7c89a4cd0fe8abecd38272ab5e17e3aebda9874d5fb9"
+      },
+      "relationships": {
+        "count": 4491,
+        "sha256": "35a0325203aa57cece84afb6f3aecc4ca429a9a54d3b9f786c8aedbd721e88ab"
+      }
+    },
+    "sun": {
+      "records": {
+        "count": 4635,
+        "sha256": "c328538834bd763439855e6506e3eaa0d7c9cb7201715baeaf8b9aba6782ed5e"
+      },
+      "relationships": {
+        "count": 7854,
+        "sha256": "608076bf6e4b24e7a08ac2d6ae14d9cbc9bde3b78b54d382c972595cdf9d842a"
+      }
+    },
+    "sword": {
+      "records": {
+        "count": 3990,
+        "sha256": "2b8c941583e0217d15d50dc839f6bbe8cfcaf1579745eb569d17d60eb9104442"
+      },
+      "relationships": {
+        "count": 6702,
+        "sha256": "24ce05d768054690426a7c1ea60ac5d92f876b869dfbbf880b421853c1044f5e"
+      }
+    },
+    "ultraMoon": {
+      "records": {
+        "count": 4672,
+        "sha256": "02ebbf0523223d564848804020854cd6eda07590a066885107adcd1340819dff"
+      },
+      "relationships": {
+        "count": 7923,
+        "sha256": "00d21b628223b0024118f64b9f05c139417fed46da936c05f1795aa9a10bf95f"
+      }
+    },
+    "ultraSun": {
+      "records": {
+        "count": 4672,
+        "sha256": "9b2034f051bffdad1e0aec778d27c6f03e121024ac47e0190fbea489b5617c82"
+      },
+      "relationships": {
+        "count": 7923,
+        "sha256": "68d92e4009c5a02728846fe8fab1c39b8d123f8812e715d8a6c2023cb1fb533f"
+      }
+    },
+    "violet": {
+      "records": {
+        "count": 4016,
+        "sha256": "788da25b66686138defc7f06ddbbf075c422467adb26a5bd07f75ef10a832f38"
+      },
+      "relationships": {
+        "count": 6738,
+        "sha256": "dd2ea396a26ce9c4b7038c4ef08c1dd9fd3c5f133dd36ab46ad88bfe4fc3d9e3"
+      }
+    },
+    "white": {
+      "records": {
+        "count": 3618,
+        "sha256": "dee9b9fda4358ef5f3dacc916663b0d4e8b2d893093aa166cf07d02c4658fec8"
+      },
+      "relationships": {
+        "count": 5973,
+        "sha256": "65515aae203cc0e8e4d7d2b733be6326202cc4ff4be73202502f7726c2ed5cf6"
+      }
+    },
+    "white2": {
+      "records": {
+        "count": 3618,
+        "sha256": "4c9c92576cdedfa42f03c164f67a36ca29be81ad4150221f3fb690b4053d1686"
+      },
+      "relationships": {
+        "count": 5973,
+        "sha256": "5e0390f0d499a1c459e3dc048878f452b2026ea4f2bdb7d4556705c08452ec91"
+      }
+    },
+    "x": {
+      "records": {
+        "count": 4089,
+        "sha256": "8f8805cbcd6571fb46f30f66d0fe89406ec44152e5d00032bb6565a60f866653"
+      },
+      "relationships": {
+        "count": 6843,
+        "sha256": "2720787be600fc0313262609814e2bad80905cbbfdb422bfb74a9a0f541e187a"
+      }
+    },
+    "y": {
+      "records": {
+        "count": 4089,
+        "sha256": "da9c83628e3639a2667d213491e71740cc0187b2f1071c49e25355872063195b"
+      },
+      "relationships": {
+        "count": 6843,
+        "sha256": "6ea625156b1ed5af62f9c8cc31f7ea3d222fb3fbd1e5ea933eb5b571303fc679"
+      }
+    },
+    "yellow": {
+      "records": {
+        "count": 1062,
+        "sha256": "782fbd2c07a7fe1344366191fa0c52cdd76903e3394c3c153522f84a018a0a7a"
+      },
+      "relationships": {
+        "count": 1359,
+        "sha256": "397da20a45aa1106ef932297c07cfeca5df589795a0939516057168cd054a3f1"
+      }
+    }
+  },
+  "byFamily": {
+    "abilities": {
+      "records": {
+        "count": 11934,
+        "sha256": "e44645f906734238b016e080b0afa4a4cf54fc2aea8d9ebeaa3fa146d6a27878"
+      },
+      "relationships": {
+        "count": 63702,
+        "sha256": "fe7d3c2bd23f55eca06ae6a2a7afb6dbf0c6de05f2ff2596aaebba53e439f52d"
+      }
+    },
+    "dataset": {
+      "records": {
+        "count": 38,
+        "sha256": "df4beaeffcd52c49524269fc09f6a2618b28c59125ada489798fe4d18cfb7c49"
+      },
+      "relationships": {
+        "count": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    "formsAndStats": {
+      "records": {
+        "count": 63702,
+        "sha256": "efd585fdc6646dd4408534632b6d0d4f8685051f2c9c0ed925ada4f8cd1f9807"
+      },
+      "relationships": {
+        "count": 63702,
+        "sha256": "919f3c6627f59194cbc4d3a5abddb6daefcaa030dfd90904355a81bddae37f7c"
+      }
+    },
+    "pokedexNumbers": {
+      "records": {
+        "count": 19546,
+        "sha256": "4dab0aac12f3320157e830ac568ccd8c4aacdc40a9966cd11573aa1527b872fa"
+      },
+      "relationships": {
+        "count": 19546,
+        "sha256": "53ded4a03fcf57a942f7da11586f88fef1a26d2269cf059bf568f63b6bed0e62"
+      }
+    },
+    "pokemon": {
+      "records": {
+        "count": 19546,
+        "sha256": "2381897d59157faef8f83bfa0689943e9bc0853a44043743e2c796964f777998"
+      },
+      "relationships": {
+        "count": 39092,
+        "sha256": "62e1c02984b26a75634aa3c968ec669cc7d7c57cd01c7be07f0ec217eea0366a"
+      }
+    }
+  },
+  "byFamilyAndDataset": {
+    "abilities": {
+      "alphaSapphire": {
+        "records": {
+          "count": 306,
+          "sha256": "dde77ec483d917849069b0f77e0f9e5fc45abc20666d4c5b3d241ff8474d354d"
+        },
+        "relationships": {
+          "count": 2391,
+          "sha256": "4a7fa636022c98ccfc230d0898b8e358347370900ae646ccf5cf29a1f75e6aad"
+        }
+      },
+      "black": {
+        "records": {
+          "count": 306,
+          "sha256": "edfa50297be8b852b395d3069ac7047993d0896985cb56bba18135a791b2e120"
+        },
+        "relationships": {
+          "count": 2013,
+          "sha256": "0330bdb6ca00d633ccbfea28c56bb7b580d252f2946023006786d4e6dadc6beb"
+        }
+      },
+      "black2": {
+        "records": {
+          "count": 306,
+          "sha256": "93b6eb45448523c9b6e881937128d37171f4d4047ea4cc2a214725c7699ead87"
+        },
+        "relationships": {
+          "count": 2013,
+          "sha256": "add204292d97d2f8fdea1840f17e3c4a03d02f75f50658be5f4fb8b76580ff16"
+        }
+      },
+      "blue": {
+        "records": {
+          "count": 306,
+          "sha256": "fd6e68ff0e8d5e4fa33c1d63f4df481adc676ed14d8fda53de3def4a1835b3cd"
+        },
+        "relationships": {
+          "count": 453,
+          "sha256": "e7636cdb5c27bd1c9323056d3a0deecb1069f54c4e6a5504a15782abfd94c0cc"
+        }
+      },
+      "brilliantDiamond": {
+        "records": {
+          "count": 306,
+          "sha256": "19447d9e9dc1f60f960106df7acd7d5b5902c48b166d684ce4b7b19ce4fc79b3"
+        },
+        "relationships": {
+          "count": 1515,
+          "sha256": "ba42ff2df1cfd3e75b7949bb179c65619af36f8885a15acf1eac2f65ea0d2f54"
+        }
+      },
+      "crystal": {
+        "records": {
+          "count": 306,
+          "sha256": "7be11e5cbaeb04f7f6d9a3427eb720217804406ff9c4c4f5a4a899d8a5921031"
+        },
+        "relationships": {
+          "count": 753,
+          "sha256": "d2ca2d6568179e6ed8fb9e2684979434355291b5da85b5ecb08f2a6716cba18b"
+        }
+      },
+      "diamond": {
+        "records": {
+          "count": 306,
+          "sha256": "49ca56b34caa41cfd41a8b27e7bd192b78063d82abcddd6c92ad1f9cb4615286"
+        },
+        "relationships": {
+          "count": 1506,
+          "sha256": "5a8713bca311a53de1d8bfa17277690c1b3db9733e4dfd8f31df4d53d8e6717a"
+        }
+      },
+      "emerald": {
+        "records": {
+          "count": 306,
+          "sha256": "85558d38dff11d63cda6837da76e8c8b42c3f11ae5ac9f24a032d067d7e42866"
+        },
+        "relationships": {
+          "count": 1167,
+          "sha256": "0cb7641c69ed84a88bfe165d034e84b61fe354069b9cd3a548f3284d3c376768"
+        }
+      },
+      "fireRed": {
+        "records": {
+          "count": 306,
+          "sha256": "611cb5c900e09bea8f3b9d27a8a10f55b7dc4b20596fe5e1e25f97f29ed274f7"
+        },
+        "relationships": {
+          "count": 1167,
+          "sha256": "305dac41b25646a545c62eca32631ebe1ec58b617d1a493f5bc00b9b26e0473e"
+        }
+      },
+      "global": {
+        "records": {
+          "count": 306,
+          "sha256": "91e1709339796960856de2822c6e7b66e81fd6cbee1372a9c1324860f1b7b0c4"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "gold": {
+        "records": {
+          "count": 306,
+          "sha256": "d1a412013f08d77eb8947c4568f907d0571997838b83c2b1d2155394646af7d3"
+        },
+        "relationships": {
+          "count": 753,
+          "sha256": "44dd95fec19fd2756252b69984078220337ade97f0ab7400be9136ba7fde8efa"
+        }
+      },
+      "heartGold": {
+        "records": {
+          "count": 306,
+          "sha256": "796c1d68819faffbca6e5085f27c2c0f2a6f000878397331501010af91d6473a"
+        },
+        "relationships": {
+          "count": 1506,
+          "sha256": "f5fbeb6d364e6699cbaf7a13cc60d56a06758f39d0075f7d89a4b18e59aca50e"
+        }
+      },
+      "leafGreen": {
+        "records": {
+          "count": 306,
+          "sha256": "3977e2c2dd37f9b889566295c1c7b74440edba4a3c807c9b3d5a17438a56ba68"
+        },
+        "relationships": {
+          "count": 1167,
+          "sha256": "f5f2feca47d9590e631714e65bc638e98696dd4156b7fdcaba001192698be776"
+        }
+      },
+      "legendsArceus": {
+        "records": {
+          "count": 306,
+          "sha256": "4e63578f0d5c2fab1d5da22f0fd88ab770a8227aba817ee4a2c94e65a724367b"
+        },
+        "relationships": {
+          "count": 792,
+          "sha256": "e49eee65312af57c49e55cb7ea295e9f81a81f7d013d58f0f1b67f8e80f746ba"
+        }
+      },
+      "letsGoEevee": {
+        "records": {
+          "count": 306,
+          "sha256": "cad6e9ded6950c25574618cfdd8bc01ff7298d83e0cb10745f6e7d034c39efae"
+        },
+        "relationships": {
+          "count": 558,
+          "sha256": "2683ce23a8926515d961d5f5fbf82cf12e58b508b6a4c095bd57401c105b73c1"
+        }
+      },
+      "letsGoPikachu": {
+        "records": {
+          "count": 306,
+          "sha256": "2ce5c614b3fcacb08ae9878b54c0bfdaf384fb6d42848c4ad1697bc8f421085d"
+        },
+        "relationships": {
+          "count": 558,
+          "sha256": "09d56eed57c5f6104d095862eee8d0c71299514ee52a717d4dc985b82b43e2ec"
+        }
+      },
+      "moon": {
+        "records": {
+          "count": 306,
+          "sha256": "12828d08d63fd6324add7ba4f9608acb757ec7b87efff60c68dd8ada32e6e1cd"
+        },
+        "relationships": {
+          "count": 2724,
+          "sha256": "b74976fa915372eef7303c290a5dee7e019e60da496cffb44a26f8c2c32dcc26"
+        }
+      },
+      "national": {
+        "records": {
+          "count": 306,
+          "sha256": "aebef2b892cd8cfb42feb92cd537698a29b3108e9570ffb0c1e0c0ffab702624"
+        },
+        "relationships": {
+          "count": 3909,
+          "sha256": "9034a886e1f277ca5e00f4016ab8335c9f52388c8e43e6bda50ccbb04109eb4e"
+        }
+      },
+      "omegaRuby": {
+        "records": {
+          "count": 306,
+          "sha256": "aaa9cfee31bf7ceb744763e96320a881dc6fe8146710f046638043d037a881a6"
+        },
+        "relationships": {
+          "count": 2391,
+          "sha256": "d54bd2a3919c688cbdf8bceaeedbecdf788e239a752d47a2f4b9c40926ff822c"
+        }
+      },
+      "pearl": {
+        "records": {
+          "count": 306,
+          "sha256": "a7732de7f2831bbc7e629b997c450fea6a7cec5e64571e1d82c3ed555dc4d640"
+        },
+        "relationships": {
+          "count": 1506,
+          "sha256": "ba59a3f2c8dea98ee6eb37ad3d8db2eaf5b1919f5b7b611e589f7e9316fa4cdd"
+        }
+      },
+      "platinum": {
+        "records": {
+          "count": 306,
+          "sha256": "f565b8c86f915b3ec764941d81cd7d8ec3c8f6f50b37fd4f686ed8124796adb3"
+        },
+        "relationships": {
+          "count": 1506,
+          "sha256": "25894f9c1a777f18a9bc2f59a85249cba785c7b0669dc7f5fab41c30ad4fb47f"
+        }
+      },
+      "red": {
+        "records": {
+          "count": 306,
+          "sha256": "6526cb926ba87fc9081b1de285ccad79d067f0e2fa6b2887e8b9934fee55cf0b"
+        },
+        "relationships": {
+          "count": 453,
+          "sha256": "e678192d871ed968bc62245d3a802b051965de013854758232f532e5773d5ce7"
+        }
+      },
+      "ruby": {
+        "records": {
+          "count": 306,
+          "sha256": "3b3475ee1c95b2e12bb382e60e4b6dfcc36044e62778c9a1e673ab1f184a574f"
+        },
+        "relationships": {
+          "count": 1167,
+          "sha256": "95c78193967e9991707720fad3d0649a6120ef1ea3394a55983e47b2c34272ff"
+        }
+      },
+      "sapphire": {
+        "records": {
+          "count": 306,
+          "sha256": "b59e097db0668b8735dad3ea4d9dd02c80a6d0ded4cc52c0373934023f7f89ae"
+        },
+        "relationships": {
+          "count": 1167,
+          "sha256": "9ae6ed1d9ab3a9849863eddb15b8454603764cc360b4d75ae538c9ecebf6d35f"
+        }
+      },
+      "scarlet": {
+        "records": {
+          "count": 306,
+          "sha256": "e6d1cc50140068d80d79549d15b20c500570a41c4f697dbd80f72fa654cbe5be"
+        },
+        "relationships": {
+          "count": 2349,
+          "sha256": "e9a61344a408809fa11d6f2cc1a76e7d41b8a9d5663a44dc8c2d174ef4bcc997"
+        }
+      },
+      "shield": {
+        "records": {
+          "count": 306,
+          "sha256": "6e923c0089209dcf856430e3d74aa90ac0cb0a44f47e6d3ac9fd123f00fc0093"
+        },
+        "relationships": {
+          "count": 2355,
+          "sha256": "4a4da4f986fa119128adcd82c3f1832d27eff8a4f8cd6431a16796f2979db860"
+        }
+      },
+      "shiningPearl": {
+        "records": {
+          "count": 306,
+          "sha256": "42efe9404fe3bf935e1176edbafcf413c60349c33817df4726927dc1029bd4c9"
+        },
+        "relationships": {
+          "count": 1515,
+          "sha256": "162df592c784954aaac454236bac2ebc75b9ec045c67ae49a87566de6dbb6753"
+        }
+      },
+      "silver": {
+        "records": {
+          "count": 306,
+          "sha256": "da9a698618ceaced996843804de875983fde2e340a7728cd16a269b045425483"
+        },
+        "relationships": {
+          "count": 753,
+          "sha256": "ca32bb91c31295e27d9c3655d9c9edf221a040b09618b73b8ede6605141a2bf0"
+        }
+      },
+      "soulSilver": {
+        "records": {
+          "count": 306,
+          "sha256": "aad5f663459fcc3aea7635654630d57545939a5f75501d45b63f1457ed4bd252"
+        },
+        "relationships": {
+          "count": 1506,
+          "sha256": "91ddee18e8007fc0f9f299169926f11297dabae52add0f5208e843211e8be16c"
+        }
+      },
+      "sun": {
+        "records": {
+          "count": 306,
+          "sha256": "58e959c4f0e44f6c4ce468d37fc1909e8fefcf1ba7a42d77391846c084ff6d76"
+        },
+        "relationships": {
+          "count": 2724,
+          "sha256": "e7a613fe47cd41ae9f2592a8fd89a09552958f405884827913cab217b6d120a9"
+        }
+      },
+      "sword": {
+        "records": {
+          "count": 306,
+          "sha256": "662da23f7ed841e4d774e22fe08361e463e0b9b8af5bbc9d9103c160f2855338"
+        },
+        "relationships": {
+          "count": 2355,
+          "sha256": "672fea9aca4951f2a4b656292799464b03f044250233b888f8e27c766df1746d"
+        }
+      },
+      "ultraMoon": {
+        "records": {
+          "count": 306,
+          "sha256": "387d1187010e419bbdb12eb67f8c77966110d2a28ee335eba1b29fc9b31cf4a2"
+        },
+        "relationships": {
+          "count": 2751,
+          "sha256": "2142529a9a4375cc00a64458a82fc476e135ccb612b76ec134c81bfdba336046"
+        }
+      },
+      "ultraSun": {
+        "records": {
+          "count": 306,
+          "sha256": "c9d788f48c245d9ffb5eb55ee343e44bdabdd75fa03a9d9007cfe6e01d7f51ce"
+        },
+        "relationships": {
+          "count": 2751,
+          "sha256": "27245d66bc51525555a58596acb5d8bbf0063661bc16e7163ee28d34dd64386e"
+        }
+      },
+      "violet": {
+        "records": {
+          "count": 306,
+          "sha256": "4f393c8d155ed9e035a922a5697223042a1a9871ad90ce1279ab02b1b7d2ac32"
+        },
+        "relationships": {
+          "count": 2349,
+          "sha256": "7459be433bfec7d08908b3020f4464af5fb0f3747724734a87e22aa3b53e828d"
+        }
+      },
+      "white": {
+        "records": {
+          "count": 306,
+          "sha256": "b2c4b8340e365bfbdb2f1e128e03d90f53455dfa33d0176d1289ceaf05681117"
+        },
+        "relationships": {
+          "count": 2013,
+          "sha256": "e304ebfdf974e87d5a4b894e5c368ae5a0c6d9f1136e1ed30da97a8f8182bdb2"
+        }
+      },
+      "white2": {
+        "records": {
+          "count": 306,
+          "sha256": "29b3f62db4d79a17b282f65af18691289910f4d7b2a002cb2521f6b07e8bfb2a"
+        },
+        "relationships": {
+          "count": 2013,
+          "sha256": "051871577b1ad09d26c13c83589dbf84906da5d98b0c7fe4ba6231ab8757098e"
+        }
+      },
+      "x": {
+        "records": {
+          "count": 306,
+          "sha256": "c886057c8ae1abd2be27caa397b96cf36d4016f3c010745a628e19028dfcd349"
+        },
+        "relationships": {
+          "count": 2340,
+          "sha256": "b755d220c5e4214efca5ee79c57b0364f185f48be5d19b7368476ef13b0162e5"
+        }
+      },
+      "y": {
+        "records": {
+          "count": 306,
+          "sha256": "1e749cbf3880ac480b4c2ff775cd86d89f70c208187e2afdc7817095ecf2382d"
+        },
+        "relationships": {
+          "count": 2340,
+          "sha256": "69d95600533a002e21abd7fa0542cdd11f573a0d8ff41c82556fd2926e8e74c4"
+        }
+      },
+      "yellow": {
+        "records": {
+          "count": 306,
+          "sha256": "221db0a730bc917f6c9632b96ac20559375a2d705382fa3d632323240e9e8c5a"
+        },
+        "relationships": {
+          "count": 453,
+          "sha256": "0096c3e610d521a80b69e0574716f09576f72b50a825ec3f5b89376c5a4759e3"
+        }
+      }
+    },
+    "dataset": {
+      "alphaSapphire": {
+        "records": {
+          "count": 1,
+          "sha256": "0a0af72eb6c1a407ae27db89b90edb01dc2f4c239375e6fc32d9ba7fff6334d7"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "black": {
+        "records": {
+          "count": 1,
+          "sha256": "67de7e2156cf0d75b129a3e4b58b25c0a2fc7d5f4b2505723dfc374891604d2b"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "black2": {
+        "records": {
+          "count": 1,
+          "sha256": "0f04059af7057ff77d8b58a50f1e440e8799d81eef94137db43c7cda20446626"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "blue": {
+        "records": {
+          "count": 1,
+          "sha256": "effbbde8e799a3f15b57de4af11d5582eec62342972b1a942a899d1fe63c3f9e"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "brilliantDiamond": {
+        "records": {
+          "count": 1,
+          "sha256": "8918305b93613dc568cd1401aefc91f603a7a6f006261e7e586ea57d0cb1bd28"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "crystal": {
+        "records": {
+          "count": 1,
+          "sha256": "2c8e1d594c99b7ac083591054c2b44101567896e45d9a07eb402f2793d6609f7"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "diamond": {
+        "records": {
+          "count": 1,
+          "sha256": "688d43419630b9990812657f3baedf61181bc11732be9687168182a2ea62cdb0"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "emerald": {
+        "records": {
+          "count": 1,
+          "sha256": "df892db529ca3d22ef9314ad4de66f0cd89e5527796e6cd6c904800b283eb948"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "fireRed": {
+        "records": {
+          "count": 1,
+          "sha256": "27d9b9159406f8c8cb46304bd83f70088d34c64897dfc715d78ef28a4361be64"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "global": {
+        "records": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "gold": {
+        "records": {
+          "count": 1,
+          "sha256": "658eb6bb5d60e7067db1fbad731f0360b17073867f8af55ca3006e97ece73dcd"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "heartGold": {
+        "records": {
+          "count": 1,
+          "sha256": "562b94f92f6ae1c11f4707755118387e9be4c5e58c1da51434a45ffbf4e58214"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "leafGreen": {
+        "records": {
+          "count": 1,
+          "sha256": "8f4117f6487322fa5e6820d53f9cd72a79b0eea04f8aa66b9556551394a23e25"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "legendsArceus": {
+        "records": {
+          "count": 1,
+          "sha256": "bbf889f256c72ca744e483d6a4263496741d38bb5350ba5787d07e750067fd5b"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "letsGoEevee": {
+        "records": {
+          "count": 1,
+          "sha256": "d92768187a189391ad267915dc506ba2596976ac1f3e4c87731ee0225583bef8"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "letsGoPikachu": {
+        "records": {
+          "count": 1,
+          "sha256": "65dd359aab5a93aacc668f67eb814f5f081d6b517e5efd93c69904ea3bf59507"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "moon": {
+        "records": {
+          "count": 1,
+          "sha256": "202f6986260a42e12d15b52fac3d8c1f58484da8f43a4b482242ff4504db41ce"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "national": {
+        "records": {
+          "count": 1,
+          "sha256": "6de11f37750c4501404db5c1f5ccfd4948d6dd44d95c9a97a63271dfca14da6b"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "omegaRuby": {
+        "records": {
+          "count": 1,
+          "sha256": "21e2f3dc60f22f321a771a1d5fdb4d44633d48f1bf90a5b9103c26576f6680d5"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "pearl": {
+        "records": {
+          "count": 1,
+          "sha256": "d6b986cd70696461fa616a5782f262a75114aa508711218132a4d7220bafd8f0"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "platinum": {
+        "records": {
+          "count": 1,
+          "sha256": "639503272ec0c13b9e0bd92ea4e2623fb11a1539a670de48096e96752d8948e8"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "red": {
+        "records": {
+          "count": 1,
+          "sha256": "2f759184eba7e00421b0bc40ebe9ca4211a1b704366d2d54b70e447cbbaeaa00"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "ruby": {
+        "records": {
+          "count": 1,
+          "sha256": "e296aa30afeefa6258fbd09acfb84d94ade64bc8a4db2d68361269168f211c24"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "sapphire": {
+        "records": {
+          "count": 1,
+          "sha256": "1ba4d0d72a87d18f0ba179e3b89626f0d3ab14ea853dbdcdd843182dc5083995"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "scarlet": {
+        "records": {
+          "count": 1,
+          "sha256": "582d726b17d068a19733e5e6b2a2018a8a4fd13112235ffb150ef7fc12af8fb8"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "shield": {
+        "records": {
+          "count": 1,
+          "sha256": "231e1f5684034ddf35055b9ca2d0a9158cf4dbe30514e66c260933cefc6a4061"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "shiningPearl": {
+        "records": {
+          "count": 1,
+          "sha256": "ba4634289f41f45b52456ab85e9a137cf3ef2e3fd370be418e05a684af422650"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "silver": {
+        "records": {
+          "count": 1,
+          "sha256": "b795644ff9eae76ab93f53c555ccde70cbb026e954e736b41360a8c2d42eb6e0"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "soulSilver": {
+        "records": {
+          "count": 1,
+          "sha256": "136213e1bf6a91f22729d5ea128fb8f04e5a9d91f98b1c61806dfd1973b433b5"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "sun": {
+        "records": {
+          "count": 1,
+          "sha256": "1334654e26cbfa110e308cfb232857874f4d3b8cbca49ced11b3f4f1f2c46701"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "sword": {
+        "records": {
+          "count": 1,
+          "sha256": "484f60aa8cf33f35dd8151a68b1d68b3f6fa57630955fd5731596f53a82ed92a"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "ultraMoon": {
+        "records": {
+          "count": 1,
+          "sha256": "0b5007e6191a8635324b957c4d7ed19b4c2bb1a6ad1e9492efd7404abf7274e5"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "ultraSun": {
+        "records": {
+          "count": 1,
+          "sha256": "4ee61aa66e8f383555ee1cc898e2643d6b2b62f8fb6aec85fc5a443699d7ab57"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "violet": {
+        "records": {
+          "count": 1,
+          "sha256": "d12ff30ae687bee025b08222a3df63387769015323163bf4092edf1caec94412"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "white": {
+        "records": {
+          "count": 1,
+          "sha256": "4857acbe65356322d6f01519b617a08474b7fda89a87da3637bbd45ef6481a1f"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "white2": {
+        "records": {
+          "count": 1,
+          "sha256": "8597514865691407a389a0ae4d3b1ff5a86c729a8dc9c878dbf6225dd5414b86"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "x": {
+        "records": {
+          "count": 1,
+          "sha256": "e1ec22863084371f478fdb7b84aa0e84c36d3ea9ef2b1a358ba01f46570b037f"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "y": {
+        "records": {
+          "count": 1,
+          "sha256": "dc859e973ccfe1d73f3eb11a84d3b85e08b216e3fa93322264426e4c9150beac"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "yellow": {
+        "records": {
+          "count": 1,
+          "sha256": "aa52d6a00d5a163fd91a01c9f73416913af2fe2525ae9282bf4999e89e9b7e61"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      }
+    },
+    "formsAndStats": {
+      "alphaSapphire": {
+        "records": {
+          "count": 2391,
+          "sha256": "43a58a09d1e7e17587ddfeb316dcfad11b676df49c0cdf6c5abc4e478c2103b7"
+        },
+        "relationships": {
+          "count": 2391,
+          "sha256": "6027ec02b08ed053706d32f221489690756279da91a40ae0f627ddd8c9238992"
+        }
+      },
+      "black": {
+        "records": {
+          "count": 2013,
+          "sha256": "ce01486ced760087d529bdbe0c51c6cc974fde54c7febd08eeffe4386b1ed04c"
+        },
+        "relationships": {
+          "count": 2013,
+          "sha256": "41ee2e680718348302dca178230dc8ee26ef911674eabc29a9e58a2d114e0363"
+        }
+      },
+      "black2": {
+        "records": {
+          "count": 2013,
+          "sha256": "d6c951a32e20a2415d2ec2d7bb9c4f8c50f2f77e844abaaf7c22b28505d5a986"
+        },
+        "relationships": {
+          "count": 2013,
+          "sha256": "870cee22d89cb75e1864a1525a4e6f7e1d0b37cbfed48f4dcd4f02ef2da2d533"
+        }
+      },
+      "blue": {
+        "records": {
+          "count": 453,
+          "sha256": "48d30b9720cec7a8d9b5dbb859afcc039aeaaab9759e17f701b6886661443599"
+        },
+        "relationships": {
+          "count": 453,
+          "sha256": "49c7ec4d55b65c376edf0b8899fea5605f9b041fe3f4623d42b54365d24a9127"
+        }
+      },
+      "brilliantDiamond": {
+        "records": {
+          "count": 1515,
+          "sha256": "ee9550a63a8b208a24259a714c2fd8b1f68a63c542990d98899f652ce2365c22"
+        },
+        "relationships": {
+          "count": 1515,
+          "sha256": "37d697552cbc50c40e724fd4a6505343d1ce0675af9cd8ba169f9983aa334626"
+        }
+      },
+      "crystal": {
+        "records": {
+          "count": 753,
+          "sha256": "0e1d25faa2aaefa920d7fa8009637ca9a20bd45e015053966cddb936efd23dac"
+        },
+        "relationships": {
+          "count": 753,
+          "sha256": "10afbc0c3658aea0337aca02231af83cf1a005ade3038025f70e57ea679bd8f9"
+        }
+      },
+      "diamond": {
+        "records": {
+          "count": 1506,
+          "sha256": "e8d074f5a03f4c3bb7b153f1bfc1fe16af317c8beb97da99f6c6978f407fbace"
+        },
+        "relationships": {
+          "count": 1506,
+          "sha256": "2ca5973ad9ac139d403c703c54cd6d33be67e06f39f2b8dfcc5df68bab645a4f"
+        }
+      },
+      "emerald": {
+        "records": {
+          "count": 1167,
+          "sha256": "c38d70c58e1f2f5b42ba3d7a9809b8e67435a254b3ee0bbbfe38bebc614c723e"
+        },
+        "relationships": {
+          "count": 1167,
+          "sha256": "f79b6b6063964a3d249fbb57c4c24f800f5c8e6a04bc74663a44665b213f78dd"
+        }
+      },
+      "fireRed": {
+        "records": {
+          "count": 1167,
+          "sha256": "e90c48b56af5f30cb2d7cc0f1c0af50d7b17ce156128f55d615863301217bc4c"
+        },
+        "relationships": {
+          "count": 1167,
+          "sha256": "7d04d3022c8f86c63aa50252729b988830e706f46a6fe0f7994937ed6ae7798e"
+        }
+      },
+      "global": {
+        "records": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "gold": {
+        "records": {
+          "count": 753,
+          "sha256": "cc1e440de63c7c99594d0c4e279b4e0a4d0390b741c33786f3bdaa45f62fdc33"
+        },
+        "relationships": {
+          "count": 753,
+          "sha256": "1425bb5c4550c34a5d49744fe9867669785ee6a30dbc5d54aa1497f3195175b4"
+        }
+      },
+      "heartGold": {
+        "records": {
+          "count": 1506,
+          "sha256": "0c5ee17937ac886bc3c09adce6fa9af5387ed327626187d83520d3c61a8722fc"
+        },
+        "relationships": {
+          "count": 1506,
+          "sha256": "d0110b79aa088535faf8af19d729c23b453cbf2246e4e77ae577409eb8a29dfa"
+        }
+      },
+      "leafGreen": {
+        "records": {
+          "count": 1167,
+          "sha256": "a5dc8d8b56ef6e95ea63191260f03775ba263735bb435a959fc553524a57ef25"
+        },
+        "relationships": {
+          "count": 1167,
+          "sha256": "ecf68388792151b0d3140832eb5310506aa7a28e9e87e2a8b094f718edaab087"
+        }
+      },
+      "legendsArceus": {
+        "records": {
+          "count": 792,
+          "sha256": "c7833095ad955bcf988d9f2bd16d026117de49bd962ed6d5aee8555073ac01be"
+        },
+        "relationships": {
+          "count": 792,
+          "sha256": "57b77e9c3831505ebc9209b8116a919b0bad1860385e14d4169f02019521d6f1"
+        }
+      },
+      "letsGoEevee": {
+        "records": {
+          "count": 558,
+          "sha256": "a864c9537961749d7c70d7ced5432f3541292ae0b50080a344b91a2bea82c1a1"
+        },
+        "relationships": {
+          "count": 558,
+          "sha256": "e40589fd5f410f7bff7b59965dcad8318003dcb6ec180b8e22b3193a3360b9a8"
+        }
+      },
+      "letsGoPikachu": {
+        "records": {
+          "count": 558,
+          "sha256": "7bfab5400a1a2bd7429b76ab192e78fbb33b71586105a0c3fb90e1bb62dfb03a"
+        },
+        "relationships": {
+          "count": 558,
+          "sha256": "2a7e18ffe2e0dc780d4961b31ac08f3708547c1e02b858c4571c5ef41b6f5a56"
+        }
+      },
+      "moon": {
+        "records": {
+          "count": 2724,
+          "sha256": "ac639db9784e0e83bd3c58f6ab67a624289046e569a0346f7c00bc7a9ddcf088"
+        },
+        "relationships": {
+          "count": 2724,
+          "sha256": "ccbaa0181e83fe864055dcaf02ecf3850c0f45a2a85c1c5e654aea360670d50b"
+        }
+      },
+      "national": {
+        "records": {
+          "count": 3909,
+          "sha256": "21486dab637e8b08d5ee9b64e010b912f28efadfce48fb331fff11eaef1a7ca5"
+        },
+        "relationships": {
+          "count": 3909,
+          "sha256": "a22105c2ff80e57386ce3c1f43335faf628a6684e1e1d7960c9f44926a170780"
+        }
+      },
+      "omegaRuby": {
+        "records": {
+          "count": 2391,
+          "sha256": "87aa1c4e47c6b8b9a3eeeb2bd57811d119ef3cefdee6b1b87ce1f6c60b591662"
+        },
+        "relationships": {
+          "count": 2391,
+          "sha256": "b693d72ba5c759dc1edbc12b9faf17e0556325cdaa245f6c8b410070bc50dc11"
+        }
+      },
+      "pearl": {
+        "records": {
+          "count": 1506,
+          "sha256": "4a528cf68dfe18e8dad0e52cd476acb2f14fc9d2c37c00ecee1ab762b2edcd32"
+        },
+        "relationships": {
+          "count": 1506,
+          "sha256": "e69ae1143fba6650bde5456240b8fca10297679461241c30508cbf65b5faf8e4"
+        }
+      },
+      "platinum": {
+        "records": {
+          "count": 1506,
+          "sha256": "cec7aa419c25424caad81cfafb4422657a20c3de403fa54084721ce9ee393bf0"
+        },
+        "relationships": {
+          "count": 1506,
+          "sha256": "715a5b8ea6e6a65e132ec91cc6d5c64362738fce7e1f00aa23dfb09211d1d9d0"
+        }
+      },
+      "red": {
+        "records": {
+          "count": 453,
+          "sha256": "d2fab87ba4dd8e1743421f8c2bfcea8890e536c6cf4bef08e868ecd40b3734de"
+        },
+        "relationships": {
+          "count": 453,
+          "sha256": "edc31ace4f274c1309a94f9be5e01f7597448e6500a6db24c4940c64888aa107"
+        }
+      },
+      "ruby": {
+        "records": {
+          "count": 1167,
+          "sha256": "0dd980064a65a8769f639d04c9a5a056894009d0558714349652063526af30c9"
+        },
+        "relationships": {
+          "count": 1167,
+          "sha256": "6226ce2a32e761ebd576da82672fbc04e612c6b60e28b8e37afd4a08e70d9061"
+        }
+      },
+      "sapphire": {
+        "records": {
+          "count": 1167,
+          "sha256": "8b2aa8becdf73498a3feb77ae4ac0159eaeae7dc76bca53bf6996cb5b7e9c821"
+        },
+        "relationships": {
+          "count": 1167,
+          "sha256": "371838f67ae0b0deedd979076b55998a8dc6e1a5b0b7947dfcb07f96f9bcfd62"
+        }
+      },
+      "scarlet": {
+        "records": {
+          "count": 2349,
+          "sha256": "4cef78aed2d22b235419c33a06e7ce0ae3ef608163111a3cd7998f0429b5aba5"
+        },
+        "relationships": {
+          "count": 2349,
+          "sha256": "582896528dac051b521f97203e0e510440ad168aa31ab747dd06d9dd8861e92a"
+        }
+      },
+      "shield": {
+        "records": {
+          "count": 2355,
+          "sha256": "d94096be1722389280e1c1eed37e42a378f92d91ce9b44d99f759d1651d9dc78"
+        },
+        "relationships": {
+          "count": 2355,
+          "sha256": "c436ab6c18f708f4f1b47bcfe0a7a146438ee263510196010483976b77df7e68"
+        }
+      },
+      "shiningPearl": {
+        "records": {
+          "count": 1515,
+          "sha256": "d78123e9859ee510ee2efca63c186fd6fbed8f6c016c359b339e2cdc0a94b964"
+        },
+        "relationships": {
+          "count": 1515,
+          "sha256": "d273acc3712bae91d6e8e5f7c06077c96b4ca01293f11d4cdc767c041ab4adf9"
+        }
+      },
+      "silver": {
+        "records": {
+          "count": 753,
+          "sha256": "06e2c1912905a65e0f7c20b61e03c08fb571c5e24428f43e51d898f030ddd9df"
+        },
+        "relationships": {
+          "count": 753,
+          "sha256": "430f60e03ee02b218af4c909e963adedb1335e93fb9b5090f6aca0e89b316b32"
+        }
+      },
+      "soulSilver": {
+        "records": {
+          "count": 1506,
+          "sha256": "290e17e1c1090ee2af8485245d9b92feea882a6a1d4febed7828d323fd962a38"
+        },
+        "relationships": {
+          "count": 1506,
+          "sha256": "11bd8e4f7fc722c1c193fb3e602f83cbb18debfa28d153ff4acf3750c60fca24"
+        }
+      },
+      "sun": {
+        "records": {
+          "count": 2724,
+          "sha256": "220f57d5a4a4791f1240845842ed4cf9a43fe5370dd5742302e9facbbe7bc59f"
+        },
+        "relationships": {
+          "count": 2724,
+          "sha256": "37eb9d9b3879588737aab64a4c2422344f877774362fef3ef2d165e3c5b95046"
+        }
+      },
+      "sword": {
+        "records": {
+          "count": 2355,
+          "sha256": "9af918c50e589ea2e6853d27c1e008eba3db62d0517f3c287d37b900d49fa01f"
+        },
+        "relationships": {
+          "count": 2355,
+          "sha256": "55cf50b6cec4f79d046e9f054542510d34e495759ef8482c7f75aa4025b60bf2"
+        }
+      },
+      "ultraMoon": {
+        "records": {
+          "count": 2751,
+          "sha256": "31d31aad09c7cd96af58e285099eefb07d858b12d2b4bee2e1eaf205900ae592"
+        },
+        "relationships": {
+          "count": 2751,
+          "sha256": "44850a55d3021d7a7e2e0fe68016b976d20bcd4314e610e8f0ddab8770884e1b"
+        }
+      },
+      "ultraSun": {
+        "records": {
+          "count": 2751,
+          "sha256": "5040fe8cf804b8f7c5c17ce8b2bc4f874a329b79e67eea63406131d95d4624fa"
+        },
+        "relationships": {
+          "count": 2751,
+          "sha256": "912d8ac20cd9d7c364aa75b557d0d5a57e41d9c05d88e40d712cbc0545a8c944"
+        }
+      },
+      "violet": {
+        "records": {
+          "count": 2349,
+          "sha256": "3a7f493871e2845fd34def963708759b0231dbc7b9351334d0d74b94802e50ac"
+        },
+        "relationships": {
+          "count": 2349,
+          "sha256": "4b2205a437407890ab6bc967feaa2e899a6af60be43ca02a27fdfb49c0950fab"
+        }
+      },
+      "white": {
+        "records": {
+          "count": 2013,
+          "sha256": "5887c4dda6b25a892206da5bbde76c8914be0269fc4e6325f592bbc581d85a54"
+        },
+        "relationships": {
+          "count": 2013,
+          "sha256": "d2a7c5b35d299c46ede092460b19515a80759d88a0542c8ae0335826c9fcef33"
+        }
+      },
+      "white2": {
+        "records": {
+          "count": 2013,
+          "sha256": "c3cba427feaf5c2b027346ba68f9c0bc286789d2dad6d38b00d3c0e29bd18581"
+        },
+        "relationships": {
+          "count": 2013,
+          "sha256": "c11e4a9cc2a5c4ce66183357ad7003a925426909777617d5328265e5576a3f56"
+        }
+      },
+      "x": {
+        "records": {
+          "count": 2340,
+          "sha256": "1294376585daf1a48b173598e493fd2ef4134c05cd0594d4d041beeca30efd21"
+        },
+        "relationships": {
+          "count": 2340,
+          "sha256": "fc7dd5a33ed0c4ff64032e01516ce126599daf534dbd063bbebb6711444b0953"
+        }
+      },
+      "y": {
+        "records": {
+          "count": 2340,
+          "sha256": "21bc32ca28aec3cf1ef5d8325a68decde8612a01eec00a69bc0d4d5fc83cecb4"
+        },
+        "relationships": {
+          "count": 2340,
+          "sha256": "2b0d852ed0fa3be85bc9cff21879ebee490199b5bfda529c37ad231566f4da80"
+        }
+      },
+      "yellow": {
+        "records": {
+          "count": 453,
+          "sha256": "348ea7cde9b4c9ded2b50f520f93de6cefab5dfa4828fb0eda30b93e13bca0bf"
+        },
+        "relationships": {
+          "count": 453,
+          "sha256": "8cfa7fbf06747fd875647222e78e62b1bdd22d4a0cc16cadff18597bceb5667e"
+        }
+      }
+    },
+    "pokedexNumbers": {
+      "alphaSapphire": {
+        "records": {
+          "count": 721,
+          "sha256": "bb83bf8016e37e11af3a2d2fe29a877d3d6cf2ba47f4183ade259bba8db56e23"
+        },
+        "relationships": {
+          "count": 721,
+          "sha256": "1d54ca9434061089a75c84ad6fb85ec0a326470905fc2d30c34b5fb00a5b075c"
+        }
+      },
+      "black": {
+        "records": {
+          "count": 649,
+          "sha256": "7aefdce8a1c2a743abe4db100d53a5e4fe4370cb9c7e3e44dfe533261071f42d"
+        },
+        "relationships": {
+          "count": 649,
+          "sha256": "f4b782720cd95f5cc39d46a28731be5aa9516016eab08aa2207f7e3452d83188"
+        }
+      },
+      "black2": {
+        "records": {
+          "count": 649,
+          "sha256": "0017d1fd989e2e493bdd87344ae6801629b82987708ae63e8956f817d14c0fe3"
+        },
+        "relationships": {
+          "count": 649,
+          "sha256": "dc3c6b6de63e50724cc2c9dbc606d46d4d4d60b70562ee28d196fdf03dec04c1"
+        }
+      },
+      "blue": {
+        "records": {
+          "count": 151,
+          "sha256": "aa8c0c8172ae38fed6e4e29d0174c62b60d5d633a11dcd6ae747453567bff87e"
+        },
+        "relationships": {
+          "count": 151,
+          "sha256": "bdbd4e224af9657b23ff552a196770fe54b208ed2e387c8dec9aa5859258a56f"
+        }
+      },
+      "brilliantDiamond": {
+        "records": {
+          "count": 493,
+          "sha256": "9e5853eb5ebc4aee5f7633dcbd8cfd1bb6583ce4af15734f039976f827c104fb"
+        },
+        "relationships": {
+          "count": 493,
+          "sha256": "b4e399b8dcbccb50c27cbc8d938b5a4c4dc13f29cd8a7e94f5fc1262ee4bd26c"
+        }
+      },
+      "crystal": {
+        "records": {
+          "count": 251,
+          "sha256": "1166f2707cdaa0be0b280fc7a52c1c27f5094c9a2732458afacf87fe661f0bc3"
+        },
+        "relationships": {
+          "count": 251,
+          "sha256": "a44c3251dfbbea130c8abeb970c23742f2d95ffb11f2493471aa0e297818f03a"
+        }
+      },
+      "diamond": {
+        "records": {
+          "count": 493,
+          "sha256": "1e8457dc217eefefa1acebe7736c87c068bde39de0f843efe58d4acd034d42ec"
+        },
+        "relationships": {
+          "count": 493,
+          "sha256": "9297c556bbea3d74223cb2e167c9320e3afcd8c956ada88117e6456c9cfb8744"
+        }
+      },
+      "emerald": {
+        "records": {
+          "count": 386,
+          "sha256": "bacd32bd0f9c8c304c7a6bacc37385b63800fbb1569775ec9328b948473f4606"
+        },
+        "relationships": {
+          "count": 386,
+          "sha256": "c0b185b80b5c3e48dc1a4d2ad15945026aa326d0d9dc532d0545d2f02b56bb38"
+        }
+      },
+      "fireRed": {
+        "records": {
+          "count": 386,
+          "sha256": "b9f855ccdd254288ef28c9e3a7a6e7790b168df96bc0ff25f6daeab18f5f8c80"
+        },
+        "relationships": {
+          "count": 386,
+          "sha256": "460ba9edcb98208ac132bed93837801fb4256da6f4b43f7079228a3fc1f4b07a"
+        }
+      },
+      "global": {
+        "records": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "gold": {
+        "records": {
+          "count": 251,
+          "sha256": "a0cad9353143eabf46dffc07e5b27bbf3ec89d9414982186a5b98c60270b0427"
+        },
+        "relationships": {
+          "count": 251,
+          "sha256": "20c28580ba7866c0a5d090987adaaf5e5c6eebedfa7b9481c42c017d93a7bdbc"
+        }
+      },
+      "heartGold": {
+        "records": {
+          "count": 493,
+          "sha256": "a03f6473b4fbb6660412732ee59914b2ebbfa30f4beae2734c89d20bccd76478"
+        },
+        "relationships": {
+          "count": 493,
+          "sha256": "3d9d8013b7b3edde7f636fa34ef3e4ecb73f7fb404a3aea7c33e928cdf43fc59"
+        }
+      },
+      "leafGreen": {
+        "records": {
+          "count": 386,
+          "sha256": "f4331421f032994823728c602c8623e305ec718769ea320338a98de69b42ef05"
+        },
+        "relationships": {
+          "count": 386,
+          "sha256": "d24bd3e7bb01e199d6a5b9c2d8fa300d0d5577dcf808e42acc94d1192c31edd4"
+        }
+      },
+      "legendsArceus": {
+        "records": {
+          "count": 242,
+          "sha256": "92aaa4b56baa4ea473ab7535a23ffb19ac6c43e88d0b222549cb4f0073cedfdf"
+        },
+        "relationships": {
+          "count": 242,
+          "sha256": "3113dcf76802f49e5cb5b5c2b54e1dd5f2a5efd70175ecb18c723db5eedc8914"
+        }
+      },
+      "letsGoEevee": {
+        "records": {
+          "count": 153,
+          "sha256": "4cee87ab5a8efffa06df5a7a6ba1c3eaa1048fb8169098945d758b78314992c8"
+        },
+        "relationships": {
+          "count": 153,
+          "sha256": "0576f8d3e8a3d45e297d6ccfafac584a7ed537e9a007c9af6f634c299282cafd"
+        }
+      },
+      "letsGoPikachu": {
+        "records": {
+          "count": 153,
+          "sha256": "310534c04b35db9eb04877c8ecdbc4dc2fecaa33fe2b328ca7a4360769f71d07"
+        },
+        "relationships": {
+          "count": 153,
+          "sha256": "8bb0b589248485f665447c41eea9b449ba1a5220ec1958a57d15940f2f2e92a4"
+        }
+      },
+      "moon": {
+        "records": {
+          "count": 802,
+          "sha256": "bab9b128dc7639e992f0f5a823565514c4158dda1a2fd1d8a5929dc10b191d4d"
+        },
+        "relationships": {
+          "count": 802,
+          "sha256": "036014131b1d429ec137b5b89553a2617651a97dea24c41e9b171b5095d328d7"
+        }
+      },
+      "national": {
+        "records": {
+          "count": 1025,
+          "sha256": "3866af8f6b7924f9bf17f627f66faf271cad3586b531154dbf0289c599691a80"
+        },
+        "relationships": {
+          "count": 1025,
+          "sha256": "45be8a02a828acf3891c1379e3a63857a7536fd722f9006423b83451ab0509aa"
+        }
+      },
+      "omegaRuby": {
+        "records": {
+          "count": 721,
+          "sha256": "4a2619e722061e9670f7fbf08b95206aa9aa411b4fecb2c18ad9dd31cd87f0bc"
+        },
+        "relationships": {
+          "count": 721,
+          "sha256": "f1e5693733209d30f03b33a05e0bc7f165420ce94f864ddfea0891a0f2909a69"
+        }
+      },
+      "pearl": {
+        "records": {
+          "count": 493,
+          "sha256": "db1f870438c8bfeca551ee73968b4cda10b414a638c9f8790d001421888617d4"
+        },
+        "relationships": {
+          "count": 493,
+          "sha256": "349c4fa220ee593f475e805fa93d55637fdc8b83cbf0a2af825efdddf7a087bb"
+        }
+      },
+      "platinum": {
+        "records": {
+          "count": 493,
+          "sha256": "8f24684309274747e19efccfd4f7d77e024dc7b51d86cefcbca82c2332e88d6d"
+        },
+        "relationships": {
+          "count": 493,
+          "sha256": "5086cf622cb582c87b1cdb0d6b2fbd985d63975ce9e82979a5d6bcc484df7ae1"
+        }
+      },
+      "red": {
+        "records": {
+          "count": 151,
+          "sha256": "59810331a9cd348e4e044be00996ff328f5147884c0387bc289cfb21d1da3fbc"
+        },
+        "relationships": {
+          "count": 151,
+          "sha256": "0c7558af71b04df8c0bd921574eb31448f68a6e358d17d61c330b4ea949c47ad"
+        }
+      },
+      "ruby": {
+        "records": {
+          "count": 386,
+          "sha256": "ade57ea36a4a8194fa9bb08c0073d5644cf88f8753c5db1986d77fdb9dd5ba2e"
+        },
+        "relationships": {
+          "count": 386,
+          "sha256": "8a007aa065d4919a2694a80dfcf91f8983409e0ddfc353bfdc60dccc7a7ea970"
+        }
+      },
+      "sapphire": {
+        "records": {
+          "count": 386,
+          "sha256": "98385d6007a747e844a091690b727ef6eb127ef44049998d3b5a068a5af81979"
+        },
+        "relationships": {
+          "count": 386,
+          "sha256": "99aaa4310e0664981906ee7a21cbe4388757f386736e5fc30082059e191680c7"
+        }
+      },
+      "scarlet": {
+        "records": {
+          "count": 680,
+          "sha256": "ed0d7fc7177dfd2945009575bbbb878914f5e43bdee7082d8a8ba024d4203edd"
+        },
+        "relationships": {
+          "count": 680,
+          "sha256": "320fe079286c03f3525d8d3a936f8a01854f0bcdc9119edf022943a32bc5d493"
+        }
+      },
+      "shield": {
+        "records": {
+          "count": 664,
+          "sha256": "ed0b0406bda81dd2aa409ac2e7b0b5f0685f93efe79f96d0675f9d8417b7a7c2"
+        },
+        "relationships": {
+          "count": 664,
+          "sha256": "1a44514f78ab53c507919e3849cfea30a79262c07ceb7220322272c9601a6d74"
+        }
+      },
+      "shiningPearl": {
+        "records": {
+          "count": 493,
+          "sha256": "d9a3d6e015cc25871ac6c0fb185399fb76c12805cd5cbb56d41cf0eae444045c"
+        },
+        "relationships": {
+          "count": 493,
+          "sha256": "f54f2a79d641015d1b4ae0988967c184afa78728887f023fd99cc49e2a28574e"
+        }
+      },
+      "silver": {
+        "records": {
+          "count": 251,
+          "sha256": "43092ac354b289c315ebe1254e79e925b21cd562a557be75091521403fc2965f"
+        },
+        "relationships": {
+          "count": 251,
+          "sha256": "13d1b45457f25e5533a86b84c441c7c6c6ce573a38d68b2f300cfdc239ccf16f"
+        }
+      },
+      "soulSilver": {
+        "records": {
+          "count": 493,
+          "sha256": "368a2b6570db7d4613c04485cce231a159dde0892183702f8eeb678324a50559"
+        },
+        "relationships": {
+          "count": 493,
+          "sha256": "7292b30ad4238bbd34cd62080d742f68b3b853aae43834cc585fea16c6abcb4d"
+        }
+      },
+      "sun": {
+        "records": {
+          "count": 802,
+          "sha256": "8e3ff14de963a0ba4dcb20facd59764ffa997d0219b825b9cf3f0d5c35798d40"
+        },
+        "relationships": {
+          "count": 802,
+          "sha256": "e913710bc0021232bc9da9c7ddc75d41e54524017e0dd917caa0afa0d6970d6b"
+        }
+      },
+      "sword": {
+        "records": {
+          "count": 664,
+          "sha256": "f93fab937d0c5e5360ed7ed4358bb593d487827ad5be7631a2d5d17c3a031916"
+        },
+        "relationships": {
+          "count": 664,
+          "sha256": "e4d82eb4b75aeabdcd7f24d5f7d937b7d724d689d95e9636c0121b700291d5ce"
+        }
+      },
+      "ultraMoon": {
+        "records": {
+          "count": 807,
+          "sha256": "8e5e8a7f0d45ca1bd9e325da6e069ef0aaf18740b0f71aed66c7d8de1eaa9a59"
+        },
+        "relationships": {
+          "count": 807,
+          "sha256": "2d3065bf006fd374939b1838c39db08c53ef3a1b1a4ed35045fe1b83bb7af2d1"
+        }
+      },
+      "ultraSun": {
+        "records": {
+          "count": 807,
+          "sha256": "4a8ff11fea1ba94ae592f0d68ec80df6b1cb19d0bc48cf43dd926da0a9a9265c"
+        },
+        "relationships": {
+          "count": 807,
+          "sha256": "18ec323a6c623e5321486d1d619b3a8919f118966cacefee10a9bea09d6465ee"
+        }
+      },
+      "violet": {
+        "records": {
+          "count": 680,
+          "sha256": "5bc2eb7209ec7a0b0f7fcc161f3eadeb292f9816397f1753f075247ff253693c"
+        },
+        "relationships": {
+          "count": 680,
+          "sha256": "bfbef2960482e2da718aac3125872e0733de57aa478428a92bcddad4dd7969db"
+        }
+      },
+      "white": {
+        "records": {
+          "count": 649,
+          "sha256": "317466d0d3965d1cb0192274bbefa103f51db6339085c64604d074808667900a"
+        },
+        "relationships": {
+          "count": 649,
+          "sha256": "d5508e8ae08cd2a6445b029cc35ae7d9309ba9a5c0490a7f260367d4074b9f08"
+        }
+      },
+      "white2": {
+        "records": {
+          "count": 649,
+          "sha256": "c1e1a48eecaff9cdbbd70ceeee631e8aacae5c4ed5e8763ec230589277126464"
+        },
+        "relationships": {
+          "count": 649,
+          "sha256": "9f1c3de54a41d1003debf503d4d556e8ab71be944570d884b70fbd52ee3cb2eb"
+        }
+      },
+      "x": {
+        "records": {
+          "count": 721,
+          "sha256": "f7919a04d7521727411a655da4ce611fde7fd91044404eed8723d65cf1deeddb"
+        },
+        "relationships": {
+          "count": 721,
+          "sha256": "805a43ec12e136e7bff0b4804f543e1d8d41dc180b61a2745b1580aeb9c60ab3"
+        }
+      },
+      "y": {
+        "records": {
+          "count": 721,
+          "sha256": "716735285b7c3ac0aa2337dd541b7af6b9914998e5925b23a7e437b55059933c"
+        },
+        "relationships": {
+          "count": 721,
+          "sha256": "7bc4dfb29e556ef312027689bf03f1643f799c02dec74c5f9c30b4df960ac1da"
+        }
+      },
+      "yellow": {
+        "records": {
+          "count": 151,
+          "sha256": "80726efec4f7925165fa3fb8b36f28082ad59971ea5dbfa9332629e541ca06a6"
+        },
+        "relationships": {
+          "count": 151,
+          "sha256": "1656c1de9631fd530259c3f2d952486e3bc19785ec852700e65a79aa605d9996"
+        }
+      }
+    },
+    "pokemon": {
+      "alphaSapphire": {
+        "records": {
+          "count": 721,
+          "sha256": "17ce68b04a961edef42733700eb81b71b28190d5ce2148d7e0c3d8107c5ef964"
+        },
+        "relationships": {
+          "count": 1442,
+          "sha256": "70bdba035f1d8b4dc1ae4d506389e7a05785238c56ecd43af77ca2e4c073e2ec"
+        }
+      },
+      "black": {
+        "records": {
+          "count": 649,
+          "sha256": "58095a0c506cb351264e69aac60f589a7cc07e6b52b24f7692bc13e917c4c391"
+        },
+        "relationships": {
+          "count": 1298,
+          "sha256": "e5519a6c7f5a2b9ae508aa8af603a05c62f9a7d30ef64f768b06e07ac783c156"
+        }
+      },
+      "black2": {
+        "records": {
+          "count": 649,
+          "sha256": "61a52a1d6e933fb207c99fb6dab9f4da877643ef5b2b3d5b14c1e277a355ba15"
+        },
+        "relationships": {
+          "count": 1298,
+          "sha256": "0ce75353e3a8ae6b1bb54699d9449fecaf28ecbbe065486c27ae7a7a8770d88a"
+        }
+      },
+      "blue": {
+        "records": {
+          "count": 151,
+          "sha256": "8c8d45d803d56efde3eda17158ac1ac49db9487a8345551ca1e8b24ae59cd081"
+        },
+        "relationships": {
+          "count": 302,
+          "sha256": "a7ea50d3b36dffdf170a204c13b584d41053efef850dc29c2e525828d42545f7"
+        }
+      },
+      "brilliantDiamond": {
+        "records": {
+          "count": 493,
+          "sha256": "8cc34222ed6e28a3043060179b18e5c7e2b028e1e25033a4be9db0240bdd6ccd"
+        },
+        "relationships": {
+          "count": 986,
+          "sha256": "1a18b1243e01a8607c4d88ba42e3da6a1cbcafee76e168d6466699a6c531c71a"
+        }
+      },
+      "crystal": {
+        "records": {
+          "count": 251,
+          "sha256": "f656c79ad2588d3c0d894799d098ce98997a77550c9524f1055f93dec3bbe46e"
+        },
+        "relationships": {
+          "count": 502,
+          "sha256": "2fb69dd1c9634067bb2b0ccf83ad4270ec05eeb124e66d1c93d516732ad9b327"
+        }
+      },
+      "diamond": {
+        "records": {
+          "count": 493,
+          "sha256": "a6bb32241a4a52a2012e35d5997fe40ff367c14dd8a193c5444c10b1923a0ece"
+        },
+        "relationships": {
+          "count": 986,
+          "sha256": "12750f9ae8b9a01f04e9f5083a1317968d8b14b5bfdd2aa20e098387a780afdb"
+        }
+      },
+      "emerald": {
+        "records": {
+          "count": 386,
+          "sha256": "a7ad7d125cb7000851125910c50bc5a5c56137736dbce8378c6ae18dc447561b"
+        },
+        "relationships": {
+          "count": 772,
+          "sha256": "7a89aefdb28b49abe2a6b0e59ddc5e1c4f0c5ac634325d46f4d7097e53da6936"
+        }
+      },
+      "fireRed": {
+        "records": {
+          "count": 386,
+          "sha256": "52064a0cca2f6728dddeeb85d40bbee121ddcef83f5a31ab4a4cf62a76b90940"
+        },
+        "relationships": {
+          "count": 772,
+          "sha256": "9533e8b55121717cf9fed965a51cd5e50591a6818e67747499ed1e353376d699"
+        }
+      },
+      "global": {
+        "records": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "relationships": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "gold": {
+        "records": {
+          "count": 251,
+          "sha256": "421548484820831ca41672e02c69015c54a4510204a83df95ca76619f93f1fcd"
+        },
+        "relationships": {
+          "count": 502,
+          "sha256": "c1df59ec87dfa77a4ccb9bc78123bcb8850ee16fca74cba5f71240551fa29658"
+        }
+      },
+      "heartGold": {
+        "records": {
+          "count": 493,
+          "sha256": "a2b409c3e1e07cc17d17cfcfac9f7e8f29f3d492be1001dffb5d0be58a3c9873"
+        },
+        "relationships": {
+          "count": 986,
+          "sha256": "ee04aed71b8898e5bbbef19a55e6638c705593e039dbf97cff23f66391a92019"
+        }
+      },
+      "leafGreen": {
+        "records": {
+          "count": 386,
+          "sha256": "a38b4b0365e27d95337fc218958e88aba5ba38b21ac95abcc55c3132abc2f485"
+        },
+        "relationships": {
+          "count": 772,
+          "sha256": "05318ff1ec654130e50be8aa741a41ded4b8b88f4d7822ce8db4a8dad30e5cf2"
+        }
+      },
+      "legendsArceus": {
+        "records": {
+          "count": 242,
+          "sha256": "01a89d2cf8521457cf3d34844312c89bfd663c3898ebda21b64a860f04391622"
+        },
+        "relationships": {
+          "count": 484,
+          "sha256": "8416669f0a7410be4d2496396a45bcc79f9074bcde637d22bd4398e39de613cb"
+        }
+      },
+      "letsGoEevee": {
+        "records": {
+          "count": 153,
+          "sha256": "af49e8b2ba5f1dd75a17839b8cf4d140959c280ff0a4be2bee47829f0043ce4b"
+        },
+        "relationships": {
+          "count": 306,
+          "sha256": "595aaf4c5e7cb285881ec8d003aa3a44765be2363df24d5cfd6902b06e792444"
+        }
+      },
+      "letsGoPikachu": {
+        "records": {
+          "count": 153,
+          "sha256": "e5cf8da13a140e50a0a13d7e20f3115aaee11998cc9b45f06f1548f88791ca7a"
+        },
+        "relationships": {
+          "count": 306,
+          "sha256": "33356614506917529adb893bd46751f7ff4d3da543ace2923a835165cc09f22b"
+        }
+      },
+      "moon": {
+        "records": {
+          "count": 802,
+          "sha256": "370193b9ae799a4c85149c10318753d5a147d53fe9b13e081a9ff44a57f84f04"
+        },
+        "relationships": {
+          "count": 1604,
+          "sha256": "1ca78d76e46e03661f0d5bb74238418809c93875d3023e42eb89f871dda74c74"
+        }
+      },
+      "national": {
+        "records": {
+          "count": 1025,
+          "sha256": "4779875cfe48eb0cef822ef4c2f7e2028ca1e61b3a8b657dfcd43ba1501267bc"
+        },
+        "relationships": {
+          "count": 2050,
+          "sha256": "47eb16f7f4ff2032dae08bffd80efcc96680f8e5337c74b7bdd1093af4770a5d"
+        }
+      },
+      "omegaRuby": {
+        "records": {
+          "count": 721,
+          "sha256": "cfa674371bde36eda27a80c2544aa08e467639e4a3b9b58dfbea2cc7fdef2778"
+        },
+        "relationships": {
+          "count": 1442,
+          "sha256": "8ca60093edde0e5c979f3c7089c1764c8b33cc2e471f18a2c6dbcdb15777ca81"
+        }
+      },
+      "pearl": {
+        "records": {
+          "count": 493,
+          "sha256": "ba196625ea87c7d91b7d3338d523b84f8e7f85b106d2d1ba361396a382202855"
+        },
+        "relationships": {
+          "count": 986,
+          "sha256": "1ae5369280837050c33400957081fd68829db5c61a7b9f4aa2c91fd621ec3b25"
+        }
+      },
+      "platinum": {
+        "records": {
+          "count": 493,
+          "sha256": "1dbe1d867b5c3edb4e02848253dbe037a9f98ea797978baf8cfa7b6c3671d0d3"
+        },
+        "relationships": {
+          "count": 986,
+          "sha256": "5f1be1645d59955ccca79033ca369144e96c73fae97a8b9a22d2417873e8b2de"
+        }
+      },
+      "red": {
+        "records": {
+          "count": 151,
+          "sha256": "059df563e0ab315db265e11f0623b6f4933f07ef385855f4673f698fb4fab695"
+        },
+        "relationships": {
+          "count": 302,
+          "sha256": "4ef1b850d1fd86b6bb50e1d4daae77cfa8631fc8e0486104389babff32c57cc6"
+        }
+      },
+      "ruby": {
+        "records": {
+          "count": 386,
+          "sha256": "cb6b80900ab8441718738b82f72e9061dfbf986c084820e887f25c9d32cf23b3"
+        },
+        "relationships": {
+          "count": 772,
+          "sha256": "647ec38e0cfa70702e65e012d9070ef267eb1677c3a68c0b7e9a5f48b752ac7f"
+        }
+      },
+      "sapphire": {
+        "records": {
+          "count": 386,
+          "sha256": "52ea37981868cabeecdd3223d5680a7f7deb7d1fa0e4ea99c8d296a2f359b228"
+        },
+        "relationships": {
+          "count": 772,
+          "sha256": "b8f691a0ad207bd64f9668bc102af7686842561b9770d2081c6e5526d5e2a525"
+        }
+      },
+      "scarlet": {
+        "records": {
+          "count": 680,
+          "sha256": "09a68c3d8a425c16c9614fb0b3d2643ccfc3e40eb0c921cb70138c8dad124cd3"
+        },
+        "relationships": {
+          "count": 1360,
+          "sha256": "89a1c8c4fe1f640b197f6ef8b4a29966366a5f5446e7ff4f2e64c01446b79435"
+        }
+      },
+      "shield": {
+        "records": {
+          "count": 664,
+          "sha256": "4c25f260c7852291a64f418a6d74ab5eb2038c5a367ee2d2d709ca672eac8f49"
+        },
+        "relationships": {
+          "count": 1328,
+          "sha256": "b7c7c1aa368fcea4ca52eeab767e56f5934c25211b70e9a198486443092a0505"
+        }
+      },
+      "shiningPearl": {
+        "records": {
+          "count": 493,
+          "sha256": "cb6437d1feb0fb009cdc49073afc90d992a413d535ef077b812fb47dafa54e25"
+        },
+        "relationships": {
+          "count": 986,
+          "sha256": "c82bb97c08b8ff93fc4f468ec31280df1a579233048451efec7b93ab830f3351"
+        }
+      },
+      "silver": {
+        "records": {
+          "count": 251,
+          "sha256": "fa4ef6ad518a75f51eb48bc43b1b3b48826f436d20e9a089a5d8b69a0ee5fd98"
+        },
+        "relationships": {
+          "count": 502,
+          "sha256": "6813d3cdb37410ee9ec092c69c3fe76ed530ef8e39adbe5ec74a34c299101210"
+        }
+      },
+      "soulSilver": {
+        "records": {
+          "count": 493,
+          "sha256": "db4f3004d414c8ad539131afd218070eaabf0a038f78ab5a4aad05742e7af344"
+        },
+        "relationships": {
+          "count": 986,
+          "sha256": "3835b68bfd0d52db2a4b3fb65808997f6dd14b9eb4b982cac7af4f61570ee1a8"
+        }
+      },
+      "sun": {
+        "records": {
+          "count": 802,
+          "sha256": "c3b2294be73a5995a396c5992f5ab8c2fc68a4a1e35739ab14b5faa302a5abce"
+        },
+        "relationships": {
+          "count": 1604,
+          "sha256": "6188b6e21f570eeb8e1175cedcbeebce80cc679875734295df8303e80927147a"
+        }
+      },
+      "sword": {
+        "records": {
+          "count": 664,
+          "sha256": "1489baceab87c94e7b8679b350448a2b8364ee981b13ba28f4cac92654f067ec"
+        },
+        "relationships": {
+          "count": 1328,
+          "sha256": "1f4fb65ac162785315b33feb2564af7c9cd546d8e2a76e6a6506cbae3e18a925"
+        }
+      },
+      "ultraMoon": {
+        "records": {
+          "count": 807,
+          "sha256": "987309ce7ddfe55babb0be5a42a92938136afc8b08ffbd38071f46cc614bdf57"
+        },
+        "relationships": {
+          "count": 1614,
+          "sha256": "38a2b8c8c59f41afca72ad4c03b4de054275db26f70be9d143b962298c7e59ff"
+        }
+      },
+      "ultraSun": {
+        "records": {
+          "count": 807,
+          "sha256": "e25b63d7715eb55bcecdd645c2aa68c4014117f95a0c51196da39460e411c85a"
+        },
+        "relationships": {
+          "count": 1614,
+          "sha256": "30708fe55ea24677c33fdedc1716bca9038910e8b7d2efa0a5a0d3d32d77da1f"
+        }
+      },
+      "violet": {
+        "records": {
+          "count": 680,
+          "sha256": "e89a965078795cceff6f181d9148fd5e93e9227aa153be0d4ee93ab29b5d416a"
+        },
+        "relationships": {
+          "count": 1360,
+          "sha256": "b037cfab8bc819ad5dd271890be8d0acee62f4015ee16c039474ff7fc438c590"
+        }
+      },
+      "white": {
+        "records": {
+          "count": 649,
+          "sha256": "4f932322786333b92202edbbb7ca7d5856c9b5fa9c329418d748cf126c5fa64f"
+        },
+        "relationships": {
+          "count": 1298,
+          "sha256": "94b7e32d638ea5364c3b150548d163c98753e5ed47805fb3a92bf42e5ea81fb2"
+        }
+      },
+      "white2": {
+        "records": {
+          "count": 649,
+          "sha256": "171a3dbf5caa783bf6b5332a9eaa75ee29ea22ded25c5a65650c09cfc7cafe65"
+        },
+        "relationships": {
+          "count": 1298,
+          "sha256": "4bf941f06042c3e6afc6a553d3e343fb4760c3038f19fac2bd84045880f880de"
+        }
+      },
+      "x": {
+        "records": {
+          "count": 721,
+          "sha256": "7a76d5d9bf2505ed546f936ac597c33708fdb5aa150988db75e8efb05f067048"
+        },
+        "relationships": {
+          "count": 1442,
+          "sha256": "867bdc5163dd3c15a7f2f21f8540ea0f253d5bc3ee6878d8d67ef38ec45907e0"
+        }
+      },
+      "y": {
+        "records": {
+          "count": 721,
+          "sha256": "a0e55c6c802c5028db38ab15c884254463a7896695271b2229f7fac5071968ea"
+        },
+        "relationships": {
+          "count": 1442,
+          "sha256": "e9d1dacec28ffc93566fdcf0f996e4ca108629ca1e9a5ca56253f61f6527fb4e"
+        }
+      },
+      "yellow": {
+        "records": {
+          "count": 151,
+          "sha256": "d36a1d8f7b04b1579dd89759f024bcbe76b87d5772d89404b9c6fb56c4da9d79"
+        },
+        "relationships": {
+          "count": 302,
+          "sha256": "c98bb37646a62d9413b1a056a8278f47b0b5ab5667efb046198178b9cd7e4070"
+        }
+      }
+    }
+  },
+  "crawlerRevision": "0e5672b16e66c78140a699ef32812cdc2f0d4a15",
+  "inputIdentitySHA256": "12bf268e1d400ed86e91469587c116df9695808c54deae4247101f443ff67dde",
+  "originalCommit": "0e5ce84fd19a66501f2981bb6ea2186204f4f29f",
+  "projectionVersion": 1,
+  "semanticDigest": "c9fc24ecd94fe8062308af1eeed973194b895be48c7daec796860892a6c6a037",
+  "total": {
+    "records": {
+      "count": 114766,
+      "sha256": "78367f4c2dfaaa837c03acd6180073e1ab072defafffe6e021f460a932a9b390"
+    },
+    "relationships": {
+      "count": 186042,
+      "sha256": "7bdb16440fcbc1950436e949f8f0ce26b5298e97c557be92e0009d489c236319"
+    }
+  }
+}

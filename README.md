@@ -43,14 +43,16 @@ rtk xcodebuild build \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 ```
 
-Release packaging was verified with an unsigned generic iOS archive.
+An earlier packaging check used an unsigned generic iOS archive. The migration's shipping archive and export require their own candidate-bound inspection in [#28](https://github.com/danielbyon/PikaDex/issues/28).
 
 ## Release verification
 
-Local release verification remains uncached:
+Run uncached local verification from the checkout. Choose a fresh external build root for each run to retain earlier evidence and keep the pinned crawler checkout separate from PikaDex. [Workspace requirement (#57)](https://github.com/danielbyon/PikaDex/issues/57)
 
 ```sh
-rtk Scripts/pokedex-release-verification
+scratch=$(cd "${TMPDIR:-/tmp}" && pwd -P) &&
+  run_root=$(mktemp -d "$scratch/pokedex-release-verification.XXXXXXXX") &&
+  PIKADEX_RELEASE_BUILD_ROOT="$run_root" Scripts/pokedex-release-verification
 ```
 
 The local runner checks out the crawler revision recorded in
@@ -92,6 +94,8 @@ recoverable rejection and is skipped only after an accepted hit. Rejected
 candidate reports are kept in `reports/rejected-cache-candidate`; fresh
 generation reports are kept in `reports/pipeline`.
 
+After fresh legacy generation or fresh validation of an exact cache hit, the verifier runs `Scripts/pokedex-data-pipeline verify-pokemon-reference`. It compares both formats independently with the frozen baseline and queries the reopened native file. A failure on either path stops the run before cache save or app handoff. The partial Pokémon catalog has no production consumer. Its #71 qualification is pending. #73 owns the complete catalog and two-format publication. [Scoped command and evidence paths](Scripts/DataPipeline/README.md#native-pokémon-reference-candidate) · [Complete catalog and coexistence (#73)](https://github.com/danielbyon/PikaDex/issues/73)
+
 Before app verification, the runner requires complete passing records for all
 catalog prerequisite gates. Both stages are bound to the same workflow run,
 attempt, workflow definition SHA, and workflow ref. It observes the toolchain
@@ -100,10 +104,11 @@ and absence of SQLite sidecars. `force_database_regeneration` bypasses both
 cache actions. A successful cache-save step does not prove that GitHub
 published the key; see [ADR-0007](docs/adr/0007-ci-catalog-cache.md).
 
-Build phases select that candidate through
-`PIKADEX_GENERATED_DATABASE_PATH`. An explicit path that is missing or invalid
-stops the build. Ordinary app builds leave the variable unset and continue using
-`Modules/PokedexCore/Resources/Database/Pokedex.sqlite`.
+Build phases select the validated legacy candidate through
+`PIKADEX_GENERATED_DATABASE_PATH`. Ordinary app builds use
+`Modules/PokedexCore/Resources/Database/Pokedex.sqlite`. The native
+`PokemonReference.sqlite` candidate is ineligible for this setting, the app
+bundle and the complete-catalog cache.
 
 The runner checks scheme and target membership, then asks Xcode for the
 compiled test inventory with `-enumerate-tests` in JSON format. Source
@@ -125,25 +130,23 @@ toolchain and simulator identities, source and package revisions, reviewed
 input hashes, and candidate and packaged-catalog hashes. CI uploads the
 verification evidence and xcresult bundles and exports, retaining available
 partial evidence after failures. It excludes DerivedData, compiled products,
-source copies, and the candidate SQLite file. The runner
+source copies, and generated SQLite candidates. The runner
 reports disk exhaustion and unavailable Xcode or simulator infrastructure
 separately from test failures and incomplete runs.
 
 `PIKADEX_SIMULATOR_DESTINATION` overrides the default
-`platform=iOS Simulator,name=iPhone 17,OS=27.0`. `PIKADEX_RELEASE_BUILD_ROOT`
-sets the isolated output root; the default is `build/release-verification`.
-The runner records the initial and final source database and sidecar hashes and
-fails if they change during verification.
+`platform=iOS Simulator,name=iPhone 17,OS=27.0`. Use the external workspace
+above for `PIKADEX_RELEASE_BUILD_ROOT`. The verifier compares the checkout
+database and sidecar hashes before and after the run.
 
-To add a C-slice UI or integration suite, add a separate entry to
-`Scripts/release-verification-suites.json` with its shared scheme, test target,
-platform, and test-source globs. Keep the four existing entries in
-`requiredSuites`. Xcode enumeration and the same result checks then apply to
-the added suite; this task does not add those tests.
+The [canonical suite registry](Scripts/release-verification-suites.json) includes
+`Modules`, `PokedexTests`, `PokedexConcurrencyTests`, `DatabasePipelineTests`
+and `UserJourneyUITests`. Preparation uses macOS XCTest. #59 owns Swift Testing
+identity support and the owner decision on Prefire provenance. [Feature qualification](docs/agents/feature-architecture.md)
 
 ## Reproducible database generation
 
-The canonical developer entry point is:
+To generate and install the production Core Data catalog, run
 
 ```sh
 Scripts/pokedex-data-pipeline generate
@@ -275,9 +278,10 @@ rtk xcodebuild test \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 ```
 
-The repository contains no `Package.swift` manifests. Dependencies remain
-configured through the Xcode project's six remote package references and
-`Package.resolved`; Phase 5 does not change package URLs or resolved versions.
+The Xcode project declares the package dependencies. The pipeline uses the
+reviewed [package lock](Scripts/DataPipeline/Package.resolved). The native
+catalog work introduces SQLiteData in macOS pipeline tooling. Production
+persistence stays on Core Data during preparation. [Migration decision](docs/adr/0009-sqlitedata-persistence.md)
 
 ## Core Data bootstrap
 
