@@ -500,12 +500,74 @@ public struct PipelineCoordinator {
 
         var previousResourceBackup: URL?
         if installGeneratedDatabase {
+            let verificationOutput = options.outputRoot.appendingPathComponent(
+                "native-pair-verification",
+                isDirectory: true
+            )
+            try replaceDerivedDirectory(verificationOutput, repositoryRoot: options.repositoryRoot)
+
+            let verifier = try PipelinePath.resolve(
+                "Scripts/pokemon_reference_verification.py",
+                under: options.repositoryRoot
+            )
+            let baseline = try PipelinePath.resolve(
+                "Scripts/DataPipeline/PokemonReferenceBaseline/manifest.json",
+                under: options.repositoryRoot
+            )
+            let networkDeniedRunner = try PipelinePath.resolve(
+                "Scripts/run-with-network-denied",
+                under: options.repositoryRoot
+            )
+            guard FileManager.default.isExecutableFile(atPath: networkDeniedRunner.path) else {
+                throw PipelineError.missingPrerequisite("Required offline verifier wrapper is unavailable")
+            }
+
+            let verificationStatus = try processRunner.run(
+                executable: networkDeniedRunner,
+                arguments: [
+                    "/usr/bin/env", "python3", "-I", "-B", verifier.path,
+                    "--legacy-database", candidate.path,
+                    "--baseline-manifest", baseline.path,
+                    "--output-dir", verificationOutput.path,
+                    "--repository-root", options.repositoryRoot.path,
+                    "--crawlers-root", options.crawlersRoot.path,
+                    "--tool", executableDirectory.appendingPathComponent("DatabasePipeline").path
+                ],
+                workingDirectory: nil,
+                environment: [
+                    "PIKADEX_PIPELINE_BUILD_ROOT": options.outputRoot.path,
+                    "PIKADEX_CRAWLERS_ROOT": options.crawlersRoot.path
+                ]
+            )
+            guard verificationStatus == 0 else {
+                throw PipelineError.validation(
+                    "Native catalog pair verification exited with status \(verificationStatus); see native-pair-verification/verification.json and diagnostics"
+                )
+            }
+
+            let expectedPairFiles: Set<String> = [
+                "PokemonReference.sqlite",
+                "verification.json",
+                "CatalogPair.json",
+                "pair-validation.json"
+            ]
+            let observedPairFiles = Set(try FileManager.default.contentsOfDirectory(atPath: verificationOutput.path))
+            guard observedPairFiles == expectedPairFiles else {
+                throw PipelineError.validation(
+                    "Native catalog pair verifier did not produce the exact artifact inventory; see native-pair-verification"
+                )
+            }
+
             let resourceDirectory = try PipelinePath.resolve(
                 PipelinePath.databaseResourceDirectory,
                 under: options.repositoryRoot
             )
-            previousResourceBackup = try DatabaseInstaller.install(
+            previousResourceBackup = try DatabaseInstaller.installPair(
                 candidate: candidate,
+                nativeCandidate: verificationOutput.appendingPathComponent("PokemonReference.sqlite"),
+                pairDescriptor: verificationOutput.appendingPathComponent("CatalogPair.json"),
+                pairValidation: verificationOutput.appendingPathComponent("pair-validation.json"),
+                verificationReport: verificationOutput.appendingPathComponent("verification.json"),
                 resourceDirectory: resourceDirectory
             )
         }
@@ -514,16 +576,16 @@ public struct PipelineCoordinator {
             PipelineSummary.Phase(name: "preflight", status: "passed", detail: "Reviewed source checksums, input contracts, and compiled model checksums match the manifest"),
             PipelineSummary.Phase(name: "normalize", status: "passed", detail: "Derived input copies were created"),
             PipelineSummary.Phase(name: "generate", status: "passed", detail: "DatabaseLoader created an isolated SQLite candidate"),
-            PipelineSummary.Phase(name: "validate", status: "passed", detail: "SQLite integrity, Core Data compatibility, dataset coverage, and required relationships passed")
+            PipelineSummary.Phase(name: "validate", status: "passed", detail: "Legacy validation and frozen fifteen-family native parity, validator findings, and typed reads passed")
         ]
         if installGeneratedDatabase {
             let backupDetail = previousResourceBackup.map {
-                "; prior database resources retained at \($0.path)"
+                "; prior catalog resources retained at \($0.path)"
             } ?? ""
             phases.append(.init(
                 name: "install",
                 status: "passed",
-                detail: "Validated Pokedex.sqlite was installed as a closed, self-contained resource\(backupDetail)"
+                detail: "Validated legacy and read-only native catalogs were promoted atomically as one pair\(backupDetail)"
             ))
         }
         try writeSummary(.init(status: "passed", phases: phases), outputRoot: options.outputRoot)
@@ -720,9 +782,19 @@ enum DatabaseInstaller {
         "Pokedex.sqlite",
         "Pokedex.sqlite-wal",
         "Pokedex.sqlite-shm",
-        "Pokedex.sqlite-journal"
+        "Pokedex.sqlite-journal",
+        "PokemonReference.sqlite",
+        "PokemonReference.sqlite-wal",
+        "PokemonReference.sqlite-shm",
+        "PokemonReference.sqlite-journal",
+        "CatalogPair.json"
     ]
     private static let minimumFreeSpaceMargin: Int64 = 32 * 1_024 * 1_024
+
+    private struct InstallSource {
+        let fileName: String
+        let url: URL
+    }
 
     private struct Identity: Equatable {
         let device: dev_t
@@ -734,16 +806,85 @@ enum DatabaseInstaller {
         resourceDirectory: URL,
         afterExchange: ((URL) throws -> Void)? = nil
     ) throws -> URL? {
-        let fileManager = FileManager.default
-        guard try itemType(at: candidate) == S_IFREG else {
-            throw PipelineError.generation("SQLite candidate is missing or is not a regular file: \(candidate.path)")
+        try installArtifacts(
+            [InstallSource(fileName: "Pokedex.sqlite", url: candidate)],
+            resourceDirectory: resourceDirectory,
+            afterExchange: afterExchange
+        ) { directory in
+            let database = directory.appendingPathComponent("Pokedex.sqlite")
+            try requireSelfContained(database)
+            try SQLiteDatabase.verifyIntegrity(at: database)
+            try requireLegacyCatalog(at: database)
         }
-        try SQLiteFileAccess.requireClosed(at: candidate)
-        try requireSelfContained(candidate)
-        try SQLiteDatabase.verifyIntegrity(at: candidate)
-        try SQLiteFileAccess.requireClosed(at: candidate)
+    }
 
-        let validatedDigest = try PipelineIO.sha256(of: candidate)
+    static func installPair(
+        candidate: URL,
+        nativeCandidate: URL,
+        pairDescriptor: URL,
+        pairValidation: URL,
+        verificationReport: URL,
+        resourceDirectory: URL,
+        afterExchange: ((URL) throws -> Void)? = nil
+    ) throws -> URL? {
+        let sources = [
+            InstallSource(fileName: "Pokedex.sqlite", url: candidate),
+            InstallSource(fileName: "PokemonReference.sqlite", url: nativeCandidate),
+            InstallSource(fileName: "CatalogPair.json", url: pairDescriptor)
+        ]
+        try validatePairEvidence(
+            pairDescriptor: pairDescriptor,
+            pairValidation: pairValidation,
+            verificationReport: verificationReport
+        )
+        return try installArtifacts(
+            sources,
+            resourceDirectory: resourceDirectory,
+            afterExchange: afterExchange
+        ) { directory in
+            let legacy = directory.appendingPathComponent("Pokedex.sqlite")
+            let native = directory.appendingPathComponent("PokemonReference.sqlite")
+            try requireSelfContained(legacy)
+            try requireSelfContained(native)
+            try SQLiteDatabase.verifyIntegrity(at: legacy)
+            try SQLiteDatabase.verifyIntegrity(at: native)
+            try requireLegacyCatalog(at: legacy)
+            let reader = try NativeCatalogReader.openPair(at: directory)
+            try reader.close()
+            try validatePairEvidence(
+                pairDescriptor: directory.appendingPathComponent("CatalogPair.json"),
+                pairValidation: pairValidation,
+                verificationReport: verificationReport
+            )
+        }
+    }
+
+    private static func installArtifacts(
+        _ sources: [InstallSource],
+        resourceDirectory: URL,
+        afterExchange: ((URL) throws -> Void)?,
+        validate: (URL) throws -> Void
+    ) throws -> URL? {
+        let fileManager = FileManager.default
+        let sourceNames = Set(sources.map(\.fileName))
+        guard !sources.isEmpty,
+              sourceNames.count == sources.count,
+              sources.allSatisfy({ allowedResourceFiles.contains($0.fileName) }) else {
+            throw PipelineError.generation("Catalog installation has an invalid or duplicate resource inventory")
+        }
+
+        var validatedDigests: [String: String] = [:]
+        for source in sources {
+            try requirePrivateRegularFile(source.url)
+            if source.fileName.hasSuffix(".sqlite") {
+                try SQLiteFileAccess.requireClosed(at: source.url)
+                try requireSelfContained(source.url)
+                try SQLiteDatabase.verifyIntegrity(at: source.url)
+                try SQLiteFileAccess.requireClosed(at: source.url)
+            }
+            validatedDigests[source.fileName] = try PipelineIO.sha256(of: source.url)
+        }
+
         let parent = resourceDirectory.deletingLastPathComponent()
         try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
         guard try itemType(at: parent) == S_IFDIR else {
@@ -761,7 +902,7 @@ enum DatabaseInstaller {
             try requireDatabaseClosed(in: resourceDirectory)
         }
 
-        try verifyAvailableSpace(for: candidate, on: parent)
+        try verifyAvailableSpace(for: sources, on: parent)
         let stagingDirectory = parent.appendingPathComponent(
             ".Database.install-\(UUID().uuidString)",
             isDirectory: true
@@ -769,21 +910,31 @@ enum DatabaseInstaller {
         do {
             try fileManager.createDirectory(at: stagingDirectory, withIntermediateDirectories: false)
         } catch {
-            throw PipelineError.generation("Could not create SQLite installation staging directory: \(error.localizedDescription)")
+            throw PipelineError.generation("Could not create catalog installation staging directory: \(error.localizedDescription)")
         }
 
         var exchanged = false
         do {
-            let stagedDatabase = stagingDirectory.appendingPathComponent("Pokedex.sqlite")
-            try fileManager.copyItem(at: candidate, to: stagedDatabase)
-            try requireSelfContained(stagedDatabase)
-            guard try PipelineIO.sha256(of: stagedDatabase) == validatedDigest else {
-                throw PipelineError.generation("Staged SQLite candidate hash differs from the validated candidate")
+            let orderedSources = sources.sorted { left, right in
+                left.fileName != "CatalogPair.json" && right.fileName == "CatalogPair.json"
             }
-            try SQLiteDatabase.verifyIntegrity(at: stagedDatabase)
-            try requireLegacyCatalog(at: stagedDatabase)
-            try requireSelfContained(stagedDatabase)
-            try synchronize(stagedDatabase)
+            for source in orderedSources {
+                let stagedResource = stagingDirectory.appendingPathComponent(source.fileName)
+                try fileManager.copyItem(at: source.url, to: stagedResource)
+                try requirePrivateRegularFile(stagedResource)
+                if source.fileName.hasSuffix(".sqlite") {
+                    try requireSelfContained(stagedResource)
+                }
+                guard try PipelineIO.sha256(of: stagedResource) == validatedDigests[source.fileName] else {
+                    throw PipelineError.generation("Staged \(source.fileName) differs from its validated source")
+                }
+                try synchronize(stagedResource)
+            }
+            let stagedNames = Set(try fileManager.contentsOfDirectory(atPath: stagingDirectory.path))
+            guard stagedNames == sourceNames else {
+                throw PipelineError.generation("Staging directory does not contain the complete catalog resource set")
+            }
+            try validate(stagingDirectory)
             try synchronize(stagingDirectory)
 
             if hadPreviousDirectory {
@@ -802,13 +953,18 @@ enum DatabaseInstaller {
             exchanged = true
             try afterExchange?(stagingDirectory)
 
-            let installedDatabase = resourceDirectory.appendingPathComponent("Pokedex.sqlite")
-            try requireSelfContained(installedDatabase)
-            try SQLiteDatabase.verifyIntegrity(at: installedDatabase)
-            guard try PipelineIO.sha256(of: installedDatabase) == validatedDigest else {
-                throw PipelineError.generation("Installed SQLite database does not match the validated candidate")
+            try validate(resourceDirectory)
+            for source in sources {
+                let installedResource = resourceDirectory.appendingPathComponent(source.fileName)
+                try requirePrivateRegularFile(installedResource)
+                if source.fileName.hasSuffix(".sqlite") {
+                    try requireSelfContained(installedResource)
+                }
+                guard try PipelineIO.sha256(of: installedResource) == validatedDigests[source.fileName] else {
+                    throw PipelineError.generation("Installed \(source.fileName) differs from its validated source")
+                }
+                try synchronize(installedResource)
             }
-            try synchronize(installedDatabase)
             try synchronize(parent)
             return hadPreviousDirectory ? stagingDirectory : nil
         } catch {
@@ -823,15 +979,115 @@ enum DatabaseInstaller {
                     exchanged = false
                 } catch {
                     throw PipelineError.generation(
-                        "SQLite installation failed and automatic rollback also failed. The previous resource directory is preserved at \(stagingDirectory.path); stop the app and follow the recovery procedure in Scripts/DataPipeline/README.md. Install error: \(error.localizedDescription)"
+                        "Catalog installation failed and automatic rollback also failed. The previous resource directory is preserved at \(stagingDirectory.path); stop the app and follow the recovery procedure in Scripts/DataPipeline/README.md. Install error: \(error.localizedDescription)"
                     )
                 }
             }
             if !exchanged {
                 try? fileManager.removeItem(at: stagingDirectory)
             }
-            throw PipelineError.generation("SQLite installation failed; previous database resources were restored: \(error.localizedDescription)")
+            throw PipelineError.generation("Catalog installation failed; previous resources were restored: \(error.localizedDescription)")
         }
+    }
+
+    private static func validatePairEvidence(
+        pairDescriptor: URL,
+        pairValidation: URL,
+        verificationReport: URL
+    ) throws {
+        let descriptorData = try readPrivateEvidence(pairDescriptor)
+        let validationData = try readPrivateEvidence(pairValidation)
+        let reportData = try readPrivateEvidence(verificationReport)
+        let descriptorDigest = SHA256.hash(data: descriptorData).map { String(format: "%02x", $0) }.joined()
+        let reportDigest = SHA256.hash(data: reportData).map { String(format: "%02x", $0) }.joined()
+        let manifest = try JSONDecoder().decode(CatalogPairManifest.self, from: descriptorData)
+        guard let validation = try JSONSerialization.jsonObject(with: validationData) as? [String: Any],
+              let report = try JSONSerialization.jsonObject(with: reportData) as? [String: Any] else {
+            throw PipelineError.validation("Catalog pair validation evidence must contain JSON objects")
+        }
+        let validationKeys: Set<String> = [
+            "schemaVersion", "status", "generationID", "inputIdentity", "pairDescriptorSha256",
+            "legacyValidationSha256", "nativeValidationSha256", "semanticReportSha256"
+        ]
+        let expectedPair = [
+            "generationID": manifest.generationID,
+            "inputIdentity": manifest.inputIdentity,
+            "descriptorSha256": descriptorDigest
+        ]
+        let pair = report["catalogPair"] as? [String: String]
+        let pairInputs = report["pairValidationInputs"] as? [String: Any]
+        guard let pairInputs,
+              Set(pairInputs.keys) == Set(["legacy", "native"]),
+              let legacyInput = pairInputs["legacy"],
+              let nativeInput = pairInputs["native"] else {
+            throw PipelineError.validation("Catalog pair report does not contain both validation inputs")
+        }
+        let legacyInputDigest = try canonicalJSONDigest(legacyInput)
+        let nativeInputDigest = try canonicalJSONDigest(nativeInput)
+        guard manifest.format == "PokedexCatalogPair",
+              manifest.schemaVersion == 1,
+              !manifest.generationID.isEmpty,
+              !manifest.inputIdentity.isEmpty,
+              Set(validation.keys) == validationKeys,
+              validation["schemaVersion"] as? Int == 1,
+              validation["status"] as? String == "passed",
+              validation["generationID"] as? String == manifest.generationID,
+              validation["inputIdentity"] as? String == manifest.inputIdentity,
+              validation["pairDescriptorSha256"] as? String == descriptorDigest,
+              validation["legacyValidationSha256"] as? String == legacyInputDigest,
+              validation["nativeValidationSha256"] as? String == nativeInputDigest,
+              validation["semanticReportSha256"] as? String == reportDigest,
+              report["passed"] as? Bool == true,
+              pair == expectedPair else {
+            throw PipelineError.validation("Catalog pair semantic validation evidence is stale or incomplete")
+        }
+    }
+
+    private static func canonicalJSONDigest(_ value: Any) throws -> String {
+        let data = try JSONSerialization.data(
+            withJSONObject: value,
+            options: [.sortedKeys, .withoutEscapingSlashes]
+        )
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func readPrivateEvidence(_ url: URL) throws -> Data {
+        let descriptor = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else {
+            throw PipelineError.validation("Could not safely open catalog pair evidence: \(url.lastPathComponent)")
+        }
+        defer { _ = close(descriptor) }
+        var information = stat()
+        guard fstat(descriptor, &information) == 0,
+              (information.st_mode & S_IFMT) == S_IFREG,
+              information.st_uid == geteuid(),
+              information.st_nlink == 1,
+              (information.st_mode & 0o022) == 0,
+              information.st_size > 0,
+              information.st_size <= 256 * 1_024 * 1_024 else {
+            throw PipelineError.validation("Catalog pair evidence is not a private regular file: \(url.lastPathComponent)")
+        }
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
+        let data: Data
+        do {
+            data = try file.readToEnd() ?? Data()
+        } catch {
+            throw PipelineError.validation("Could not read catalog pair evidence: \(url.lastPathComponent)")
+        }
+        var finalInformation = stat()
+        guard fstat(descriptor, &finalInformation) == 0,
+              information.st_dev == finalInformation.st_dev,
+              information.st_ino == finalInformation.st_ino,
+              information.st_size == finalInformation.st_size,
+              data.count == information.st_size else {
+            throw PipelineError.validation("Catalog pair evidence changed while it was read: \(url.lastPathComponent)")
+        }
+        return data
+    }
+
+    private static func isSHA256(_ value: String?) -> Bool {
+        guard let value, value.count == 64 else { return false }
+        return value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
     private static func requireLegacyCatalog(at url: URL) throws {
@@ -855,6 +1111,19 @@ enum DatabaseInstaller {
             throw PipelineError.generation("Could not inspect database path \(url.path): \(String(cString: strerror(errno)))")
         }
         return information.st_mode & S_IFMT
+    }
+
+    private static func requirePrivateRegularFile(_ url: URL) throws {
+        var information = stat()
+        let status = url.path.withCString { lstat($0, &information) }
+        guard status == 0,
+              (information.st_mode & S_IFMT) == S_IFREG,
+              information.st_uid == geteuid(),
+              information.st_nlink == 1,
+              (information.st_mode & 0o022) == 0,
+              information.st_size > 0 else {
+            throw PipelineError.generation("Catalog resource is not a private, owned regular file: \(url.path)")
+        }
     }
 
     private static func identity(at url: URL) throws -> Identity {
@@ -888,22 +1157,35 @@ enum DatabaseInstaller {
     }
 
     private static func requireDatabaseClosed(in directory: URL) throws {
-        for name in allowedResourceFiles.sorted() {
+        let databaseNames = [
+            "Pokedex.sqlite", "Pokedex.sqlite-wal", "Pokedex.sqlite-shm", "Pokedex.sqlite-journal",
+            "PokemonReference.sqlite", "PokemonReference.sqlite-wal", "PokemonReference.sqlite-shm",
+            "PokemonReference.sqlite-journal"
+        ]
+        for name in databaseNames {
             let databaseFile = directory.appendingPathComponent(name)
             try SQLiteFileAccess.requireClosed(at: databaseFile)
         }
     }
 
-    private static func verifyAvailableSpace(for candidate: URL, on volumeRoot: URL) throws {
-        let attributes = try FileManager.default.attributesOfItem(atPath: candidate.path)
-        guard let size = (attributes[.size] as? NSNumber)?.int64Value else {
-            throw PipelineError.generation("Could not determine the generated SQLite database size")
+    private static func verifyAvailableSpace(for sources: [InstallSource], on volumeRoot: URL) throws {
+        var totalSize: Int64 = 0
+        for source in sources {
+            let attributes = try FileManager.default.attributesOfItem(atPath: source.url.path)
+            guard let size = (attributes[.size] as? NSNumber)?.int64Value, size > 0 else {
+                throw PipelineError.generation("Could not determine the size of \(source.fileName)")
+            }
+            let sum = totalSize.addingReportingOverflow(size)
+            guard !sum.overflow else {
+                throw PipelineError.generation("Catalog pair size exceeds the installation capacity")
+            }
+            totalSize = sum.partialValue
         }
         let filesystem = try FileManager.default.attributesOfFileSystem(forPath: volumeRoot.path)
         guard let available = (filesystem[.systemFreeSize] as? NSNumber)?.int64Value else {
             throw PipelineError.generation("Could not determine free space for the database resource volume")
         }
-        let required = size.addingReportingOverflow(max(minimumFreeSpaceMargin, size / 100))
+        let required = totalSize.addingReportingOverflow(max(minimumFreeSpaceMargin, totalSize / 100))
         guard !required.overflow, available >= required.partialValue else {
             throw PipelineError.generation("Insufficient free space to stage the SQLite database safely: need about \(required.partialValue) bytes, have \(available)")
         }

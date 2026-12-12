@@ -38,6 +38,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                 @Dependency(\.teamStore) var resolvedTeamStore
                 @Dependency(\.pokedexDataStore) var resolvedPokedexDataStore
                 @Dependency(\.userDataDataStore) var resolvedUserDataDataStore
+                @Dependency(\.nativeCatalogDatabase) var resolvedNativeCatalogDatabase
 
                 return (
                     appSettings: resolvedSettings,
@@ -45,7 +46,8 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                     storeClientReference: resolvedStoreClient,
                     teamStore: resolvedTeamStore,
                     pokedexDataStore: resolvedPokedexDataStore,
-                    userDataDataStore: resolvedUserDataDataStore
+                    userDataDataStore: resolvedUserDataDataStore,
+                    nativeCatalogDatabase: resolvedNativeCatalogDatabase
                 )
             }
         }
@@ -61,6 +63,9 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             XCTAssertTrue((resolved.teamStore as AnyObject) === teamStore)
             XCTAssertTrue(resolved.pokedexDataStore === persistenceStores.pokedex)
             XCTAssertTrue(resolved.userDataDataStore === persistenceStores.userData)
+            XCTAssertTrue(
+                (resolved.nativeCatalogDatabase as AnyObject) === (persistenceStores.nativeCatalog as AnyObject)
+            )
         }
     }
 

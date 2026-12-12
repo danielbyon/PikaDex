@@ -1,6 +1,8 @@
 import CryptoKit
-import DatabasePipelineSupport
+import CoreData
 import Foundation
+import GRDB
+import PokedexCore
 import SQLiteData
 import XCTest
 
@@ -37,6 +39,135 @@ final class NativeReaderQualificationTests: XCTestCase {
         XCTAssertEqual(detail.ev.defense, 1)
         try queue.write { try $0.execute(sql: "DELETE FROM formStats WHERE role = 'baseStats'") }
         XCTAssertThrowsError(try queries.forms(game: "sword", name: "Koffing"))
+    }
+
+    func testSixCatalogFamiliesKeepLegacyOrderingAndOptionalValues() throws {
+        let queue = try DatabaseQueue()
+        try NativeCatalogSchema.migrator().migrate(queue)
+        try queue.write { try $0.execute(sql: Self.coexistenceFixture) }
+
+        let queries = NativeCatalogQueries(reader: queue)
+        let locations = try queries.locations(for: .sword)
+        XCTAssertEqual(locations.map(\.name), ["Zeta Road", "Alpha Cave"])
+
+        let zeta = try XCTUnwrap(locations.first)
+        XCTAssertEqual(try queries.maps(for: zeta).map(\.areaName), ["Cave", "Forest"])
+        let atZeta = try queries.encounters(at: zeta)
+        XCTAssertEqual(atZeta.map(\.area), ["Cave", "Tall Grass", "Tall Grass"])
+        XCTAssertEqual(atZeta.compactMap(\.pokemonID), [2, 2, 1])
+        XCTAssertEqual(atZeta[0].detail, "in cave")
+        XCTAssertEqual(atZeta[0].levelHigh, 8)
+        XCTAssertNil(atZeta[0].timeOfDay)
+        XCTAssertNil(atZeta[1].detail)
+        XCTAssertNil(atZeta[1].levelHigh)
+        XCTAssertNil(atZeta[1].timeOfDay)
+
+        let forBulbasaur = try queries.encounters(for: 2, in: .sword)
+        XCTAssertEqual(forBulbasaur.map(\.locationID), [2, 1, 1])
+
+        let items = try queries.items(for: .sword)
+        XCTAssertEqual(items.map(\.name), ["Oran Berry", "Potion"])
+        let potion = try XCTUnwrap(queries.item(named: "Potion", in: .sword))
+        let bag = try XCTUnwrap(queries.bagDetails(for: potion.id))
+        XCTAssertNil(bag.cost)
+        XCTAssertEqual(bag.sell, 0)
+        XCTAssertNil(bag.pocket)
+
+        let berry = try XCTUnwrap(items.first)
+        let berryDetails = try XCTUnwrap(queries.berryDetails(for: berry.id))
+        XCTAssertNil(berryDetails.firmness)
+        XCTAssertNil(berryDetails.spicy)
+        XCTAssertNil(berryDetails.dry)
+        XCTAssertNil(berryDetails.sweet)
+        XCTAssertNil(berryDetails.bitter)
+        XCTAssertNil(berryDetails.sour)
+        XCTAssertEqual(berryDetails.sizeInCm, 0)
+    }
+
+    func testCatalogPairOpensOnlyTheExactClosedReadOnlyGeneration() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let legacyURL = root.appendingPathComponent("Pokedex.sqlite")
+        let nativeURL = root.appendingPathComponent("PokemonReference.sqlite")
+        let generationID = try createLegacyStore(at: legacyURL)
+
+        let writer = try DatabaseQueue(path: nativeURL.path)
+        try NativeCatalogSchema.migrator().migrate(writer)
+        try writer.write { db in
+            try self.insertMetadata(db, generationID: generationID)
+            try db.execute(sql: Self.coexistenceFixture)
+        }
+        try writer.close()
+
+        let legacyBytes = try Data(contentsOf: legacyURL)
+        let nativeBytes = try Data(contentsOf: nativeURL)
+        let pair: [String: Any] = [
+            "format": "PokedexCatalogPair",
+            "schemaVersion": 1,
+            "generationID": generationID,
+            "inputIdentity": Self.identity,
+            "artifacts": [
+                "legacy": [
+                    "fileName": "Pokedex.sqlite", "format": "CoreData",
+                    "sha256": Self.sha256(legacyBytes), "bytes": legacyBytes.count,
+                    "generationID": generationID,
+                ],
+                "native": [
+                    "fileName": "PokemonReference.sqlite", "format": NativeCatalogSchema.format,
+                    "schemaVersion": NativeCatalogSchema.version, "scope": NativeCatalogSchema.scope,
+                    "sha256": Self.sha256(nativeBytes), "bytes": nativeBytes.count,
+                    "generationID": generationID,
+                ],
+            ],
+        ]
+        let pairURL = root.appendingPathComponent("CatalogPair.json")
+        let pairData = try JSONSerialization.data(withJSONObject: pair, options: [.sortedKeys])
+        try pairData.write(to: pairURL)
+
+        let evidence = root.appendingPathComponent("pair-validation.json")
+        try Data("{}".utf8).write(to: evidence)
+        let adjacentResource = root.appendingPathComponent("Assets.car")
+        try Data("unrelated bundle resource".utf8).write(to: adjacentResource)
+        XCTAssertThrowsError(try NativeCatalogReader.openPair(at: root))
+        let otherParentLegacyURL = root.appendingPathComponent("nested", isDirectory: true)
+            .appendingPathComponent("Pokedex.sqlite", isDirectory: false)
+        XCTAssertThrowsError(try NativeCatalogReader.openPair(
+            legacyURL: otherParentLegacyURL, nativeURL: nativeURL, descriptorURL: pairURL
+        ))
+
+        let bundleReader = try NativeCatalogReader.openPair(
+            legacyURL: legacyURL, nativeURL: nativeURL, descriptorURL: pairURL
+        )
+        XCTAssertEqual(try NativeCatalogQueries(reader: bundleReader).items(for: .sword).map(\.name),
+                       ["Oran Berry", "Potion"])
+        try bundleReader.close()
+        for sqliteURL in [legacyURL, nativeURL] {
+            let sidecarURL = URL(fileURLWithPath: sqliteURL.path + "-wal")
+            try Data().write(to: sidecarURL)
+            XCTAssertThrowsError(try NativeCatalogReader.openPair(
+                legacyURL: legacyURL, nativeURL: nativeURL, descriptorURL: pairURL
+            ))
+            try FileManager.default.removeItem(at: sidecarURL)
+        }
+        try FileManager.default.removeItem(at: evidence)
+        try FileManager.default.removeItem(at: adjacentResource)
+
+        let reader = try NativeCatalogReader.openPair(at: root)
+        let queries = NativeCatalogQueries(reader: reader)
+        XCTAssertEqual(try queries.items(for: .sword).map(\.name), ["Oran Berry", "Potion"])
+        let queue = try XCTUnwrap(reader as? DatabaseQueue)
+        XCTAssertThrowsError(try queue.writeWithoutTransaction { db in
+            try db.execute(sql: "DELETE FROM catalogMetadata")
+        }) { error in
+            XCTAssertEqual((error as? DatabaseError)?.resultCode, .SQLITE_READONLY)
+        }
+        try reader.close()
+
+        var mismatchedPair = pair
+        mismatchedPair["generationID"] = "another-generation"
+        try JSONSerialization.data(withJSONObject: mismatchedPair, options: [.sortedKeys]).write(to: pairURL)
+        XCTAssertThrowsError(try NativeCatalogReader.openPair(at: root))
     }
 
     func testClosedCatalogRejectsWriteAndPreservesFileDigest() throws {
@@ -76,12 +207,12 @@ final class NativeReaderQualificationTests: XCTestCase {
                     """, arguments: ["dataset,pokemon,formsAndStats,pokedexNumbers,abilities", Self.identity])
                 assertConstraint(db, sql: "UPDATE catalogMetadata SET version = 2")
             }
-            assertReaderRejects(url, reason: "migrations")
+            assertReaderRejects(url, reason: "migration history")
             XCTAssertThrowsError(try migrator.migrate(writer)) { error in
-                XCTAssertEqual(error as? PipelineError, .validation("Regenerate the populated v1 catalog from its reviewed inputs"))
+                XCTAssertEqual(error as? NativeCatalogError, .validation("Regenerate the populated v1 catalog from its reviewed inputs"))
             }
             try writer.write { db in
-                XCTAssertEqual(try NativeCatalogMetadata.fetchAll(db).map(\.version), [1])
+                XCTAssertEqual(try Int.fetchAll(db, sql: "SELECT version FROM catalogMetadata"), [1])
                 try db.execute(sql: "DELETE FROM catalogMetadata")
             }
             XCTAssertThrowsError(try migrator.migrate(writer))
@@ -94,7 +225,7 @@ final class NativeReaderQualificationTests: XCTestCase {
         }
     }
 
-    func testReaderRequiresExactMetadataAndReviewedInputIdentity() throws {
+    func testReaderRequiresExactMetadataAndPairedIdentities() throws {
         try withCatalogURL { url in
             let writer = try DatabaseQueue(path: url.path)
             try NativeCatalogSchema.migrator().migrate(writer)
@@ -102,15 +233,17 @@ final class NativeReaderQualificationTests: XCTestCase {
             try writer.write(insertMetadata)
             assertReaderRejects(url, expected: String(repeating: "b", count: 64), reason: "input identity")
             assertReaderRejects(url, expected: "", reason: "input identity")
+            assertReaderRejects(url, expectedGeneration: String(repeating: "b", count: 64), reason: "generation identity")
 
-            for change in ["format = 'Other'", "version = 1", "scope = 'abilities,pokemon'", "inputIdentity = ''"] {
+            for change in ["format = 'Other'", "version = 2", "scope = 'abilities,pokemon'", "inputIdentity = ''", "generationID = ''"] {
                 try writer.write { db in
                     assertConstraint(db, sql: "UPDATE catalogMetadata SET " + change)
                     try db.execute(sql: "PRAGMA ignore_check_constraints = ON")
                     try db.execute(sql: "UPDATE catalogMetadata SET " + change)
                     try db.execute(sql: "PRAGMA ignore_check_constraints = OFF")
                 }
-                assertReaderRejects(url, reason: change.hasPrefix("inputIdentity") ? "input identity" : "metadata")
+                let reason = change.hasPrefix("inputIdentity") ? "input identity" : "metadata"
+                assertReaderRejects(url, reason: change.hasPrefix("generationID") ? "metadata" : reason)
                 try writer.write { db in
                     try db.execute(sql: "DELETE FROM catalogMetadata")
                     try self.insertMetadata(db)
@@ -127,17 +260,37 @@ final class NativeReaderQualificationTests: XCTestCase {
             try writer.write(insertMetadata)
             let v1 = "native-reference-v1"
             let v2 = "native-reference-v2"
-            for history in [[v1], [v2], [v1, v2, "future"], [v2, v1]] {
+            let v3 = "native-reference-v3"
+            for history in [[v1], [v2], [v1, v2], [v1, v2, v3, "future"], [v3, v2, v1]] {
                 try writer.write { db in
                     try db.execute(sql: "DELETE FROM grdb_migrations")
                     for migration in history {
                         try db.execute(sql: "INSERT INTO grdb_migrations VALUES (?)", arguments: [migration])
                     }
                 }
-                assertReaderRejects(url, reason: "migrations")
+            assertReaderRejects(url, reason: "migration history")
             }
             try writer.close()
         }
+    }
+
+    func testEmptyV2CatalogMigratesToTheV3PairSchema() throws {
+        let writer = try DatabaseQueue()
+        let migrator = NativeCatalogSchema.migrator()
+        try migrator.migrate(writer, upTo: NativeCatalogSchema.migrationV2)
+        try migrator.migrate(writer)
+        try writer.read { db in
+            XCTAssertFalse(try migrator.hasSchemaChanges(db))
+            XCTAssertEqual(try migrator.appliedIdentifiers(db), [
+                NativeCatalogSchema.migrationV1, NativeCatalogSchema.migrationV2, NativeCatalogSchema.migrationV3,
+            ])
+            let metadata = try Row.fetchAll(db, sql: "PRAGMA table_info(catalogMetadata)")
+            XCTAssertTrue(metadata.contains { ($0["name"] as String?) == "generationID" })
+            for table in ["location", "locationMap", "locationPokemon", "item", "bagItemInfo", "berryItemInfo"] {
+                XCTAssertTrue(try db.tableExists(table), table)
+            }
+        }
+        try writer.close()
     }
 
     func testCompactSQLFixturesMatchTheSwiftMigrations() throws {
@@ -146,13 +299,20 @@ final class NativeReaderQualificationTests: XCTestCase {
         let fixtures = repository.appendingPathComponent("Scripts/tests/fixtures")
         try withCatalogURL { url in
             let writer = try DatabaseQueue(path: url.path)
-            for version in 1...2 {
+            for version in 1...3 {
                 let file = fixtures.appendingPathComponent("pokemon-reference-v\(version).sql")
                 let sql = try String(contentsOf: file, encoding: .utf8)
                 try writer.write { db in try db.execute(sql: sql) }
                 try writer.read { db in
                     XCTAssertFalse(try NativeCatalogSchema.migrator().hasSchemaChanges(db), file.lastPathComponent)
                 }
+            }
+            let migrator = NativeCatalogSchema.migrator()
+            try writer.read { db in
+                XCTAssertFalse(try migrator.hasSchemaChanges(db), "compact SQL fixtures")
+                XCTAssertEqual(try migrator.appliedIdentifiers(db), [
+                    NativeCatalogSchema.migrationV1, NativeCatalogSchema.migrationV2, NativeCatalogSchema.migrationV3,
+                ])
             }
             try writer.write(insertMetadata)
             try writer.close()
@@ -257,7 +417,8 @@ final class NativeReaderQualificationTests: XCTestCase {
     }
 
     private static let identity = String(repeating: "a", count: 64)
-    private static let scope = "dataset,pokemon,formsAndStats,pokedexNumbers,abilities,moves,machines,learnsets,evolutions"
+    private static let generationID = "legacy-store-generation"
+    private static let scope = NativeCatalogSchema.scope
 
     private func withCatalogURL(_ body: (URL) throws -> Void) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -267,14 +428,35 @@ final class NativeReaderQualificationTests: XCTestCase {
     }
 
     private func insertMetadata(_ db: Database) throws {
-        try db.execute(sql: "INSERT INTO catalogMetadata VALUES ('PokemonReference',2,?,?)",
-                       arguments: [Self.scope, Self.identity])
+        try insertMetadata(db, generationID: Self.generationID)
     }
 
-    private func assertReaderRejects(_ url: URL, expected: String = identity, reason: String,
+    private func insertMetadata(_ db: Database, generationID: String) throws {
+        try db.execute(sql: "INSERT INTO catalogMetadata VALUES ('PokemonReference',3,?,?,?)",
+                       arguments: [Self.scope, Self.identity, generationID])
+    }
+
+    private func createLegacyStore(at url: URL) throws -> String {
+        let coordinator = NSPersistentStoreCoordinator(managedObjectModel: NSManagedObjectModel())
+        let store = try coordinator.addPersistentStore(
+            ofType: NSSQLiteStoreType, configurationName: nil, at: url,
+            options: [NSSQLitePragmasOption: ["journal_mode": "DELETE"]]
+        )
+        let generationID = try XCTUnwrap(coordinator.metadata(for: store)[NSStoreUUIDKey] as? String)
+        try coordinator.remove(store)
+        return generationID
+    }
+
+    private static func sha256(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func assertReaderRejects(_ url: URL, expected: String = identity, expectedGeneration: String? = nil, reason: String,
                                      file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertThrowsError(try NativeCatalogReader.open(at: url, expectedInputIdentity: expected), file: file, line: line) { error in
-            guard case let .validation(message) = error as? PipelineError else {
+        XCTAssertThrowsError(try NativeCatalogReader.open(
+            at: url, expectedInputIdentity: expected, expectedGenerationID: expectedGeneration
+        ), file: file, line: line) { error in
+            guard case let .validation(message) = error as? NativeCatalogError else {
                 return XCTFail("Expected a pipeline validation error, got \(error)", file: file, line: line)
             }
             XCTAssertTrue(message.contains(reason), message, file: file, line: line)
@@ -288,6 +470,29 @@ final class NativeReaderQualificationTests: XCTestCase {
         }
     }
 
+    private static let coexistenceFixture = """
+        INSERT INTO dataset VALUES ('sword',30);
+        INSERT INTO pokemon VALUES
+            (1,'sword',25,'Pikachu','pikachu',1,'Electric',NULL,45,'Medium Fast',NULL,'[]','url','url',1,'25'),
+            (2,'sword',1,'Bulbasaur','bulbasaur',1,'Grass',NULL,45,'Medium Slow',NULL,'[]','url','url',1,'1');
+        INSERT INTO location VALUES
+            (1,'sword','Kanto','Zeta Road','zeta road',1,NULL,'db'),
+            (2,'sword','Kanto','Alpha Cave','alpha cave',2,'bulb',NULL);
+        INSERT INTO locationMap VALUES
+            (1,1,'sword','Forest','forest-map'),
+            (2,1,'sword','Cave','cave-map');
+        INSERT INTO locationPokemon VALUES
+            (1,'sword',1,2,NULL,'Tall Grass','Walking','none','50','percent',5,NULL,NULL),
+            (2,'sword',1,1,'at night','Tall Grass','Walking','night','25','percent',10,20,'night'),
+            (3,'sword',1,2,'in cave','Cave','Walking','none','30','percent',3,8,NULL),
+            (4,'sword',2,2,NULL,'Cave','Fishing','none','10','percent',1,NULL,NULL);
+        INSERT INTO item VALUES
+            (10,'sword',2,'Potion','potion',1,'Potion',0,'Restores HP','bulb','db'),
+            (11,'sword',1,'Oran Berry','oran berry',3,'Oran-Berry',1,'A berry','bulb','db');
+        INSERT INTO bagItemInfo VALUES (10,'Restores HP',NULL,0,NULL);
+        INSERT INTO berryItemInfo VALUES (11,'A berry',NULL,NULL,NULL,NULL,NULL,NULL,0.0);
+        """
+
     private static let relationshipFixture = """
         INSERT INTO dataset VALUES ('sword',30), ('national',0);
         INSERT INTO pokemon VALUES
@@ -296,6 +501,7 @@ final class NativeReaderQualificationTests: XCTestCase {
         INSERT INTO pokemonForm VALUES
             (11,2,0,'Turtwig','Turtwig','Leaf','Entry','Grass',NULL,1,1,'Green',1,1),
             (12,3,0,'Grotle','Turtwig','Grove','Entry','Grass',NULL,1,1,'Green',1,1);
+        INSERT INTO item VALUES (90,'national',0,'Leaf Stone','leaf stone',1,'Leaf-Stone',0,'','url','url');
         INSERT INTO move VALUES
             (20,'sword',414,'Earth Power','earth power','Ground','special',4,100,90,10,16,0,'Move','Target',0,0,0,1,0,0,'url','url'),
             (21,'national',414,'Earth Power','earth power','Ground','special',4,NULL,0,NULL,NULL,0,'Move','Target',0,1,0,1,0,1,'url','url');

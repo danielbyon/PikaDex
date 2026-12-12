@@ -1,0 +1,147 @@
+{
+  "datasetIndex": {
+    "alphaSapphire": 23,
+    "black": 16,
+    "black2": 18,
+    "blue": 1,
+    "brilliantDiamond": 32,
+    "crystal": 5,
+    "diamond": 11,
+    "emerald": 8,
+    "fireRed": 9,
+    "gold": 3,
+    "heartGold": 14,
+    "leafGreen": 10,
+    "legendsArceus": 34,
+    "letsGoEevee": 29,
+    "letsGoPikachu": 28,
+    "moon": 25,
+    "national": 37,
+    "omegaRuby": 22,
+    "pearl": 12,
+    "platinum": 13,
+    "red": 0,
+    "ruby": 6,
+    "sapphire": 7,
+    "scarlet": 35,
+    "shield": 31,
+    "shiningPearl": 33,
+    "silver": 4,
+    "soulSilver": 15,
+    "sun": 24,
+    "sword": 30,
+    "ultraMoon": 27,
+    "ultraSun": 26,
+    "violet": 36,
+    "white": 17,
+    "white2": 19,
+    "x": 20,
+    "y": 21,
+    "yellow": 2
+  },
+  "encoding": "Sorted compact UTF-8 JSON projection buckets with explicit records and named relationship key arrays.",
+  "families": [
+    "locations",
+    "maps",
+    "encounters",
+    "items",
+    "bagItems",
+    "berryDetails"
+  ],
+  "inputPaths": [
+    "Crawlers/Data/BulbapediaItems.json",
+    "Crawlers/Data/PokemonDBItems.json",
+    "Crawlers/Data/PokemonLocations.json",
+    "Crawlers/Data/PokemonWildDen.json",
+    "Data/BulbapediaItems.json",
+    "Data/PokemonDBItems.json",
+    "Data/PokemonLocations.json",
+    "Data/PokemonWildDen.json",
+    "Research/Berries.tsv",
+    "Research/ItemExternalLinksBulbapedia.tsv",
+    "Research/ItemExternalLinksPokemonDB.tsv",
+    "Research/LocationExternalLinks.tsv",
+    "Research/LocationMaps.tsv",
+    "Research/ManualPokemonLocations.json"
+  ],
+  "relationshipFields": {
+    "StoredBagItemInfo": [
+      "z_item"
+    ],
+    "StoredBerryItemInfo": [
+      "z_item"
+    ],
+    "StoredItem": [
+      "bagInfo",
+      "berryInfo"
+    ],
+    "StoredLocation": [
+      "locationPokemon",
+      "z_maps"
+    ],
+    "StoredLocationMap": [
+      "z_location"
+    ],
+    "StoredLocationPokemon": [
+      "z_location",
+      "z_pokemon"
+    ]
+  },
+  "semanticScalarFields": {
+    "StoredBagItemInfo": [
+      "cost",
+      "sell",
+      "z_itemDescription",
+      "z_pocket"
+    ],
+    "StoredBerryItemInfo": [
+      "bitter",
+      "dry",
+      "sizeInCm",
+      "sour",
+      "spicy",
+      "sweet",
+      "z_firmness",
+      "z_itemDescription"
+    ],
+    "StoredItem": [
+      "i_gameIndex",
+      "i_nameIndex",
+      "z_bulbapediaURL",
+      "z_canonicalName",
+      "z_game",
+      "z_generationIntroduced",
+      "z_imageName",
+      "z_itemDescription",
+      "z_itemType",
+      "z_name",
+      "z_pokemonDBURL"
+    ],
+    "StoredLocation": [
+      "i_nameIndex",
+      "z_bulbapediaURL",
+      "z_canonicalName",
+      "z_game",
+      "z_name",
+      "z_pokemonDBURL",
+      "z_region"
+    ],
+    "StoredLocationMap": [
+      "z_areaName",
+      "z_filename"
+    ],
+    "StoredLocationPokemon": [
+      "detail",
+      "z_area",
+      "z_captureMethod",
+      "z_encounterCondition",
+      "z_encounterRate",
+      "z_encounterRateType",
+      "z_game",
+      "z_levelHigh",
+      "z_levelLow",
+      "z_timeOfDay"
+    ]
+  },
+  "version": 1
+}

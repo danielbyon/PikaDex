@@ -9,6 +9,7 @@
 import Dependencies
 import Foundation
 import CoreData
+import SQLiteData
 import SwiftUI
 
 internal enum DataStoreIdentity: Equatable {
@@ -281,6 +282,13 @@ private enum PreviewPersistenceStores {
             return DataStore(error: error)
         }
     }
+static var nativeCatalog: any DatabaseReader {
+do {
+return try result.get().nativeCatalog
+} catch {
+            fatalError("PikaDex preview native catalog bootstrap failed: \(error)")
+}
+}
 }
 
 private extension DataStore {
@@ -305,6 +313,28 @@ private enum UserDataDataStoreKey: DependencyKey {
     static let testValue = DataStore.unconfiguredTestStore(named: "UserData")
 }
 
+private enum NativeCatalogDependencyKey: DependencyKey {
+    static var liveValue: any DatabaseReader {
+        do {
+            return try PersistenceBootstrap.production().nativeCatalog
+        } catch {
+            fatalError("PikaDex live native catalog bootstrap failed: \(error)")
+        }
+    }
+
+    static var previewValue: any DatabaseReader { PreviewPersistenceStores.nativeCatalog }
+    static var testValue: any DatabaseReader { NativeCatalogTestDatabase.reader }
+}
+
+/// Supplies an isolated schema-valid reader to tests without a catalog fixture.
+private enum NativeCatalogTestDatabase {
+    static let reader: any DatabaseReader = {
+        let queue = try! DatabaseQueue()
+        try! NativeCatalogSchema.migrator().migrate(queue)
+        return queue
+    }()
+}
+
 public extension DependencyValues {
 
     var pokedexDataStore: DataStore {
@@ -315,6 +345,12 @@ public extension DependencyValues {
     var userDataDataStore: DataStore {
         get { self[UserDataDataStoreKey.self] }
         set { self[UserDataDataStoreKey.self] = newValue }
+    }
+
+    /// Provides read-only access to the native reference catalog.
+    var nativeCatalogDatabase: any DatabaseReader {
+        get { self[NativeCatalogDependencyKey.self] }
+        set { self[NativeCatalogDependencyKey.self] = newValue }
     }
 
 }

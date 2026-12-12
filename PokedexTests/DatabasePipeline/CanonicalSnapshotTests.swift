@@ -5,6 +5,104 @@ import SQLite3
 import XCTest
 
 final class CanonicalSnapshotTests: XCTestCase {
+    func testCatalogItemGenerationUsesReviewedNumericValue() throws {
+        XCTAssertEqual(try CatalogCoexistenceInputs.generation("1"), .i)
+        XCTAssertEqual(try CatalogCoexistenceInputs.generation("9"), .ix)
+        XCTAssertThrowsError(try CatalogCoexistenceInputs.generation("I"))
+        XCTAssertThrowsError(try CatalogCoexistenceInputs.generation("10"))
+    }
+
+    func testItemPocketUsesLegacyGameAndGenerationKeys() {
+        XCTAssertEqual(
+            CatalogCoexistenceInputs.itemPocket(
+                ["alphaSapphire": .items, "Generation VI": .berry],
+                game: .alphaSapphire,
+                itemGeneration: .ii
+            ),
+            .items
+        )
+        XCTAssertEqual(
+            CatalogCoexistenceInputs.itemPocket(
+                ["Generation VI": .berry], game: .alphaSapphire, itemGeneration: .ii
+            ),
+            .berry
+        )
+        XCTAssertEqual(
+            CatalogCoexistenceInputs.itemPocket([:], game: .alphaSapphire, itemGeneration: .i),
+            .items
+        )
+    }
+
+    func testLegacyPriceMatchesCoreDataInt16Storage() {
+        XCTAssertEqual(CatalogCoexistenceInputs.legacyPrice(50_000), -15_536)
+        XCTAssertEqual(CatalogCoexistenceInputs.legacyPrice(125_000), -6_072)
+    }
+
+    func testLocationOrderingUsesLegacyRegionOrder() {
+        let sinnoh = NativeLocation(
+            id: 1, dataset: "national", region: Region.sinnoh.rawValue, name: "Lake Acuity",
+            canonicalName: "lake acuity", nameIndex: 0, bulbapediaURL: nil, pokemonDBURL: nil
+        )
+        let hisui = NativeLocation(
+            id: 2, dataset: "national", region: Region.hisui.rawValue, name: "Lake Acuity",
+            canonicalName: "lake acuity", nameIndex: 1, bulbapediaURL: nil, pokemonDBURL: nil
+        )
+
+        XCTAssertTrue(CatalogCoexistenceInputs.locationComesBefore(sinnoh, hisui))
+        XCTAssertFalse(CatalogCoexistenceInputs.locationComesBefore(hisui, sinnoh))
+    }
+
+    func testGrandUndergroundUsesLegacyBulbapediaLink() {
+        let url = "https://bulbapedia.bulbagarden.net/wiki/Grand_Underground"
+        for game in [Game.brilliantDiamond, .shiningPearl, .national] {
+            XCTAssertEqual(CatalogCoexistenceInputs.locationBulbapediaURL(
+                name: "Grand Underground", game: game, externalURL: nil
+            ), url)
+        }
+        XCTAssertEqual(CatalogCoexistenceInputs.locationBulbapediaURL(
+            name: "Route 1", game: .national, externalURL: "https://example.com/route-1"
+        ), "https://example.com/route-1")
+    }
+
+    func testBerryFirmnessPreservesEmptyReviewedValueAsNil() throws {
+        XCTAssertNil(try CatalogCoexistenceInputs.firmness("", itemName: "Roseli Berry"))
+        XCTAssertEqual(try CatalogCoexistenceInputs.firmness("hard", itemName: "Oran Berry"), "hard")
+        XCTAssertThrowsError(try CatalogCoexistenceInputs.firmness("soft-ish", itemName: "Oran Berry"))
+    }
+
+    func testReferenceExportIncludesCoexistenceEntitiesAndRelationships() throws {
+        let relationships: [String: Set<String>] = [
+            "StoredLocation": ["locationPokemon", "z_maps"],
+            "StoredLocationMap": ["z_location"],
+            "StoredLocationPokemon": ["z_location", "z_pokemon"],
+            "StoredItem": ["bagInfo", "berryInfo"],
+            "StoredBagItemInfo": ["z_item"],
+            "StoredBerryItemInfo": ["z_item"]
+        ]
+        let entities = relationships.map { name, names in
+            let record = CanonicalDatabaseSnapshot.Record(
+                key: "\(name):fixture",
+                attributes: [.init(name: "z_game", value: "string:sword")],
+                relationships: names.sorted().map { .init(name: $0, targetKeys: ["target"]) }
+            )
+            return CanonicalDatabaseSnapshot.Entity(name: name, records: [record])
+        }
+        let snapshot = CanonicalDatabaseSnapshot(modelFingerprint: "model", datasets: ["sword"], entities: entities)
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PikaDex-reference-export-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        try snapshot.exportReferenceRows(to: directory)
+
+        for (name, expectedRelationships) in relationships {
+            let url = directory.appendingPathComponent(name + ".jsonl")
+            let data = try Data(contentsOf: url)
+            let exported = try JSONDecoder().decode(CanonicalDatabaseSnapshot.Record.self, from: data)
+            XCTAssertEqual(Set(exported.relationships.map(\.name)), expectedRelationships, name)
+        }
+    }
+
     func testComparisonUsesVersionedSemanticContentAndExactRowCounts() throws {
         let record = CanonicalDatabaseSnapshot.Record(
             key: "StoredPokemon:key",

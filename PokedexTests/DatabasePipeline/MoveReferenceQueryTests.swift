@@ -1,5 +1,5 @@
-import DatabasePipelineSupport
 import Foundation
+import PokedexCore
 import SQLiteData
 import XCTest
 
@@ -40,7 +40,7 @@ final class MoveReferenceQueryTests: XCTestCase {
     private func assertValidation<T>(_ operation: @autoclosure () throws -> T, contains text: String,
                                      file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertThrowsError(try operation(), file: file, line: line) { error in
-            guard case let .validation(message) = error as? PipelineError else {
+            guard case let .validation(message) = error as? NativeCatalogError else {
                 return XCTFail("Expected a catalog validation error, got \(error)", file: file, line: line)
             }
             XCTAssertTrue(message.contains(text), message, file: file, line: line)
@@ -174,7 +174,7 @@ final class MoveReferenceQueryTests: XCTestCase {
     }
 
     func testEvolutionReadsMembershipSecondConditionAndDeferredItemIdentity() throws {
-        let queue = try fixture()
+        let queue = try fixture(foreignKeysEnabled: false)
         try queue.write { db in
             try db.execute(sql: """
                 INSERT INTO evolution VALUES
@@ -205,7 +205,7 @@ final class MoveReferenceQueryTests: XCTestCase {
     }
 
     func testEvolutionRejectsWrongGameRequiredTargetsAndInvalidLevelPayload() throws {
-        let queue = try fixture()
+        let queue = try fixture(foreignKeysEnabled: false)
         try queue.write { db in
             try db.execute(sql: """
                 INSERT INTO evolution VALUES

@@ -8,16 +8,30 @@ import errno
 import os
 from pathlib import Path, PurePosixPath
 import re
+import secrets
 import tempfile
 import stat
 import subprocess
 from typing import Mapping
 
+from Scripts.pokemon_reference_projection import encode as reference_json_bytes
+
 
 FINGERPRINT_PREFIX = "pikadex-catalog-v1-"
+PAIR_FINGERPRINT_PREFIX = "pikadex-catalog-pair-v1-"
+CATALOG_FORMATS = {"legacy", "pair"}
+PAIR_ARTIFACTS = {
+    "Pokedex.sqlite",
+    "PokemonReference.sqlite",
+    "CatalogPair.json",
+    "pair-validation.json",
+    "verification.json",
+}
+PAIR_CACHE_ENTRIES = PAIR_ARTIFACTS | {"metadata.json"}
 CACHE_PAYLOAD_RELATIVE_PATH = "build/ci-catalog-cache/payload"
 CACHE_PAYLOAD_SCHEMA_VERSION = 1
 MAX_CACHE_METADATA_BYTES = 64 * 1024
+MAX_VERIFICATION_REPORT_BYTES = 16 * 1024 * 1024
 GENERATION_METADATA_KEYS = {
     "sourceCommit",
     "pipelineManifestSha256",
@@ -43,6 +57,7 @@ STATIC_FILES = {
     "Scripts/move_reference_projection.py",
     "Scripts/ci_catalog_verification.py",
     "Scripts/check-generated-pokedex-database.sh",
+    "Scripts/DataPipeline/CatalogCoexistenceBaseline/projection-manifest.json",
     "Scripts/DataPipeline/PokemonReferenceBaseline/projection-manifest.json",
     "Scripts/DataPipeline/MoveReferenceBaseline/projection-manifest.json",
     "Scripts/catalog_cache.py",
@@ -156,7 +171,8 @@ def _untracked_relevant_files(root: Path) -> list[str]:
 def _selected_by_path(relative: str) -> bool:
     if relative in STATIC_FILES:
         return True
-    if relative.startswith((MODEL_ROOT, "Scripts/DataPipeline/PokemonReferenceBaseline/",
+    if relative.startswith((MODEL_ROOT, "Scripts/DataPipeline/CatalogCoexistenceBaseline/",
+                            "Scripts/DataPipeline/PokemonReferenceBaseline/",
                             "Scripts/DataPipeline/MoveReferenceBaseline/")):
         return True
     if relative.startswith(SOURCE_ROOTS):
@@ -300,10 +316,13 @@ def build_catalog_fingerprint(
     repository_root: Path,
     toolchain: Mapping[str, str],
     *,
+    artifact_format: str = "legacy",
     environment: Mapping[str, str] | None = None,
     tracked_files: Mapping[str, int] | None = None,
 ) -> dict:
     """Return a versioned key over tracked catalog inputs and effective build scalars."""
+    if not isinstance(artifact_format, str) or artifact_format not in CATALOG_FORMATS:
+        raise FingerprintInputError(f"Unsupported catalog artifact format: {artifact_format}")
     root = Path(repository_root).resolve(strict=True)
     if not root.is_dir():
         raise FingerprintInputError("Repository root is not a directory")
@@ -325,6 +344,7 @@ def build_catalog_fingerprint(
 
     identity = {
         "schemaVersion": 1,
+        "artifactFormat": artifact_format,
         "dependencies": dependencies,
         "reviewedInputs": reviewed_inputs,
         "modelInputs": model_inputs,
@@ -335,8 +355,9 @@ def build_catalog_fingerprint(
     }
     encoded = json.dumps(identity, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     digest = hashlib.sha256(encoded).hexdigest()
+    prefix = PAIR_FINGERPRINT_PREFIX if artifact_format == "pair" else FINGERPRINT_PREFIX
     return {
-        "key": FINGERPRINT_PREFIX + digest,
+        "key": prefix + digest,
         "sha256": digest,
         "identity": identity,
     }
@@ -806,6 +827,213 @@ def reconcile_generation_provenance(
     return generation
 
 
+def _fingerprint_format(key: str) -> str:
+    if not isinstance(key, str):
+        raise CacheCandidateRejected("Cache fingerprint key is malformed")
+    for artifact_format, prefix in (
+        ("pair", PAIR_FINGERPRINT_PREFIX),
+        ("legacy", FINGERPRINT_PREFIX),
+    ):
+        if key.startswith(prefix) and re.fullmatch(re.escape(prefix) + r"[0-9a-f]{64}", key):
+            return artifact_format
+    raise CacheCandidateRejected("Cache fingerprint key has an unsupported format")
+
+
+def _nonempty_string(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _unique_json_object(pairs: list[tuple[str, object]]) -> dict:
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError(f"Duplicate JSON key: {key}")
+        value[key] = item
+    return value
+
+
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(f"Invalid JSON constant: {value}")
+
+
+def _read_cache_json(
+    path: Path,
+    owner_uid: int,
+    label: str,
+    *,
+    max_bytes: int = MAX_CACHE_METADATA_BYTES,
+) -> tuple[dict, bytes]:
+    try:
+        contents = _read_no_follow(path, owner_uid, max_bytes=max_bytes)
+        value = json.loads(
+            contents.decode("utf-8"),
+            object_pairs_hook=_unique_json_object,
+            parse_constant=_reject_json_constant,
+        )
+    except (UnicodeDecodeError, ValueError, RecursionError) as error:
+        raise CacheCandidateRejected(f"{label} is malformed") from error
+    if not isinstance(value, dict):
+        raise CacheCandidateRejected(f"{label} must be a JSON object")
+    return value, contents
+
+
+def _inspect_pair_artifacts(
+    payload_root: Path,
+    owner_uid: int,
+    *,
+    expected_entries: set[str],
+) -> dict:
+    """Validate both catalogs and bind the verifier report to their pair evidence."""
+    entries = _payload_entries(payload_root, owner_uid)
+    if entries != expected_entries:
+        raise CacheCandidateRejected("Catalog pair has missing or unexpected files")
+
+    descriptor, descriptor_bytes = _read_cache_json(
+        payload_root / "CatalogPair.json", owner_uid, "Catalog pair descriptor"
+    )
+    descriptor_keys = {"format", "schemaVersion", "generationID", "inputIdentity", "artifacts"}
+    if set(descriptor) != descriptor_keys or descriptor.get("format") != "PokedexCatalogPair":
+        raise CacheCandidateRejected("Catalog pair descriptor has an unexpected shape or format")
+    if type(descriptor.get("schemaVersion")) is not int or descriptor["schemaVersion"] != 1:
+        raise CacheCandidateRejected("Catalog pair descriptor schema version is unsupported")
+    generation_id = descriptor.get("generationID")
+    input_identity = descriptor.get("inputIdentity")
+    if not _nonempty_string(generation_id) or not _nonempty_string(input_identity):
+        raise CacheCandidateRejected("Catalog pair descriptor identity is missing")
+
+    artifact_records = descriptor.get("artifacts")
+    if not isinstance(artifact_records, dict) or set(artifact_records) != {"legacy", "native"}:
+        raise CacheCandidateRejected("Catalog pair descriptor artifact inventory is malformed")
+    expected_record_keys = {
+        "legacy": {"fileName", "format", "sha256", "bytes", "generationID"},
+        "native": {
+            "fileName", "format", "schemaVersion", "scope", "sha256", "bytes", "generationID"
+        },
+    }
+    expected_names = {"legacy": "Pokedex.sqlite", "native": "PokemonReference.sqlite"}
+    observed_artifacts = {}
+    for role in ("legacy", "native"):
+        record = artifact_records[role]
+        if not isinstance(record, dict) or set(record) != expected_record_keys[role]:
+            raise CacheCandidateRejected(f"Catalog pair {role} artifact record is malformed")
+        if (
+            record.get("fileName") != expected_names[role]
+            or not _nonempty_string(record.get("format"))
+            or record.get("generationID") != generation_id
+            or not isinstance(record.get("sha256"), str)
+            or re.fullmatch(r"[0-9a-f]{64}", record["sha256"]) is None
+            or type(record.get("bytes")) is not int
+            or record["bytes"] <= 0
+        ):
+            raise CacheCandidateRejected(f"Catalog pair {role} artifact identity is malformed")
+        if role == "native" and (
+            type(record.get("schemaVersion")) is not int
+            or record["schemaVersion"] < 1
+            or not _nonempty_string(record.get("scope"))
+        ):
+            raise CacheCandidateRejected("Catalog pair native schema or scope is malformed")
+        artifact_path = payload_root / expected_names[role]
+        observed_hash, observed_size = _hash_no_follow(artifact_path, owner_uid)
+        if observed_hash != record["sha256"] or observed_size != record["bytes"]:
+            raise CacheCandidateRejected(f"Catalog pair {role} artifact digest or size does not match")
+        observed_artifacts[role] = {
+            "path": artifact_path,
+            "sha256": observed_hash,
+            "bytes": observed_size,
+            "record": record,
+        }
+
+    validation, _validation_bytes = _read_cache_json(
+        payload_root / "pair-validation.json", owner_uid, "Catalog pair validation evidence"
+    )
+    report_path = payload_root / "verification.json"
+    report, report_contents = _read_cache_json(
+        report_path,
+        owner_uid,
+        "Catalog pair verification report",
+        max_bytes=MAX_VERIFICATION_REPORT_BYTES,
+    )
+    report_sha256 = hashlib.sha256(report_contents).hexdigest()
+    observed_report_sha256, report_bytes = _hash_no_follow(report_path, owner_uid)
+    if observed_report_sha256 != report_sha256 or report_bytes != len(report_contents):
+        raise CacheCandidateRejected("Catalog pair verification report changed during inspection")
+
+    report_pair = report.get("catalogPair")
+    expected_report_pair = {
+        "generationID": generation_id,
+        "inputIdentity": input_identity,
+        "descriptorSha256": hashlib.sha256(descriptor_bytes).hexdigest(),
+    }
+    validation_inputs = report.get("pairValidationInputs")
+    if (
+        report.get("passed") is not True
+        or not isinstance(report_pair, dict)
+        or set(report_pair) != set(expected_report_pair)
+        or report_pair != expected_report_pair
+        or not isinstance(validation_inputs, dict)
+        or set(validation_inputs) != {"legacy", "native"}
+        or any(not isinstance(validation_inputs[role], dict) for role in ("legacy", "native"))
+    ):
+        raise CacheCandidateRejected("Catalog pair verification report does not validate this pair")
+
+    try:
+        legacy_validation_sha256 = hashlib.sha256(reference_json_bytes(validation_inputs["legacy"])).hexdigest()
+        native_validation_sha256 = hashlib.sha256(reference_json_bytes(validation_inputs["native"])).hexdigest()
+    except (TypeError, ValueError) as error:
+        raise CacheCandidateRejected("Catalog pair validation inputs are not canonical JSON objects") from error
+    validation_keys = {
+        "schemaVersion",
+        "status",
+        "generationID",
+        "inputIdentity",
+        "pairDescriptorSha256",
+        "legacyValidationSha256",
+        "nativeValidationSha256",
+        "semanticReportSha256",
+    }
+    descriptor_sha256 = hashlib.sha256(descriptor_bytes).hexdigest()
+    digest_fields = (
+        "pairDescriptorSha256",
+        "legacyValidationSha256",
+        "nativeValidationSha256",
+        "semanticReportSha256",
+    )
+    if (
+        set(validation) != validation_keys
+        or type(validation.get("schemaVersion")) is not int
+        or validation["schemaVersion"] != 1
+        or validation.get("status") != "passed"
+        or validation.get("generationID") != generation_id
+        or validation.get("inputIdentity") != input_identity
+        or any(
+            not isinstance(validation.get(field), str)
+            or re.fullmatch(r"[0-9a-f]{64}", validation[field]) is None
+            for field in digest_fields
+        )
+        or validation["pairDescriptorSha256"] != descriptor_sha256
+        or validation["legacyValidationSha256"] != legacy_validation_sha256
+        or validation["nativeValidationSha256"] != native_validation_sha256
+        or validation["semanticReportSha256"] != report_sha256
+        or report_bytes <= 0
+    ):
+        raise CacheCandidateRejected("Catalog pair validation evidence is malformed or stale")
+
+    return {
+        "descriptor": descriptor,
+        "validation": validation,
+        "pairDescriptorSha256": descriptor_sha256,
+        "pairDescriptorBytes": len(descriptor_bytes),
+        "validationSha256": hashlib.sha256(_validation_bytes).hexdigest(),
+        "validationBytes": len(_validation_bytes),
+        "verificationReport": {
+            "path": report_path,
+            "sha256": report_sha256,
+            "bytes": report_bytes,
+        },
+        "artifacts": observed_artifacts,
+    }
+
+
 def inspect_cache_payload(
     payload_root: Path,
     expected_key: str,
@@ -815,22 +1043,26 @@ def inspect_cache_payload(
     """Check payload structure and byte provenance without opening the database."""
     payload_root = Path(payload_root)
     owner_uid = os.getuid() if owner_uid is None else owner_uid
+    artifact_format = _fingerprint_format(expected_key)
     entries = _payload_entries(payload_root, owner_uid)
-    if entries != {"Pokedex.sqlite", "metadata.json"}:
+    expected_entries = PAIR_CACHE_ENTRIES if artifact_format == "pair" else {"Pokedex.sqlite", "metadata.json"}
+    if entries != expected_entries:
         raise CacheCandidateRejected("Cache payload has missing or unexpected files")
 
     metadata_path = payload_root / "metadata.json"
     database_path = payload_root / "Pokedex.sqlite"
-    try:
-        metadata = json.loads(_read_no_follow(metadata_path, owner_uid).decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise CacheCandidateRejected("Cache provenance metadata is malformed") from error
-    if not isinstance(metadata, dict) or set(metadata) != {"schemaVersion", "fingerprint", "candidate", "generation"}:
+    metadata, _metadata_bytes = _read_cache_json(metadata_path, owner_uid, "Cache provenance metadata")
+    metadata_keys = {"schemaVersion", "fingerprint", "candidate", "generation"}
+    if artifact_format == "pair":
+        metadata_keys.add("artifactFormat")
+    if set(metadata) != metadata_keys:
         raise CacheCandidateRejected("Cache provenance metadata has an unexpected shape")
-    if metadata.get("schemaVersion") != CACHE_PAYLOAD_SCHEMA_VERSION:
+    if type(metadata.get("schemaVersion")) is not int or metadata["schemaVersion"] != CACHE_PAYLOAD_SCHEMA_VERSION:
         raise CacheCandidateRejected("Cache payload schema version is unsupported")
     if metadata.get("fingerprint") != expected_key:
         raise CacheCandidateRejected("Cache payload fingerprint does not match the requested key")
+    if artifact_format == "pair" and metadata.get("artifactFormat") != "pair":
+        raise CacheCandidateRejected("Cache payload format does not match the requested pair key")
 
     candidate = metadata.get("candidate")
     generation = metadata.get("generation")
@@ -840,7 +1072,7 @@ def inspect_cache_payload(
         or candidate.get("path") != "Pokedex.sqlite"
         or not isinstance(candidate.get("sha256"), str)
         or re.fullmatch(r"[0-9a-f]{64}", candidate["sha256"]) is None
-        or not isinstance(candidate.get("bytes"), int)
+        or type(candidate.get("bytes")) is not int
         or candidate["bytes"] <= 0
     ):
         raise CacheCandidateRejected("Cache candidate metadata is malformed")
@@ -849,13 +1081,26 @@ def inspect_cache_payload(
     observed_hash, observed_size = _hash_no_follow(database_path, owner_uid)
     if observed_hash != candidate["sha256"] or observed_size != candidate["bytes"]:
         raise CacheCandidateRejected("Cached database digest or size does not match its provenance")
-    return {
+    result = {
         "candidate": database_path,
         "sha256": observed_hash,
         "bytes": observed_size,
         "generation": generation,
         "metadata": metadata,
+        "artifactFormat": artifact_format,
     }
+    if artifact_format == "pair":
+        pair = _inspect_pair_artifacts(
+            payload_root,
+            owner_uid,
+            expected_entries=PAIR_CACHE_ENTRIES,
+        )
+        legacy = pair["artifacts"]["legacy"]
+        if legacy["sha256"] != observed_hash or legacy["bytes"] != observed_size:
+            raise CacheCandidateRejected("Catalog pair legacy artifact does not match cache candidate provenance")
+        result.update(pair)
+        result["nativeCandidate"] = pair["artifacts"]["native"]["path"]
+    return result
 
 
 def copy_cached_candidate(
@@ -866,12 +1111,174 @@ def copy_cached_candidate(
     *,
     repository_root: Path,
     destination_root: Path | None = None,
+    expected_key: str | None = None,
+    pair_destination_root: Path | None = None,
     owner_uid: int | None = None,
 ) -> dict:
-    """Copy validated cache bytes into the runner-owned candidate location."""
+    """Copy a validated legacy candidate or publish its complete native pair."""
     owner_uid = os.getuid() if owner_uid is None else owner_uid
     source_path = Path(source_path)
     destination_path = Path(destination_path)
+    if pair_destination_root is not None:
+        if expected_key is None or _fingerprint_format(expected_key) != "pair":
+            raise CacheCandidateRejected("Restoring a catalog pair requires its pair-format fingerprint")
+        pair_destination_root = Path(pair_destination_root)
+        if (
+            destination_path.name != "Pokedex.sqlite"
+            or pair_destination_root != destination_path.parent
+        ):
+            raise CacheCandidateRejected(
+                "Pair restore destination must be a dedicated directory containing Pokedex.sqlite"
+            )
+
+        inspected = inspect_cache_payload(source_path.parent, expected_key, owner_uid=owner_uid)
+        if (
+            source_path != inspected["candidate"]
+            or inspected["sha256"] != expected_sha256
+            or inspected["bytes"] != expected_bytes
+        ):
+            raise CacheCandidateRejected("Pair restore source does not match the validated legacy candidate")
+
+        destination_root = Path(destination_root) if destination_root is not None else Path(repository_root)
+        parent_descriptor, destination_name = _open_parent_at_root(
+            pair_destination_root,
+            destination_root,
+            create_missing=True,
+            source=False,
+        )
+        stage_name = f".catalog-pair-restore-{os.getpid()}-{secrets.token_hex(8)}"
+        stage_descriptor = None
+        stage_state = None
+        created_files: dict[str, tuple[int, int]] = {}
+        published = False
+        try:
+            try:
+                os.mkdir(stage_name, mode=0o700, dir_fd=parent_descriptor)
+            except OSError as error:
+                raise CacheCandidateInfrastructureError(
+                    f"Could not create pair restore staging directory: {error}"
+                ) from error
+            directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+            stage_state = os.stat(stage_name, dir_fd=parent_descriptor, follow_symlinks=False)
+            stage_descriptor = os.open(stage_name, directory_flags, dir_fd=parent_descriptor)
+            opened_stage = os.fstat(stage_descriptor)
+            if (
+                not stat.S_ISDIR(opened_stage.st_mode)
+                or opened_stage.st_uid != owner_uid
+                or opened_stage.st_mode & 0o022
+                or (opened_stage.st_dev, opened_stage.st_ino) != (stage_state.st_dev, stage_state.st_ino)
+            ):
+                raise CacheCandidateInfrastructureError("Pair restore staging directory is unsafe")
+            stage_root = pair_destination_root.parent / stage_name
+
+            copy_records = {
+                "Pokedex.sqlite": inspected["artifacts"]["legacy"],
+                "PokemonReference.sqlite": inspected["artifacts"]["native"],
+                "CatalogPair.json": {
+                    "path": source_path.parent / "CatalogPair.json",
+                    "sha256": inspected["pairDescriptorSha256"],
+                    "bytes": inspected["pairDescriptorBytes"],
+                },
+                "pair-validation.json": {
+                    "path": source_path.parent / "pair-validation.json",
+                    "sha256": inspected["validationSha256"],
+                    "bytes": inspected["validationBytes"],
+                },
+                "verification.json": inspected["verificationReport"],
+            }
+            for name in (
+                "Pokedex.sqlite",
+                "PokemonReference.sqlite",
+                "CatalogPair.json",
+                "verification.json",
+                "pair-validation.json",
+            ):
+                record = copy_records[name]
+                _copy_database_no_follow(
+                    record["path"],
+                    stage_root / name,
+                    owner_uid,
+                    repository_root,
+                    destination_root=destination_root,
+                    expected_sha256=record["sha256"],
+                    expected_bytes=record["bytes"],
+                )
+                file_state = os.stat(name, dir_fd=stage_descriptor, follow_symlinks=False)
+                created_files[name] = (file_state.st_dev, file_state.st_ino)
+
+            pair = _inspect_pair_artifacts(
+                stage_root,
+                owner_uid,
+                expected_entries=PAIR_ARTIFACTS,
+            )
+            _require_parent_identity(pair_destination_root, destination_root, parent_descriptor, source=False)
+            try:
+                os.stat(destination_name, dir_fd=parent_descriptor, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+            else:
+                raise CacheCandidateInfrastructureError("Pair restore destination already exists")
+            os.rename(
+                stage_name,
+                destination_name,
+                src_dir_fd=parent_descriptor,
+                dst_dir_fd=parent_descriptor,
+            )
+            published = True
+            current_directory = os.stat(destination_name, dir_fd=parent_descriptor, follow_symlinks=False)
+            if (current_directory.st_dev, current_directory.st_ino) != (stage_state.st_dev, stage_state.st_ino):
+                raise CacheCandidateInfrastructureError("Pair restore destination changed during publication")
+            pair = _inspect_pair_artifacts(
+                pair_destination_root,
+                owner_uid,
+                expected_entries=PAIR_ARTIFACTS,
+            )
+            return {
+                "sha256": inspected["sha256"],
+                "bytes": inspected["bytes"],
+                "artifactFormat": "pair",
+                "pairDestination": pair_destination_root,
+                "pairDescriptorSha256": pair["pairDescriptorSha256"],
+                "artifacts": pair["artifacts"],
+                "generation": inspected["generation"],
+            }
+        except BaseException:
+            if stage_state is not None:
+                current_name = destination_name if published else stage_name
+                try:
+                    current_directory = os.stat(current_name, dir_fd=parent_descriptor, follow_symlinks=False)
+                    same_directory = (current_directory.st_dev, current_directory.st_ino) == (
+                        stage_state.st_dev,
+                        stage_state.st_ino,
+                    )
+                except OSError:
+                    same_directory = False
+                if same_directory:
+                    if stage_descriptor is not None:
+                        for name, identity in created_files.items():
+                            try:
+                                current = os.stat(name, dir_fd=stage_descriptor, follow_symlinks=False)
+                                if (current.st_dev, current.st_ino) == identity and stat.S_ISREG(current.st_mode):
+                                    os.unlink(name, dir_fd=stage_descriptor)
+                            except OSError:
+                                pass
+                    try:
+                        os.rmdir(current_name, dir_fd=parent_descriptor)
+                    except OSError:
+                        pass
+            raise
+        finally:
+            if stage_descriptor is not None:
+                os.close(stage_descriptor)
+            os.close(parent_descriptor)
+
+    if expected_key is not None and _fingerprint_format(expected_key) == "pair":
+        raise CacheCandidateRejected("Pair cache restore requires a dedicated pair destination")
+    if any(
+        os.path.lexists(source_path.parent / name)
+        for name in ("PokemonReference.sqlite", "CatalogPair.json", "pair-validation.json")
+    ):
+        raise CacheCandidateRejected("A pair cache cannot be restored as a legacy-only candidate")
     digest, size = _copy_database_no_follow(
         source_path,
         destination_path,
@@ -884,6 +1291,211 @@ def copy_cached_candidate(
     return {"sha256": digest, "bytes": size}
 
 
+def _write_pair_cache_payload(
+    candidate_path: Path,
+    native_candidate_path: Path,
+    pair_descriptor_path: Path,
+    pair_validation_path: Path,
+    verification_report_path: Path,
+    payload_root: Path,
+    fingerprint_key: str,
+    generation_provenance: Mapping[str, object],
+    *,
+    repository_root: Path,
+    expected_sha256: str,
+    expected_bytes: int,
+    source_root: Path | None,
+    native_source_root: Path | None,
+    owner_uid: int,
+) -> dict:
+    """Stage, validate, and publish the cache as one complete catalog pair."""
+    if (
+        not isinstance(expected_sha256, str)
+        or re.fullmatch(r"[0-9a-f]{64}", expected_sha256) is None
+        or type(expected_bytes) is not int
+        or expected_bytes < 1
+    ):
+        raise CacheCandidateRejected("Pair cache publication requires a verified legacy digest and byte count")
+    generation = _validate_generation_provenance(dict(generation_provenance))
+    source_root = Path(source_root) if source_root is not None else Path(repository_root)
+    native_source_root = Path(native_source_root) if native_source_root is not None else native_candidate_path.parent
+
+    expected_source_names = {
+        native_candidate_path: "PokemonReference.sqlite",
+        pair_descriptor_path: "CatalogPair.json",
+        pair_validation_path: "pair-validation.json",
+        verification_report_path: "verification.json",
+    }
+    if any(path.name != name for path, name in expected_source_names.items()):
+        raise CacheCandidateRejected("Pair cache verifier outputs have unexpected file names")
+    for database_path in (candidate_path, native_candidate_path):
+        _lstat_regular_file(database_path, owner_uid)
+        for suffix in ("-wal", "-shm", "-journal"):
+            if os.path.lexists(str(database_path) + suffix):
+                raise CacheCandidateRejected(f"Generated database is not standalone: {database_path.name}{suffix}")
+
+    if payload_root.exists() or payload_root.is_symlink():
+        information = payload_root.lstat()
+        if (
+            not stat.S_ISDIR(information.st_mode)
+            or information.st_uid != owner_uid
+            or information.st_mode & 0o022
+        ):
+            raise CacheCandidateRejected("Cache payload destination is not a private, owned directory")
+    else:
+        payload_root.mkdir(mode=0o700)
+    if _payload_entries(payload_root, owner_uid):
+        raise CacheCandidateRejected("Refusing to overwrite a nonempty cache payload directory")
+
+    directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        payload_descriptor = os.open(payload_root, directory_flags)
+    except OSError as error:
+        raise CacheCandidateInfrastructureError(f"Could not safely open pair cache destination: {error}") from error
+    payload_state = os.fstat(payload_descriptor)
+    stage_name = f".catalog-pair-stage-{os.getpid()}-{secrets.token_hex(8)}"
+    stage_descriptor = None
+    stage_created = False
+    published: dict[str, tuple[int, int]] = {}
+    try:
+        current_payload = payload_root.lstat()
+        if (
+            not stat.S_ISDIR(payload_state.st_mode)
+            or payload_state.st_uid != owner_uid
+            or payload_state.st_mode & 0o022
+            or (payload_state.st_dev, payload_state.st_ino) != (current_payload.st_dev, current_payload.st_ino)
+        ):
+            raise CacheCandidateRejected("Cache payload directory changed during pair publication")
+        try:
+            os.mkdir(stage_name, mode=0o700, dir_fd=payload_descriptor)
+            stage_created = True
+        except OSError as error:
+            raise CacheCandidateInfrastructureError(
+                f"Could not create pair cache staging directory: {error}"
+            ) from error
+        stage_path = payload_root / stage_name
+        stage_descriptor = os.open(stage_name, directory_flags, dir_fd=payload_descriptor)
+        stage_state = os.fstat(stage_descriptor)
+        if not stat.S_ISDIR(stage_state.st_mode) or stage_state.st_uid != owner_uid or stage_state.st_mode & 0o022:
+            raise CacheCandidateInfrastructureError("Pair cache staging directory is unsafe")
+
+        legacy_digest, legacy_size = _copy_database_no_follow(
+            candidate_path,
+            stage_path / "Pokedex.sqlite",
+            owner_uid,
+            repository_root,
+            source_root=source_root,
+            expected_sha256=expected_sha256,
+            expected_bytes=expected_bytes,
+        )
+        native_digest, native_size = _copy_database_no_follow(
+            native_candidate_path,
+            stage_path / "PokemonReference.sqlite",
+            owner_uid,
+            repository_root,
+            source_root=native_source_root,
+        )
+        descriptor_digest, descriptor_size = _copy_database_no_follow(
+            pair_descriptor_path,
+            stage_path / "CatalogPair.json",
+            owner_uid,
+            repository_root,
+            source_root=native_source_root,
+        )
+        validation_digest, validation_size = _copy_database_no_follow(
+            pair_validation_path,
+            stage_path / "pair-validation.json",
+            owner_uid,
+            repository_root,
+            source_root=native_source_root,
+        )
+        report_digest, report_size = _copy_database_no_follow(
+            verification_report_path,
+            stage_path / "verification.json",
+            owner_uid,
+            repository_root,
+            source_root=native_source_root,
+        )
+        metadata = {
+            "schemaVersion": CACHE_PAYLOAD_SCHEMA_VERSION,
+            "fingerprint": fingerprint_key,
+            "artifactFormat": "pair",
+            "candidate": {"path": "Pokedex.sqlite", "sha256": legacy_digest, "bytes": legacy_size},
+            "generation": generation,
+        }
+        _write_new_file(
+            stage_path / "metadata.json",
+            (json.dumps(metadata, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8"),
+        )
+        staged = inspect_cache_payload(stage_path, fingerprint_key, owner_uid=owner_uid)
+        if (
+            staged["artifacts"]["native"]["sha256"] != native_digest
+            or staged["artifacts"]["native"]["bytes"] != native_size
+            or staged["pairDescriptorSha256"] != descriptor_digest
+            or staged["pairDescriptorBytes"] != descriptor_size
+            or staged["validationSha256"] != validation_digest
+            or staged["validationBytes"] != validation_size
+            or staged["verificationReport"]["sha256"] != report_digest
+            or staged["verificationReport"]["bytes"] != report_size
+        ):
+            raise CacheCandidateRejected("Pair cache staged bytes changed during validation")
+
+        # Publish the cache marker last. A concurrent or interrupted reader sees
+        # either an extra staging directory or an incomplete entry set and rejects it.
+        for name in (
+            "Pokedex.sqlite",
+            "PokemonReference.sqlite",
+            "CatalogPair.json",
+            "verification.json",
+            "pair-validation.json",
+            "metadata.json",
+        ):
+            state = os.stat(name, dir_fd=stage_descriptor, follow_symlinks=False)
+            os.link(
+                name,
+                name,
+                src_dir_fd=stage_descriptor,
+                dst_dir_fd=payload_descriptor,
+                follow_symlinks=False,
+            )
+            published[name] = (state.st_dev, state.st_ino)
+            os.unlink(name, dir_fd=stage_descriptor)
+        os.rmdir(stage_name, dir_fd=payload_descriptor)
+        stage_created = False
+        os.close(stage_descriptor)
+        stage_descriptor = None
+        current_payload = payload_root.lstat()
+        if (current_payload.st_dev, current_payload.st_ino) != (payload_state.st_dev, payload_state.st_ino):
+            raise CacheCandidateRejected("Cache payload directory changed before pair publication completed")
+        return inspect_cache_payload(payload_root, fingerprint_key, owner_uid=owner_uid)
+    except BaseException:
+        for name, identity in published.items():
+            try:
+                current = os.stat(name, dir_fd=payload_descriptor, follow_symlinks=False)
+                if (current.st_dev, current.st_ino) == identity:
+                    os.unlink(name, dir_fd=payload_descriptor)
+            except OSError:
+                pass
+        if stage_descriptor is not None:
+            for name in PAIR_CACHE_ENTRIES:
+                try:
+                    os.unlink(name, dir_fd=stage_descriptor)
+                except OSError:
+                    pass
+            os.close(stage_descriptor)
+            stage_descriptor = None
+        if stage_created:
+            try:
+                os.rmdir(stage_name, dir_fd=payload_descriptor)
+            except OSError:
+                pass
+        raise
+    finally:
+        if stage_descriptor is not None:
+            os.close(stage_descriptor)
+        os.close(payload_descriptor)
+
+
 def write_cache_payload(
     candidate_path: Path,
     payload_root: Path,
@@ -894,12 +1506,56 @@ def write_cache_payload(
     expected_sha256: str,
     expected_bytes: int,
     source_root: Path | None = None,
+    artifact_format: str = "legacy",
+    native_candidate_path: Path | None = None,
+    pair_descriptor_path: Path | None = None,
+    pair_validation_path: Path | None = None,
+    verification_report_path: Path | None = None,
+    native_source_root: Path | None = None,
     owner_uid: int | None = None,
 ) -> dict:
-    """Write a standalone database and its minimal provenance to an empty payload directory."""
+    """Write a legacy database or a complete legacy/native pair to an empty payload directory."""
     owner_uid = os.getuid() if owner_uid is None else owner_uid
     candidate_path = Path(candidate_path)
     payload_root = Path(payload_root)
+    if not isinstance(artifact_format, str) or artifact_format not in CATALOG_FORMATS:
+        raise CacheCandidateRejected(f"Unsupported catalog artifact format: {artifact_format}")
+    if _fingerprint_format(fingerprint_key) != artifact_format:
+        raise CacheCandidateRejected("Cache fingerprint format does not match the requested payload format")
+    if artifact_format == "pair":
+        if (
+            native_candidate_path is None
+            or pair_descriptor_path is None
+            or pair_validation_path is None
+            or verification_report_path is None
+        ):
+            raise CacheCandidateRejected(
+                "Pair cache publication requires native, descriptor, validation, and report sources"
+            )
+        return _write_pair_cache_payload(
+            candidate_path,
+            Path(native_candidate_path),
+            Path(pair_descriptor_path),
+            Path(pair_validation_path),
+            Path(verification_report_path),
+            payload_root,
+            fingerprint_key,
+            generation_provenance,
+            repository_root=repository_root,
+            expected_sha256=expected_sha256,
+            expected_bytes=expected_bytes,
+            source_root=source_root,
+            native_source_root=native_source_root,
+            owner_uid=owner_uid,
+        )
+    if any(value is not None for value in (
+        native_candidate_path,
+        pair_descriptor_path,
+        pair_validation_path,
+        verification_report_path,
+        native_source_root,
+    )):
+        raise CacheCandidateRejected("Legacy cache publication cannot include native pair sources")
     if (not isinstance(expected_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256)
             or type(expected_bytes) is not int or expected_bytes < 1):
         raise CacheCandidateRejected("Cache publication requires a verified legacy digest and byte count")

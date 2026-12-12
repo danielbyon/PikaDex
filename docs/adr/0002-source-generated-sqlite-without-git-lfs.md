@@ -2,7 +2,7 @@
 
 Status: Accepted, 2026-11-03.
 
-**Amended 2026-12-10.** Core Data is still the production catalog. For the replacement, the versioned SQL schema and typed table mappings take over the compiled model's role once the native path qualifies. Both generators use the same pinned, reviewed inputs. Compare domain records and relationships across formats and verify each closed artifact separately. The partial native candidate cannot satisfy shipping validation. [Persistence decision](0009-sqlitedata-persistence.md)
+**Amended 2026-12-12.** Existing app and widget features continue to read the complete Core Data catalog. The pipeline now generates that catalog and a complete native SQLiteData catalog from the same pinned inputs, compares each with the unchanged-loader baseline, and installs the three-file pair under one generation identity. `PersistenceBootstrap` opens the native catalog read-only and exposes it through application dependencies; no feature has switched its production queries in #73. #59 owns the first consumer migration. Required qualification remains recorded with the release evidence. [Persistence decision](0009-sqlitedata-persistence.md)
 
 Keep generation explicit and offline, source acquisition separate, and generated databases out of Git. Builds consume existing artifacts. Safe installation and recovery, ordinary Git artwork, and the decision against Git LFS and history rewriting still apply. Update operative resource and command references when complete native generation qualifies. Retire obsolete legacy instructions with the last consumer, keeping the historical rationale below.
 
@@ -12,23 +12,27 @@ recovery decisions remain in effect.
 
 ## Decision
 
-1. The compiled Core Data model and reviewed, checked-in source inputs define
-   the catalog. `DatabaseLoader` generates `Pokedex.sqlite` from the current
-   checkout.
+1. Reviewed, checked-in source inputs feed two generators. `DatabaseLoader`
+   writes `Pokedex.sqlite` against the compiled Core Data model.
+   `NativeCatalogGenerator` writes `PokemonReference.sqlite` against the
+   versioned SQLiteData schema. Native generation reads the reviewed inputs
+   directly and does not convert the legacy database.
 2. `Scripts/pokedex-data-pipeline generate` is the canonical developer entry
-   point. CI uses the cache-aware verification flow in ADR-0007; a cache hit
-   still requires current source checks and candidate validation.
+   point. It validates both catalogs, the semantic report and the exact pair
+   descriptor before installation. CI uses the format-aware cache in ADR-0007
+   and revalidates a restored pair against current inputs and code.
 3. Image files remain ordinary Git content. Developer setup and CI do not
    require Git LFS.
 4. No Git history or refs are rewritten under this decision. Existing
    historical image and SQLite objects remain in their original commits and
    tags. Historical cleanup requires a separate decision and authorization.
 5. Generated databases and their `-wal`, `-shm`, and `-journal` sidecars are
-   ignored. A missing database produces setup guidance. Normal Xcode builds do
-   not generate or download it.
-6. Generation uses only reviewed local inputs. It does not run crawlers or
-   fetch a precompiled database. Semantic comparison is optional and requires
-   an explicitly supplied baseline.
+   ignored. A missing or incomplete pair produces setup guidance. Normal Xcode
+   builds validate and copy existing artifacts; they do not generate or
+   download catalogs.
+6. Generation uses reviewed local inputs and the pinned crawler checkout. It
+   does not run crawlers or fetch a precompiled database. The native verifier
+   checks legacy and native outputs against the unchanged independent baseline.
 
 ## Context
 
@@ -54,13 +58,15 @@ incremental builds and hide a substantial preparation step. Developers run
 reports how to create a missing resource and never downloads or generates it
 implicitly.
 
-The pipeline writes a standalone SQLite candidate, checkpoints and closes it,
-sets DELETE journal mode, and validates the result before installation. It
-keeps an existing database and its sidecars together until replacement is
-verified. On installation failure, the installer restores the previous store
-when possible and retains both directories for recovery. `verify` validates a
-candidate without installing it. The release-verification command uses
-`verify`, so it leaves the checkout's generated database and sidecars alone.
+The pipeline writes standalone SQLite candidates, closes them, rejects
+sidecars, and validates schema, integrity and semantics before installation.
+`CatalogPair.json` binds the legacy Core Data UUID and native generation ID to
+both exact file digests and the shared reviewed-input identity. The installer
+stages and exchanges the complete resource directory, then reopens the pair
+before it accepts the promotion. If installation fails, it restores the
+previous directory when possible and retains recovery evidence.
+`verify` validates candidates without installing them. Release verification
+uses that path and leaves the checkout's generated resources unchanged.
 
 ### Why Git LFS was declined
 

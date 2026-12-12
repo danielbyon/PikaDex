@@ -20,7 +20,7 @@ else:
 
 
 STAGE_STATE_SCHEMA_VERSION = 2
-STAGE_HANDOFF_SCHEMA_VERSION = 4
+STAGE_HANDOFF_SCHEMA_VERSION = 5
 VERIFICATION_PURPOSE = "CI catalog verification"
 CATALOG_PREREQUISITE_GATES = (
     "preflight",
@@ -69,6 +69,8 @@ class CICatalogVerificationRunner(release.VerificationRunner):
         self.cache_decision: dict = {}
         self.cache_save_eligible = False
         self.stage_handoff: dict | None = None
+        self._cache_pair_output: Path | None = None
+        self._cached_pair_descriptor_sha256: str | None = None
 
     def _planned_gate_names(self) -> list[str]:
         return super()._planned_gate_names() + [
@@ -84,6 +86,14 @@ class CICatalogVerificationRunner(release.VerificationRunner):
     @property
     def cache_candidate_output(self) -> Path:
         return self.work / "CacheCandidateValidation"
+
+    @property
+    def reference_output(self) -> Path:
+        if self._cache_pair_output is not None:
+            return self._cache_pair_output
+        if self.cache_decision.get("generation", {}).get("status") == "not_run_exact_cache_hit":
+            return self.candidate.parent
+        return super().reference_output
 
     def _workflow_identity(self) -> dict:
         return {
@@ -275,6 +285,7 @@ class CICatalogVerificationRunner(release.VerificationRunner):
         fingerprint = catalog_cache.build_catalog_fingerprint(
             release.REPOSITORY_ROOT,
             self._toolchain_fingerprint_fields(),
+            artifact_format="pair",
             environment=os.environ,
         )
         forced = _truthy(os.environ.get("PIKADEX_CACHE_FORCED"))
@@ -805,6 +816,22 @@ class CICatalogVerificationRunner(release.VerificationRunner):
         release.atomic_json(self.evidence / "provenance.json", self.provenance)
         self._write_cache_decision()
 
+    def _verify_pokemon_reference(self, log: Path) -> None:
+        if self.cache_decision.get("generation", {}).get("status") != "not_run_exact_cache_hit":
+            super()._verify_pokemon_reference(log)
+            return
+        cached_pair = self._cache_pair_output
+        if cached_pair is None or self._cached_pair_descriptor_sha256 is None:
+            raise release.GateFailure("Validated cache pair is unavailable for fresh semantic verification", 2, "candidate_binding")
+        native_database = cached_pair / "PokemonReference.sqlite"
+        self._cache_pair_output = super().reference_output
+        super()._verify_pokemon_reference(log, native_database=native_database)
+        verified_pair = self.provenance.get("pokemonReference", {}).get("artifacts", {}).get("pair", {})
+        if verified_pair.get("descriptorSha256") != self._cached_pair_descriptor_sha256:
+            raise release.GateFailure("Freshly verified cache pair differs from the accepted descriptor", 2, "candidate_binding")
+        with log.open("a", encoding="utf-8") as output:
+            output.write("freshly verified exact cached native catalog pair against the frozen offline baselines\n")
+
     def _select_legacy_catalog(self, log: Path) -> None:
         if self.cache_fingerprint is None:
             raise release.GateFailure("Catalog fingerprint is missing before cache restore", 2, "incomplete")
@@ -880,6 +907,12 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                     source_root=self.work,
                     expected_sha256=self.provenance["candidateDatabase"]["sha256"],
                     expected_bytes=self.provenance["candidateDatabase"]["bytes"],
+            artifact_format="pair",
+            native_candidate_path=self.reference_output / "PokemonReference.sqlite",
+            pair_descriptor_path=self.reference_output / "CatalogPair.json",
+            pair_validation_path=self.reference_output / "pair-validation.json",
+            verification_report_path=self.reference_output / "verification.json",
+            native_source_root=self.reference_output,
                 )
                 self.cache_decision["savePreparation"] = {
                     "status": "ready",
@@ -1220,6 +1253,8 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                 candidate["bytes"],
                 repository_root=release.REPOSITORY_ROOT,
                 destination_root=self.work,
+                expected_key=self.cache_fingerprint["key"],
+                pair_destination_root=candidate_path.parent,
             )
         except catalog_cache.CacheCandidateRejected as error:
             self.cache_decision["candidateValidation"] = {
@@ -1235,6 +1270,36 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                 2,
                 "infrastructure_unavailable",
             ) from error
+
+        self._cache_pair_output = candidate_path.parent
+        previous_candidate_record = self.provenance.get("candidateDatabase")
+        self.provenance["candidateDatabase"] = {
+            "pathRelativeToWorkRoot": "PipelineOutput/candidate/Pokedex.sqlite",
+            "sha256": imported["sha256"],
+            "bytes": imported["bytes"],
+        }
+        try:
+            pair_artifacts = self._reference_artifacts()
+            cached_report = json.loads((self.reference_output / "verification.json").read_bytes())
+            self._require_reference_report(cached_report, imported["sha256"], pair_artifacts)
+            if imported.get("pairDescriptorSha256") != pair_artifacts["pair"]["descriptorSha256"]:
+                raise release.GateFailure("Restored catalog pair descriptor changed during validation", 2, "candidate_binding")
+            self._cached_pair_descriptor_sha256 = imported["pairDescriptorSha256"]
+        except (AttributeError, OSError, KeyError, TypeError, ValueError, release.GateFailure) as error:
+            self._cache_pair_output = None
+            if previous_candidate_record is None:
+                self.provenance.pop("candidateDatabase", None)
+            else:
+                self.provenance["candidateDatabase"] = previous_candidate_record
+            reason = f"Cached catalog pair semantic receipt rejected: {error}"
+            self.cache_decision["candidateValidation"] = {
+                "status": "rejected_pair_validation",
+                "reason": reason,
+                "candidateSha256": imported["sha256"],
+                "candidateBytes": imported["bytes"],
+            }
+            self._retain_rejected_candidate_reports(reason)
+            return
 
         reports = self._collect_cache_candidate_reports()
         required_reports = set(CACHED_CANDIDATE_REPORT_NAMES)
@@ -1262,6 +1327,8 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             "status": "passed",
             "candidateSha256": imported["sha256"],
             "candidateBytes": imported["bytes"],
+            "catalogPairGenerationID": pair_artifacts["pair"]["generationID"],
+            "catalogPairDescriptorSha256": pair_artifacts["pair"]["descriptorSha256"],
             "currentValidationReport": "reports/pipeline/cache-candidate-validation.json",
             "cachedGeneration": generation,
         }
@@ -1299,6 +1366,10 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             or not isinstance(candidate_record.get("fileIdentity"), dict)
         ):
             raise release.GateFailure("Cannot create stage handoff without a verified candidate identity", 2, "incomplete")
+        reference = self._bound_reference(candidate_hash)
+        pair = reference.get("artifacts", {}).get("pair")
+        if not isinstance(pair, dict):
+            raise release.GateFailure("Cannot create stage handoff without a validated catalog pair", 2, "incomplete")
         workspace_lock = release.PROJECT_PATH / "project.xcworkspace" / "xcshareddata" / "swiftpm" / "Package.resolved"
         lock_after = self._lock_snapshot(workspace_lock)
         canonical_lock_sha = release.sha256_file(release.PACKAGE_LOCK)
@@ -1332,7 +1403,8 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             },
             "sourceDatabaseBefore": self.source_database_snapshot,
             "sourceDatabaseAtHandoff": source_at_handoff,
-            "pokemonReference": self._bound_reference(candidate_hash),
+            "pokemonReference": reference,
+            "catalogPair": pair,
             "packageLock": {
                 "canonicalSha256Before": self.initial_lock_sha,
                 "canonicalSha256AtHandoff": canonical_lock_sha,
@@ -1388,6 +1460,7 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             current_fingerprint = catalog_cache.build_catalog_fingerprint(
                 release.REPOSITORY_ROOT,
                 self._toolchain_fingerprint_fields(observed_toolchain),
+                artifact_format="pair",
                 environment=os.environ,
             )
         except catalog_cache.FingerprintInputError as error:
@@ -1454,11 +1527,14 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             or current_candidate.get("fileIdentity") != expected_file_identity
         ):
             raise release.GateFailure("Candidate database no longer matches the stage handoff", 2, "candidate_binding")
-        if handoff.get("pokemonReference") != self._bound_reference(actual_hash):
+        reference = self._bound_reference(actual_hash)
+        if handoff.get("pokemonReference") != reference:
             raise release.GateFailure("Pokémon reference artifacts differ from the stage handoff", 2, "candidate_binding")
+        if handoff.get("catalogPair") != reference.get("artifacts", {}).get("pair"):
+            raise release.GateFailure("Catalog pair identity differs from the stage handoff", 2, "candidate_binding")
         self.stage_handoff = handoff
         with log.open("a", encoding="utf-8") as output:
-            output.write("run, source, inputs, package locks, simulator, suites, fingerprint, and candidate matched the catalog handoff\n")
+            output.write("run, source, inputs, package locks, simulator, suites, fingerprint, candidate, and catalog pair matched the handoff\n")
 
     def _catalog(self) -> int:
         try:

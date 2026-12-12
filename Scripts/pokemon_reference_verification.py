@@ -1,4 +1,4 @@
-"""Qualify a closed partial Pokémon catalog against the independent legacy capture."""
+"""Verify catalog formats against frozen projections, findings, and typed queries."""
 
 import argparse
 import hashlib
@@ -19,7 +19,9 @@ from Scripts.move_reference_projection import (
 )
 from Scripts.pokemon_reference_native import NativeRows, SCOPE, native_schema
 from Scripts.pokemon_reference_projection import (
-    Projection, encode, finding_changes, finding_entries, legacy_rows, project, write_pokemon_rows,
+    COEXISTENCE_FAMILIES, COEXISTENCE_INPUTS, COEXISTENCE_RELATIONSHIPS, COEXISTENCE_SCALAR_FIELDS,
+    Projection, encode, finding_changes, finding_entries, legacy_rows, project, project_catalog_coexistence,
+    write_catalog_coexistence_rows, write_pokemon_rows,
 )
 
 # Recorded before the generator or its dependencies changed. The input manifest pins
@@ -33,11 +35,20 @@ FROZEN_TYPED_READS = "4360c300d630052a1a83ccde0ef26af93634c7b59b842ca240aa6578a0
 CATALOG_NAME = "PokemonReference.sqlite"
 # The companion was derived from the same original snapshot and ordered database reads.
 FROZEN_MOVE_MANIFEST = "6ed53534a04fdc8584c98b5069e88aad281b2d1dddcae537a222265083aae322"
+FROZEN_CATALOG_COEXISTENCE_MANIFEST = "ecefc774ec926ed048dd9422679035c94b7530b0a0154b6521b88cc4ed14e813"
 METRIC_LEVELS = ("total", "byFamily", "byDataset", "byFamilyAndDataset")
+PAIR_FILE_NAME = "CatalogPair.json"
+PAIR_VALIDATION_FILE_NAME = "pair-validation.json"
+LEGACY_FILE_NAME = "Pokedex.sqlite"
+NATIVE_SCHEMA_VERSION = 3
 
 
 def companion_path(previous):
     return previous.parent.parent / "MoveReferenceBaseline" / "projection-manifest.json"
+
+
+def coexistence_companion_path(previous):
+    return previous.parent.parent / "CatalogCoexistenceBaseline" / "projection-manifest.json"
 
 
 def sha256(path):
@@ -95,6 +106,33 @@ def load_move_baseline(path, previous):
             "typedReads": json.loads(artifacts["typed-reads.json"])}
 
 
+def load_coexistence_baseline(path, previous, moves):
+    """Authenticate the six-family companion and its Issue #71/#72 provenance chain."""
+    doc = json.loads(checked(path, FROZEN_CATALOG_COEXISTENCE_MANIFEST, "frozen coexistence projection manifest"))
+    names = {"derive.py", "projection-definition.json", "finding-multisets.json"}
+    if set(doc["artifactSHA256"]) != names:
+        raise ValueError("incomplete frozen coexistence artifact inventory")
+    artifacts = {name: checked(path.with_name(name), checksum, "frozen coexistence " + name)
+                 for name, checksum in doc["artifactSHA256"].items()}
+    definition = json.loads(artifacts["projection-definition.json"])
+    if (doc["projectionVersion"] != 1 or definition["version"] != 1
+            or doc["baselineManifestSHA256"] != previous["manifest"]["baselineManifestSHA256"]
+            or doc["sourceProjectionManifestSHA256"] != FROZEN_MANIFEST
+            or doc["previousProjectionSHA256"] != FROZEN_MOVE_MANIFEST
+            or definition["datasetIndex"] != previous["definition"]["datasetIndex"]
+            or definition["families"] != list(COEXISTENCE_FAMILIES)
+            or definition["semanticScalarFields"] != COEXISTENCE_SCALAR_FIELDS
+            or definition["relationshipFields"] != {key: sorted(value) for key, value in COEXISTENCE_RELATIONSHIPS.items()}
+            or definition["inputPaths"] != sorted(COEXISTENCE_INPUTS)
+            or any(doc[key] != previous["manifest"][key] for key in
+                   ("baselineManifestSHA256", "crawlerRevision", "inputIdentitySHA256", "originalCommit", "semanticDigest"))
+            or any(doc[key] != moves["manifest"][key] for key in
+                   ("baselineManifestSHA256", "crawlerRevision", "inputIdentitySHA256", "originalCommit", "semanticDigest"))):
+        raise ValueError("inconsistent frozen coexistence projection provenance")
+    return {"manifest": doc, "definition": definition,
+            "findings": json.loads(artifacts["finding-multisets.json"])}
+
+
 def check_reviewed_inputs(repo, crawlers, baseline):
     metadata = repo / "Scripts/DataPipeline"
     checked(metadata / "pipeline-manifest.json", FROZEN_PIPELINE_MANIFEST, "reviewed input manifest")
@@ -114,6 +152,121 @@ def artifact(path):
         if os.path.lexists(str(path) + suffix):
             raise ValueError(f"SQLite sidecar beside closed catalog: {path.name}{suffix}")
     return {"sha256": sha256(path), "bytes": path.stat().st_size}
+
+
+def legacy_generation_id(path):
+    """Read the closed store's UUID through Core Data without writing to it."""
+    script = '''\
+ObjC.import("CoreData")
+function run(argv) {
+    const url = $.NSURL.fileURLWithPath($(argv[0]))
+    const options = $.NSMutableDictionary.alloc.init
+    options.setObjectForKey($(true), $.NSReadOnlyPersistentStoreOption)
+    const metadata = $.NSPersistentStoreCoordinator.metadataForPersistentStoreOfTypeURLOptionsError(
+        $.NSSQLiteStoreType, url, options, Ref()
+    )
+    if (!metadata || metadata.isNil()) throw Error("Cannot read Core Data store metadata")
+    const storeUUID = ObjC.unwrap(metadata.objectForKey($.NSStoreUUIDKey))
+    if (!storeUUID) throw Error("Core Data store metadata has no UUID")
+    return storeUUID
+}
+'''
+    command = ["/usr/bin/osascript", "-l", "JavaScript", "-", str(path.resolve())]
+    try:
+        result = subprocess.run(command, input=script, capture_output=True, text=True, check=True)
+    except subprocess.CalledProcessError as error:
+        detail = (error.stderr or "").strip()
+        message = "cannot read Core Data store UUID"
+        if detail:
+            message += f": {detail}"
+        raise ValueError(message) from error
+    generation_id = result.stdout.strip()
+    if not generation_id:
+        raise ValueError("Core Data store metadata has no NSStoreUUID generation ID")
+    return generation_id
+
+
+def catalog_pair_manifest(legacy_path, native_path, generation_id, input_identity, native_sha256=None):
+    """Describe the two exact closed files selected from one reviewed generation."""
+    if legacy_path.name != LEGACY_FILE_NAME:
+        raise ValueError(f"paired legacy candidate must be named {LEGACY_FILE_NAME}")
+    if not generation_id or not input_identity:
+        raise ValueError("catalog pair identities must be nonempty")
+    legacy = artifact(legacy_path)
+    native = artifact(native_path)
+    if native_sha256 is not None and native["sha256"] != native_sha256:
+        raise ValueError("native catalog changed before pair descriptor creation")
+    return {
+        "format": "PokedexCatalogPair",
+        "schemaVersion": 1,
+        "generationID": generation_id,
+        "inputIdentity": input_identity,
+        "artifacts": {
+            "legacy": {
+                "fileName": LEGACY_FILE_NAME,
+                "format": "CoreData",
+                "sha256": legacy["sha256"],
+                "bytes": legacy["bytes"],
+                "generationID": generation_id,
+            },
+            "native": {
+                "fileName": CATALOG_NAME,
+                "format": "PokemonReference",
+                "schemaVersion": NATIVE_SCHEMA_VERSION,
+                "scope": SCOPE,
+                "sha256": native["sha256"],
+                "bytes": native["bytes"],
+                "generationID": generation_id,
+            },
+        },
+    }
+
+
+def pair_validation_inputs(report):
+    """Select the three projection scopes for each side of the exact catalog pair."""
+    scopes = {
+        "pokemonReference": report["originalProjection"],
+        "moveReference": report["moveReference"],
+        "catalogCoexistence": report["catalogCoexistence"],
+    }
+    result = {side: {} for side in ("legacy", "native")}
+    for side in result:
+        for name, section in scopes.items():
+            result[side][name] = {
+                "projection": section[side]["projection"],
+                "differences": section[side]["differences"],
+                "findings": section["findings"][side],
+            }
+    return result
+
+
+def pair_validation_record(report, pair_descriptor_bytes, semantic_report_bytes):
+    """Hash canonical validation sections and the exact published report bytes."""
+    sections = report["pairValidationInputs"]
+    catalog_pair = report["catalogPair"]
+    if set(sections) != {"legacy", "native"}:
+        raise ValueError("pair validation requires separate legacy and native sections")
+    if (set(catalog_pair) != {"generationID", "inputIdentity", "descriptorSha256"}
+            or report.get("passed") is not True
+            or not isinstance(catalog_pair.get("generationID"), str) or not catalog_pair["generationID"]
+            or not isinstance(catalog_pair.get("inputIdentity"), str) or not catalog_pair["inputIdentity"]
+            or catalog_pair["descriptorSha256"] != hashlib.sha256(pair_descriptor_bytes).hexdigest()):
+        raise ValueError("pair validation does not bind the passing catalog descriptor")
+    return {
+        "schemaVersion": 1,
+        "status": "passed",
+        "generationID": catalog_pair["generationID"],
+        "inputIdentity": catalog_pair["inputIdentity"],
+        "pairDescriptorSha256": hashlib.sha256(pair_descriptor_bytes).hexdigest(),
+        "semanticReportSha256": hashlib.sha256(semantic_report_bytes).hexdigest(),
+        "legacyValidationSha256": hashlib.sha256(encode(sections["legacy"])).hexdigest(),
+        "nativeValidationSha256": hashlib.sha256(encode(sections["native"])).hexdigest(),
+    }
+
+
+def write_canonical_json(path, value):
+    with path.open("xb") as stream:
+        stream.write(encode(value))
 
 
 def compare_metrics(actual, frozen):
@@ -219,6 +372,15 @@ def record_differences(work, definition, rows, changes):
     return stream_differences(work, definition, changes, (legacy, native), "legacy-native-differences.jsonl")
 
 
+def record_coexistence_differences(work, definition, rows, changes):
+    def legacy(emit):
+        write_catalog_coexistence_rows(definition, lambda entity: legacy_rows(work, entity), emit)
+    def native(emit):
+        write_catalog_coexistence_rows(definition, rows.records, emit)
+    return stream_differences(work, definition, changes, (legacy, native),
+                              "legacy-native-coexistence-differences.jsonl")
+
+
 def move_metrics(work, definition, rows):
     with Projection(definition["families"], definition["datasetIndex"], work) as projection:
         write_move_rows(definition, rows, projection.emit)
@@ -231,14 +393,24 @@ def move_typed_binding(typed, legacy_sha, native_sha):
 
 
 def catalog_scope():
-    """Describe the database eligible for production and the native artifact qualified here."""
+    """Describe the complete native catalog alongside the current Core Data consumer."""
     return {
-        "scope": SCOPE, "projectionVersion": 2, "baselineManifestSHA256": FROZEN_MOVE_MANIFEST,
+        "scope": SCOPE, "projectionVersion": 1, "baselineManifestSHA256": FROZEN_CATALOG_COEXISTENCE_MANIFEST,
         "productionCatalog": "completeLegacyCoreData",
-        "nativeArtifactClassification": "partialReadOnlyNonShipping",
-        "exclusions": {"families": ["StoredLocation", "StoredLocationMap", "StoredLocationPokemon", "StoredItem",
-                                    "StoredBagItemInfo", "StoredBerryItemInfo"],
-                       "deferredRelationships": ["StoredEvolution.item resolves to dataset and exact item name only"]},
+        "nativeArtifactClassification": "completeReadOnlyCoexistence",
+        "exclusions": {"families": [], "deferredRelationships": []},
+    }
+
+
+def catalog_coexistence_scope(baseline):
+    return {
+        "scope": ",".join(COEXISTENCE_FAMILIES),
+        "projectionVersion": baseline["manifest"]["projectionVersion"],
+        "baselineManifestSHA256": FROZEN_CATALOG_COEXISTENCE_MANIFEST,
+        "expected": baseline["manifest"]["metrics"],
+        "legacy": {},
+        "native": {},
+        "findings": {},
     }
 
 
@@ -246,8 +418,11 @@ def verify(args, work, report):
     baseline = load_baseline(args.baseline_manifest)
     frozen, original, definition = (baseline[n] for n in ("manifest", "original", "definition"))
     moves = load_move_baseline(companion_path(args.baseline_manifest), baseline)
+    coexistence = load_coexistence_baseline(coexistence_companion_path(args.baseline_manifest), baseline, moves)
     move_def = moves["definition"]
     move_expected = moves["manifest"]["metrics"]
+    coexistence_def = coexistence["definition"]
+    coexistence_expected = coexistence["manifest"]["metrics"]
     previous = report["originalProjection"] = {
         "scope": ",".join(definition["families"]), "projectionVersion": frozen["projectionVersion"],
         "baselineManifestSHA256": FROZEN_MANIFEST, "exclusions": definition["exclusions"],
@@ -256,13 +431,17 @@ def verify(args, work, report):
         "scope": ",".join(move_def["families"]), "projectionVersion": 2,
         "baselineManifestSHA256": FROZEN_MOVE_MANIFEST, "expected": move_expected, "findings": {},
     }
+    catalog = report["catalogCoexistence"] = catalog_coexistence_scope(coexistence)
     ownership = {"inputs": MOVE_INPUTS, "prefixes": MOVE_INPUT_PREFIXES, "retain_entries": True}
+    coexistence_ownership = {"inputs": COEXISTENCE_INPUTS, "prefixes": (), "retain_entries": True}
     finding_def = {"retainedSchemaV2ScalarFields": set(definition["retainedSchemaV2ScalarFields"]) | FAMILIES.keys()}
     check_reviewed_inputs(args.repository_root, args.crawlers_root, baseline)
     report.update(**catalog_scope(), originalCommit=frozen["originalCommit"], inputIdentitySHA256=frozen["inputIdentitySHA256"],
                   crawlerRevision=frozen["crawlerRevision"])
     legacy_path = no_symlink_components(args.legacy_database)
     reject_store_location(legacy_path)
+    if legacy_path.name != LEGACY_FILE_NAME:
+        raise ValueError(f"paired legacy candidate must be named {LEGACY_FILE_NAME}")
     repo = args.repository_root.resolve()
     if legacy_path.is_relative_to(repo) and not legacy_path.is_relative_to(repo / "build"):
         raise ValueError("the legacy input must be a generated candidate outside the repository sources and resources")
@@ -274,7 +453,9 @@ def verify(args, work, report):
     shutil.copyfile(args.legacy_database, local)
     if artifact(local) != identity:
         raise ValueError("legacy copy differs from the closed input")
+    generation_id = legacy_generation_id(local)
     common = [str(args.repository_root), str(args.crawlers_root), str(local), str(work)]
+    report["legacy"]["generationID"] = generation_id
     expected_findings = baseline["findings"]["entries"]
 
     # A separate process releases the full fifteen-family Core Data snapshot before
@@ -288,6 +469,9 @@ def verify(args, work, report):
     previous["findings"] = {"legacy": reconcile(expected_findings, preflight["findings"], validation["issues"], definition)}
     expanded["findings"]["legacy"] = reconcile(
         moves["findings"]["entries"], preflight["findings"], validation["issues"], finding_def, **ownership)
+    catalog["findings"]["legacy"] = reconcile(
+        coexistence["findings"]["entries"], preflight["findings"], validation["issues"],
+        coexistence_def, scoped=True, **coexistence_ownership)
     if not preflight["passed"] or not validation["passed"]:
         raise ValueError("fresh legacy validation or input preflight failed")
     errors = []
@@ -309,12 +493,50 @@ def verify(args, work, report):
     if expanded["legacy"]["differences"]:
         errors.append("legacy move projection differs from the frozen capture")
 
-    run_stage(args.tool, "generate-native-reference", [*common, frozen["inputIdentitySHA256"]], work.parent)
-    native_path = work / "candidate" / CATALOG_NAME
+    catalog["legacy"] = {
+        "projection": project_catalog_coexistence(
+            coexistence_def, lambda entity: legacy_rows(work, entity), scratch=work
+        )
+    }
+    catalog["legacy"]["differences"] = compare_metrics(catalog["legacy"]["projection"], coexistence_expected)
+    if catalog["findings"]["legacy"]["changes"]:
+        errors.append("legacy coexistence finding multiset differs from the frozen capture")
+    if catalog["legacy"]["differences"]:
+        errors.append("legacy coexistence projection differs from the frozen capture")
+
+    native_source = getattr(args, "native_database", None)
+    native_source_identity = None
+    if native_source is None:
+        run_stage(args.tool, "generate-native-reference", [*common, frozen["inputIdentitySHA256"], generation_id], work.parent)
+        native_path = work / "candidate" / CATALOG_NAME
+    else:
+        native_source = no_symlink_components(native_source)
+        reject_store_location(native_source)
+        information = native_source.lstat()
+        if (native_source.name != CATALOG_NAME or not native_source.is_file() or information.st_size <= 0
+                or information.st_nlink != 1 or information.st_uid != os.getuid() or information.st_mode & 0o022
+                or any(os.path.lexists(str(native_source) + suffix) for suffix in ("-wal", "-shm", "-journal"))):
+            raise ValueError("cached native catalog is missing, unsafe, or has SQLite sidecars")
+        if native_source.is_relative_to(repo) and not native_source.is_relative_to(repo / "build"):
+            raise ValueError("the cached native catalog must be an isolated build artifact")
+        native_source_identity = artifact(native_source)
+        native_path = work / "candidate" / CATALOG_NAME
+        native_path.parent.mkdir(mode=0o700)
+        shutil.copyfile(native_source, native_path)
+        if artifact(native_path) != native_source_identity:
+            raise ValueError("cached native catalog changed while creating the verification copy")
+        run_stage(
+            args.tool,
+            "verify-native-reference",
+            [*common, frozen["inputIdentitySHA256"], str(native_path)],
+            work.parent,
+        )
     native = artifact(native_path)
     report["native"] = native
     with closing(sqlite3.connect(native_path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
-        native["schemaFingerprint"] = hashlib.sha256(native_schema(db, frozen["inputIdentitySHA256"])).hexdigest()
+        native["schemaFingerprint"] = hashlib.sha256(
+            native_schema(db, frozen["inputIdentitySHA256"], generation_id)
+        ).hexdigest()
         rows = NativeRows(db, definition, read_json(work / "decimal-strings.json"))
         native_findings = rows.findings()
         previous["findings"]["native"] = reconcile(expected_findings, preflight["findings"], native_findings, definition, scoped=True)
@@ -346,6 +568,21 @@ def verify(args, work, report):
                 (lambda emit: write_move_rows(move_def, legacy_move_rows(work), emit),
                  lambda emit: write_move_rows(move_def, native_move_rows(db, move_def), emit)),
                 "move-legacy-native-differences.jsonl")
+        catalog["findings"]["native"] = reconcile(
+            coexistence["findings"]["entries"], preflight["findings"], native_findings,
+            coexistence_def, scoped=True, **coexistence_ownership)
+        if catalog["findings"]["native"]["changes"]:
+            errors.append("native coexistence finding multiset differs from the frozen capture")
+        catalog["native"] = {
+            "projection": project_catalog_coexistence(coexistence_def, rows.records, scratch=work)
+        }
+        catalog["native"]["differences"] = compare_metrics(catalog["native"]["projection"], coexistence_expected)
+        if catalog["native"]["differences"]:
+            errors.append("native coexistence projection differs from the frozen capture")
+        if catalog["native"]["differences"] or catalog["legacy"]["differences"]:
+            record_coexistence_differences(
+                work, coexistence_def, rows, catalog["native"]["differences"] + catalog["legacy"]["differences"]
+            )
     typed_error = work / "typed-error.json"
     if typed_error.exists():
         errors.append(read_json(typed_error)["error"])
@@ -359,11 +596,22 @@ def verify(args, work, report):
         move_typed = expanded["typedReads"] = read_json(work / "move-typed-reads.json")
         verify_typed_fixture(move_typed, moves["typedReads"])
         expanded["typedReadBinding"] = move_typed_binding(move_typed, identity["sha256"], native["sha256"])
-    if (artifact(native_path) != {k: native[k] for k in ("sha256", "bytes")} or artifact(args.legacy_database) != identity
-            or sha256(local) != identity["sha256"]):
+    if (artifact(native_path) != {k: native[k] for k in ("sha256", "bytes")}
+            or (native_source is not None and artifact(native_source) != native_source_identity)
+            or artifact(args.legacy_database) != identity or sha256(local) != identity["sha256"]):
         errors.append("catalog changed during verification")
     if errors:
         raise ValueError(". ".join(errors))
+    report["pairValidationInputs"] = pair_validation_inputs(report)
+    pair = catalog_pair_manifest(args.legacy_database, native_path, generation_id,
+                                 frozen["inputIdentitySHA256"], native["sha256"])
+    pair_path = work / PAIR_FILE_NAME
+    write_canonical_json(pair_path, pair)
+    report["catalogPair"] = {
+        "generationID": generation_id,
+        "inputIdentity": frozen["inputIdentitySHA256"],
+        "descriptorSha256": sha256(pair_path),
+    }
     return native_path
 
 
@@ -392,7 +640,13 @@ def safe_output(args):
     if (output == Path.home().resolve() or repo.is_relative_to(output)
             or (output.is_relative_to(repo) and not output.is_relative_to(repo / "build"))):
         raise ValueError("reference verification output must be isolated from repository sources and resources")
-    for path in (args.crawlers_root, args.legacy_database.parent, args.baseline_manifest.parent, companion_path(args.baseline_manifest).parent):
+    input_roots = [args.crawlers_root, args.legacy_database.parent, args.baseline_manifest.parent,
+                   companion_path(args.baseline_manifest).parent,
+                   coexistence_companion_path(args.baseline_manifest).parent]
+    native_database = getattr(args, "native_database", None)
+    if native_database is not None:
+        input_roots.append(native_database.parent)
+    for path in input_roots:
         root = path.resolve()
         if output.is_relative_to(root) or root.is_relative_to(output):
             raise ValueError("reference verification output overlaps an input location")
@@ -412,8 +666,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for flag in ("legacy-database", "baseline-manifest", "output-dir", "repository-root", "crawlers-root", "tool"):
         parser.add_argument("--" + flag, required=True, type=Path)
+    parser.add_argument("--native-database", type=Path)
     args = parser.parse_args(argv)
-    errors = (OSError, ValueError, TypeError, KeyError, sqlite3.Error, subprocess.CalledProcessError)
+    errors = (OSError, ValueError, TypeError, KeyError, sqlite3.Error,
+              subprocess.CalledProcessError)
     try:
         output = safe_output(args)
         lock = output / ".verification-in-progress"
@@ -425,20 +681,32 @@ def main(argv=None):
         print(f"error: {exc}", file=sys.stderr)
         return 2
     report = {"passed": False}
-    published = False
+    published = []
     try:
         work = lock / "stages"
         work.mkdir(mode=0o700)
         candidate = verify(args, work, report)
         report["passed"] = True
-        write_report(work / "verification.json", report)
-        os.link(candidate, output / CATALOG_NAME)
-        published = True
-        os.link(work / "verification.json", output / "verification.json")
+        report_path = work / "verification.json"
+        write_report(report_path, report)
+        descriptor_path = work / PAIR_FILE_NAME
+        descriptor_bytes = descriptor_path.read_bytes()
+        report_bytes = report_path.read_bytes()
+        validation = pair_validation_record(report, descriptor_bytes, report_bytes)
+        write_report(work / PAIR_VALIDATION_FILE_NAME, validation)
+        artifacts = (
+            (candidate, CATALOG_NAME),
+            (report_path, "verification.json"),
+            (descriptor_path, PAIR_FILE_NAME),
+            (work / PAIR_VALIDATION_FILE_NAME, PAIR_VALIDATION_FILE_NAME),
+        )
+        for source, name in artifacts:
+            os.link(source, output / name)
+            published.append(name)
     except errors as exc:
         report.update(passed=False, error=str(exc))
-        if published:
-            (output / CATALOG_NAME).unlink()
+        for name in published:
+            (output / name).unlink()
         lock.rename(output / "diagnostics")
         write_report(output / "verification.json", report)
         print(f"error: {exc}", file=sys.stderr)

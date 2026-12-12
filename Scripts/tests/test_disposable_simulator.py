@@ -96,11 +96,13 @@ class DisposableSimulatorLifecycleTests(unittest.TestCase):
         self.root = Path(self.temporary_directory.name) / "verification"
         self.evidence = self.root / "evidence"
         self.evidence.mkdir(parents=True)
+        self.runner_work = self.root / "work"
         self.log = self.evidence / "simulator.log"
         self.log.touch()
         self.runner = object.__new__(verification.VerificationRunner)
         self.runner.root = self.root
         self.runner.evidence = self.evidence
+        self.runner.work = self.runner_work
         self.runner.configuration = {
             "suites": [{"name": "UserJourneyUITests", "disposableSimulator": True}]
         }
@@ -306,7 +308,16 @@ class DisposableSimulatorLifecycleTests(unittest.TestCase):
         self.runner.ui_simulator_info = {"identifier": DISPOSABLE_IDENTIFIER}
         self.runner.derived_data = self.root / "DerivedData"
         self.runner.candidate = self.root / "candidate.sqlite"
-        with patch.object(self.runner, "_require_process") as build, patch.object(
+        with patch.object(
+            self.runner,
+            "_reference_artifacts",
+            return_value={
+                "pair": {
+                    "nativeSha256": "b" * 64,
+                    "descriptorSha256": "c" * 64,
+                }
+            },
+        ), patch.object(self.runner, "_require_process") as build, patch.object(
             self.runner, "_verify_packaged_candidate", side_effect=verification.GateFailure("hash mismatch", 2)
         ) as verify:
             with self.assertRaisesRegex(verification.GateFailure, "hash mismatch"):
@@ -321,9 +332,40 @@ class DisposableSimulatorLifecycleTests(unittest.TestCase):
     def test_installed_catalog_is_bound_to_ui_destination_and_validated_contents(self):
         self.runner.ui_simulator_info = {"identifier": DISPOSABLE_IDENTIFIER}
         bundle = self.root / "PikaDex.app"
-        catalog = bundle / "Frameworks/PokedexCore.framework/Pokedex.sqlite"
-        catalog.parent.mkdir(parents=True)
+        framework = bundle / "Frameworks/PokedexCore.framework"
+        framework.mkdir(parents=True)
+        catalog = framework / "Pokedex.sqlite"
+        native_catalog = framework / "PokemonReference.sqlite"
+        descriptor = framework / "CatalogPair.json"
         catalog.write_bytes(b"validated catalog")
+        native_catalog.write_bytes(b"validated native catalog")
+        generation_id = "fixture-generation"
+        input_identity = "a" * 64
+        pair = {
+            "format": "PokedexCatalogPair",
+            "schemaVersion": 1,
+            "generationID": generation_id,
+            "inputIdentity": input_identity,
+            "artifacts": {
+                "legacy": {
+                    "fileName": "Pokedex.sqlite",
+                    "format": "CoreData",
+                    "sha256": verification.sha256_file(catalog),
+                    "bytes": catalog.stat().st_size,
+                    "generationID": generation_id,
+                },
+                "native": {
+                    "fileName": "PokemonReference.sqlite",
+                    "format": "PokemonReference",
+                    "schemaVersion": 3,
+                    "scope": verification.catalog_scope()["scope"],
+                    "sha256": verification.sha256_file(native_catalog),
+                    "bytes": native_catalog.stat().st_size,
+                    "generationID": generation_id,
+                },
+            },
+        }
+        descriptor.write_text(json.dumps(pair, sort_keys=True), encoding="utf-8")
         for name in ("PokedexWidgetExtension", "TeamIntentHandler"):
             extension = bundle / "PlugIns" / f"{name}.appex"
             extension.mkdir(parents=True)

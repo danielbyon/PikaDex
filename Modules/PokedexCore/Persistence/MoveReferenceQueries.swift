@@ -1,5 +1,4 @@
 import Foundation
-import PokedexCore
 import SQLiteData
 
 /// Reads stable catalog identities through the caller's connection. Local row IDs stay inside each read.
@@ -139,7 +138,7 @@ public struct MoveReferenceQueries {
             }).fetchOne(db) else { return nil }
             guard PokemonType(rawValue: move.type) != nil, MoveCategory(rawValue: move.category) != nil,
                   Generation(rawValue: move.generationIntroduced) != nil else {
-                throw PipelineError.validation("Invalid move type, category or generation for \(key)")
+                throw NativeCatalogError.validation("Invalid move type, category or generation for \(key)")
             }
             return Detail(game: move.dataset, moveIndex: move.moveIndex, name: move.name,
                           canonicalName: move.canonicalName, type: move.type, category: move.category,
@@ -167,7 +166,7 @@ public struct MoveReferenceQueries {
 
     private static func machine(_ machine: NativeMachine, move: MoveKey) throws -> Machine {
         guard machine.dataset == move.game, let kind = MachineType(intValue: machine.type) else {
-            throw PipelineError.validation("Invalid move dataset or machine kind for \(machine.dataset) machine \(machine.number)")
+            throw NativeCatalogError.validation("Invalid move dataset or machine kind for \(machine.dataset) machine \(machine.number)")
         }
         return .init(game: machine.dataset, kind: kind.rawValue, number: machine.number, move: move)
     }
@@ -177,7 +176,7 @@ public struct MoveReferenceQueries {
             .join(NativePokemonForm.all) { $0.id.eq($1.pokemonID) }
             .where { _, form in form.ordinal.eq(key.ordinal) && form.name.eq(key.formName) }
             .select { _, form in form.id }.fetchOne(db)
-        guard let id else { throw PipelineError.validation("Missing catalog form \(key)") }
+        guard let id else { throw NativeCatalogError.validation("Missing catalog form \(key)") }
         return id
     }
 
@@ -201,7 +200,7 @@ public struct MoveReferenceQueries {
             let id = try Self.formID(form, in: db)
             var query = NativeLearnsetEntry.where { $0.formID.eq(id) && $0.method.eq(method.rawValue) }
             if let maxLevel {
-                guard method == .level else { throw PipelineError.validation("A level cap requires a Level learnset") }
+                guard method == .level else { throw NativeCatalogError.validation("A level cap requires a Level learnset") }
                 query = query.where { $0.level.lte(maxLevel) }
             }
             if let name {
@@ -209,7 +208,7 @@ public struct MoveReferenceQueries {
                 let ids = try NativeMove.where { $0.dataset.eq(form.game) && $0.canonicalName.eq(canonical) }
                     .limit(2).select(\.id).fetchAll(db)
                 guard ids.count <= 1 else {
-                    throw PipelineError.validation("Ambiguous move name \(name) in \(form.game)")
+                    throw NativeCatalogError.validation("Ambiguous move name \(name) in \(form.game)")
                 }
                 guard let moveID = ids.first else { return [] }
                 query = query.where { $0.moveID.eq(moveID) }
@@ -266,7 +265,7 @@ public struct MoveReferenceQueries {
         var fathersByEntry: [Int: [Species]] = [:]
         if includingFathers && !rows.isEmpty {
             guard method == .breeding else {
-                throw PipelineError.validation("Father lookup requires a breeding entry, got \(method.rawValue)")
+                throw NativeCatalogError.validation("Father lookup requires a breeding entry, got \(method.rawValue)")
             }
             let ids = base.select(\.id)
             let links = try NativeLearnsetFather.where { $0.entryID.in(ids) }
@@ -274,7 +273,7 @@ public struct MoveReferenceQueries {
                 .order { link, species in (link.entryID, species.name, species.speciesIndex) }.fetchAll(db)
             for (link, father) in links {
                 guard let father, father.dataset == game else {
-                    throw PipelineError.validation("Missing or wrong-game father for \(game) learnset entry \(link.entryID)")
+                    throw NativeCatalogError.validation("Missing or wrong-game father for \(game) learnset entry \(link.entryID)")
                 }
                 fathersByEntry[link.entryID, default: []].append(
                     Species(game: father.dataset, speciesIndex: father.speciesIndex, name: father.name)
@@ -284,13 +283,13 @@ public struct MoveReferenceQueries {
         return try rows.map { row in
             let entry = row.entry
             guard let move = row.move, move.dataset == game, row.species.dataset == game, entry.dataset == game else {
-                throw PipelineError.validation("Invalid move or form dataset for \(game) learnset entry \(entry.id)")
+                throw NativeCatalogError.validation("Invalid move or form dataset for \(game) learnset entry \(entry.id)")
             }
             var machine: Machine?
             if method == .machine {
                 guard let linked = row.machine, let dataset = row.machineMoveGame, let index = row.machineMoveIndex,
                       let name = row.machineMoveName, game == Game.national.rawValue || linked.dataset == game else {
-                    throw PipelineError.validation("Missing or wrong-game machine for \(game) learnset entry \(entry.id)")
+                    throw NativeCatalogError.validation("Missing or wrong-game machine for \(game) learnset entry \(entry.id)")
                 }
                 machine = try Self.machine(linked, move: .init(game: dataset, moveIndex: index, name: name))
             }
@@ -345,7 +344,7 @@ extension MoveReferenceQueries {
                       row.fromGame == form.game, row.toGame == form.game,
                       let fromIndex = row.fromIndex, let fromOrdinal = row.fromOrdinal, let fromName = row.fromName,
                       let toIndex = row.toIndex, let toOrdinal = row.toOrdinal, let toName = row.toName else {
-                    throw PipelineError.validation("Missing or wrong-game evolution endpoint for \(form)")
+                    throw NativeCatalogError.validation("Missing or wrong-game evolution endpoint for \(form)")
                 }
                 return try Self.evolution(evo, in: db,
                     from: .init(game: form.game, speciesIndex: fromIndex, ordinal: fromOrdinal, formName: fromName),
@@ -358,7 +357,7 @@ extension MoveReferenceQueries {
         let context = "\(row.dataset) \(from.formName) → \(to.formName)"
         func condition(_ name: String?, _ data: String?) throws -> Payload? {
             if name == nil && data == nil { return nil }
-            guard let name, let data else { throw PipelineError.validation("Incomplete condition for \(context)") }
+            guard let name, let data else { throw NativeCatalogError.validation("Incomplete condition for \(context)") }
             let valid: Bool
             switch name {
             case "haveAbility", "deviceHeldUpsideDown": valid = data.isEmpty
@@ -370,7 +369,7 @@ extension MoveReferenceQueries {
             case "other": valid = true
             default: valid = false
             }
-            guard valid else { throw PipelineError.validation("Invalid condition \(name)(\(data)) for \(context)") }
+            guard valid else { throw NativeCatalogError.validation("Invalid condition \(name)(\(data)) for \(context)") }
             return Payload(name: name, data: data)
         }
 
@@ -378,10 +377,10 @@ extension MoveReferenceQueries {
         let second = try condition(row.conditionName2, row.conditionData2)
         let needsAbility = first?.name == "haveAbility" || second?.name == "haveAbility"
         guard needsAbility == (row.abilityName != nil) else {
-            throw PipelineError.validation("Invalid ability condition for \(context)")
+            throw NativeCatalogError.validation("Invalid ability condition for \(context)")
         }
         if let ability = row.abilityName, try NativeAbility.where({ $0.name.eq(ability) }).fetchCount(db) != 1 {
-            throw PipelineError.validation("Missing ability \(ability) for \(context)")
+            throw NativeCatalogError.validation("Missing ability \(ability) for \(context)")
         }
 
         var move: MoveKey?
@@ -391,30 +390,30 @@ extension MoveReferenceQueries {
         switch row.methodName {
         case "levelUpKnowingMove":
             guard let id = row.moveID, let target = try NativeMove.where({ $0.id.eq(id) }).fetchOne(db),
-                  target.dataset == row.dataset else { throw PipelineError.validation("Missing or wrong-game move for \(context)") }
+                  target.dataset == row.dataset else { throw NativeCatalogError.validation("Missing or wrong-game move for \(context)") }
             move = Self.key(target)
         case "levelUpWithPartyMember", "tradeForPokemon":
             guard let id = row.pokemonID, let target = try NativePokemon.where({ $0.id.eq(id) }).fetchOne(db),
-                  target.dataset == row.dataset else { throw PipelineError.validation("Missing or wrong-game species for \(context)") }
+                  target.dataset == row.dataset else { throw NativeCatalogError.validation("Missing or wrong-game species for \(context)") }
             pokemon = Species(game: target.dataset, speciesIndex: target.speciesIndex, name: target.name)
         case "levelUpHoldingItem", "tradeHoldingItem", "useItem":
             guard let game = row.itemDataset, game == row.dataset, let name = row.itemName, !name.isEmpty else {
-                throw PipelineError.validation("Missing or wrong-game item key for \(context)")
+                throw NativeCatalogError.validation("Missing or wrong-game item key for \(context)")
             }
             item = ItemKey(game: game, name: name)
         case "levelUp":
             guard let level = Int(data), String(level) == data else {
-                throw PipelineError.validation("Invalid evolution level \(data) for \(context)")
+                throw NativeCatalogError.validation("Invalid evolution level \(data) for \(context)")
             }
         case "trade", "friendship":
-            guard data.isEmpty else { throw PipelineError.validation("Unexpected \(row.methodName) payload for \(context)") }
+            guard data.isEmpty else { throw NativeCatalogError.validation("Unexpected \(row.methodName) payload for \(context)") }
         case "completeBattlePerformingAction", "levelUpInArea", "levelUpWithStats", "other", "trainerAction":
             break
         default:
-            throw PipelineError.validation("Unknown evolution method \(row.methodName) for \(context)")
+            throw NativeCatalogError.validation("Unknown evolution method \(row.methodName) for \(context)")
         }
         if (move != nil || pokemon != nil || item != nil) && !data.isEmpty {
-            throw PipelineError.validation("Unexpected \(row.methodName) payload for \(context)")
+            throw NativeCatalogError.validation("Unexpected \(row.methodName) payload for \(context)")
         }
         return Evolution(game: row.dataset, family: row.familyName, from: from, to: to,
                          method: Payload(name: row.methodName, data: data), condition: first, condition2: second,

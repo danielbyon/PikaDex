@@ -29,7 +29,9 @@ if not __package__:
 from Scripts.pokemon_reference_native import SCOPE as REFERENCE_SCOPE, native_schema
 from Scripts.pokemon_reference_projection import encode as reference_json_bytes
 from Scripts.pokemon_reference_verification import (
-    catalog_scope, companion_path, load_baseline, load_move_baseline, move_typed_binding, verify_typed_fixture,
+    FROZEN_CATALOG_COEXISTENCE_MANIFEST, catalog_scope, coexistence_companion_path, companion_path,
+    load_baseline, load_coexistence_baseline,
+    load_move_baseline, move_typed_binding, verify_typed_fixture,
 )
 
 
@@ -53,13 +55,6 @@ XCODE_OFFLINE_FLAGS = [
 ]
 SOURCE_DATABASE_RELATIVE = Path("Modules/PokedexCore/Resources/Database/Pokedex.sqlite")
 DATABASE_SIDECARS = ("-wal", "-shm", "-journal")
-MANDATORY_SUITE_NAMES = {
-    "Modules",
-    "PokedexTests",
-    "PokedexConcurrencyTests",
-    "DatabasePipelineTests",
-}
-REQUIRED_JOURNEY_SUITE_NAMES = {"UserJourneyUITests"}
 PYTHON_REGRESSION_TEST_MODULES = (
     "Scripts.tests.test_release_verification_inventory",
     "Scripts.tests.test_capture_enumeration_xcresult",
@@ -817,33 +812,21 @@ def _load_config(path: Path = CONFIG_PATH) -> dict:
     names = [suite.get("name") for suite in suites if isinstance(suite, dict)]
     if len(names) != len(suites) or len(names) != len(set(names)):
         raise VerificationError("Suite configuration contains malformed or duplicate suite names")
-    missing = sorted(MANDATORY_SUITE_NAMES - set(required))
-    if missing:
-        raise VerificationError(f"Configuration no longer requires the original suites: {missing}")
-    missing = sorted(REQUIRED_JOURNEY_SUITE_NAMES - set(required))
-    if missing:
-        raise VerificationError(f"Configuration does not require the user journey UI suite: {missing}")
-    missing = sorted(set(required) - set(names))
-    if missing:
-        raise VerificationError(f"Required test suites are missing from configuration: {missing}")
+    if (
+        any(not isinstance(name, str) or not name for name in required)
+        or len(required) != len(set(required))
+        or set(required) != set(names)
+    ):
+        raise VerificationError("Every suite in the canonical registry must be required exactly once")
     for suite in suites:
         if "disposableSimulator" in suite and type(suite["disposableSimulator"]) is not bool:
             raise VerificationError(f"Suite {suite['name']} has an invalid disposableSimulator value")
         if suite.get("disposableSimulator") is True and suite.get("platform") != "ios-simulator":
             raise VerificationError(f"Suite {suite['name']} requires a disposable iOS simulator")
-        _suite_targets(suite)
-    journey_suite = next(
-        (suite for suite in suites if suite.get("name") == "UserJourneyUITests"),
-        None,
-    )
-    if (
-        journey_suite is None
-        or journey_suite.get("scheme") != "UserJourneyUITests"
-        or journey_suite.get("targetName") != "PokedexUITests"
-        or journey_suite.get("platform") != "ios-simulator"
-        or journey_suite.get("disposableSimulator") is not True
-    ):
-        raise VerificationError("UserJourneyUITests must use its shared scheme and disposable simulator")
+        targets = _suite_targets(suite)
+        is_ui_suite = any(target["targetName"].endswith("UITests") for target in targets)
+        if is_ui_suite and suite.get("disposableSimulator") is not True:
+            raise VerificationError(f"UI suite {suite['name']} must use a disposable simulator")
     return document
 
 
@@ -1248,7 +1231,7 @@ class VerificationRunner:
             (self.evidence / "logs" / f"{name}.log").parent.mkdir(parents=True, exist_ok=True)
             (self.evidence / "logs" / f"{name}.log").touch()
             (self.evidence / "logs" / f"{name}.exit").write_text("not_run\n", encoding="utf-8")
-        task_name = getattr(self, "task_name", "PikaDex Issue #10 A2 CI and local verification parity")
+        task_name = getattr(self, "task_name", "PikaDex release verification")
         workflow_identity = getattr(self, "_workflow_identity", None)
         self.manifest = {
             "schemaVersion": 1,
@@ -2246,19 +2229,26 @@ class VerificationRunner:
             raise GateFailure(f"Could not confirm that the database is closed: {database}", 2, "infrastructure_unavailable")
 
     def _reference_artifacts(self) -> dict:
-        """Identify the closed, scoped catalog and the files used to qualify it."""
+        """Identify both catalog files and their qualification records."""
         database = self.reference_output / "PokemonReference.sqlite"
         report = self.reference_output / "verification.json"
+        pair_descriptor = self.reference_output / "CatalogPair.json"
+        pair_validation = self.reference_output / "pair-validation.json"
         output_info = self.reference_output.lstat()
         if (not stat.S_ISDIR(output_info.st_mode) or output_info.st_uid != os.getuid()
                 or output_info.st_mode & 0o022):
             raise GateFailure("Unsafe Pokémon reference verification directory", 2, "candidate_binding")
-        if set(entry.name for entry in self.reference_output.iterdir()) != {database.name, report.name}:
+        expected_outputs = {database.name, report.name, pair_descriptor.name, pair_validation.name}
+        if self.reference_output == self.candidate.parent:
+            expected_outputs.add(self.candidate.name)
+        if set(entry.name for entry in self.reference_output.iterdir()) != expected_outputs:
             raise GateFailure("Incomplete or unexpected Pokémon reference verification output", 2, "candidate_binding")
         artifacts = {}
         for key, path, root in (
             ("database", database, self.work),
             ("report", report, self.work),
+            ("pairDescriptor", pair_descriptor, self.work),
+            ("pairValidation", pair_validation, self.work),
             ("baseline", REFERENCE_BASELINE, REPOSITORY_ROOT),
             ("moveBaseline", companion_path(REFERENCE_BASELINE), REPOSITORY_ROOT),
         ):
@@ -2272,10 +2262,110 @@ class VerificationRunner:
         if any(os.path.lexists(str(database) + suffix) for suffix in DATABASE_SIDECARS):
             raise GateFailure("Pokémon reference catalog has an unexpected SQLite sidecar", 2, "candidate_binding")
         self._require_database_closed(database)
+        try:
+            descriptor = json.loads(pair_descriptor.read_bytes())
+            validation = json.loads(pair_validation.read_bytes())
+            report_value = json.loads(report.read_bytes())
+        except (OSError, UnicodeError, json.JSONDecodeError) as error:
+            raise GateFailure(f"Catalog pair evidence is unreadable: {error}", 2, "incomplete") from error
+
+        descriptor_keys = {"format", "schemaVersion", "generationID", "inputIdentity", "artifacts"}
+        if not isinstance(descriptor, dict) or set(descriptor) != descriptor_keys:
+            raise GateFailure("Catalog pair descriptor has an unsupported or incomplete shape", 2, "candidate_binding")
+        pair_id = descriptor.get("generationID")
+        input_identity = json.loads(REFERENCE_BASELINE.read_bytes())["inputIdentitySHA256"]
+        pair_artifacts = descriptor.get("artifacts")
+        if (
+            descriptor.get("format") != "PokedexCatalogPair"
+            or type(descriptor.get("schemaVersion")) is not int
+            or descriptor.get("schemaVersion") != 1
+            or not isinstance(pair_id, str)
+            or not pair_id
+            or descriptor.get("inputIdentity") != input_identity
+            or not isinstance(pair_artifacts, dict)
+            or set(pair_artifacts) != {"legacy", "native"}
+        ):
+            raise GateFailure("Catalog pair descriptor has an unsupported or incomplete identity", 2, "candidate_binding")
+
+        legacy = pair_artifacts["legacy"]
+        native = pair_artifacts["native"]
+        legacy_hash = self._require_validated_candidate_hash()
+        legacy_keys = {"fileName", "format", "sha256", "bytes", "generationID"}
+        native_keys = legacy_keys | {"schemaVersion", "scope"}
+        if (
+            not isinstance(legacy, dict)
+            or set(legacy) != legacy_keys
+            or legacy.get("fileName") != "Pokedex.sqlite"
+            or legacy.get("format") != "CoreData"
+            or legacy.get("generationID") != pair_id
+            or legacy.get("sha256") != legacy_hash
+            or legacy.get("bytes") != self.candidate.stat().st_size
+            or not isinstance(native, dict)
+            or set(native) != native_keys
+            or native.get("fileName") != "PokemonReference.sqlite"
+            or native.get("format") != "PokemonReference"
+            or native.get("generationID") != pair_id
+            or native.get("sha256") != artifacts["database"]["sha256"]
+            or native.get("bytes") != artifacts["database"]["bytes"]
+            or native.get("scope") != catalog_scope()["scope"]
+            or type(native.get("schemaVersion")) is not int
+            or native.get("schemaVersion") <= 0
+            or not isinstance(legacy.get("sha256"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", legacy["sha256"])
+            or type(legacy.get("bytes")) is not int
+            or legacy["bytes"] <= 0
+            or not isinstance(native.get("sha256"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", native["sha256"])
+            or type(native.get("bytes")) is not int
+            or native["bytes"] <= 0
+        ):
+            raise GateFailure("Catalog pair descriptor does not bind the validated files", 2, "candidate_binding")
+
+        pair_validation_inputs = report_value.get("pairValidationInputs") if isinstance(report_value, dict) else None
+        if not isinstance(pair_validation_inputs, dict) or set(pair_validation_inputs) != {"legacy", "native"}:
+            raise GateFailure("Reference report has no complete pair validation inputs", 2, "incomplete")
+        expected_validation = {
+            "schemaVersion": 1,
+            "status": "passed",
+            "generationID": pair_id,
+            "inputIdentity": input_identity,
+            "pairDescriptorSha256": artifacts["pairDescriptor"]["sha256"],
+            "legacyValidationSha256": hashlib.sha256(
+                reference_json_bytes(pair_validation_inputs["legacy"])
+            ).hexdigest(),
+            "nativeValidationSha256": hashlib.sha256(
+                reference_json_bytes(pair_validation_inputs["native"])
+            ).hexdigest(),
+            "semanticReportSha256": artifacts["report"]["sha256"],
+        }
+        if validation != expected_validation:
+            raise GateFailure("Pair validation evidence differs from the fresh semantic report", 2, "candidate_binding")
+        report_pair = report_value.get("catalogPair") if isinstance(report_value, dict) else None
+        descriptor_digest = artifacts["pairDescriptor"]["sha256"]
+        if report_pair != {
+            "generationID": pair_id,
+            "inputIdentity": input_identity,
+            "descriptorSha256": descriptor_digest,
+        }:
+            raise GateFailure("Reference report does not identify the validated catalog pair", 2, "candidate_binding")
+
         with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro&immutable=1", uri=True)) as connection:
-            input_identity = json.loads(REFERENCE_BASELINE.read_bytes())["inputIdentitySHA256"]
-            schema = native_schema(connection, input_identity)
+            schema = native_schema(connection, input_identity, pair_id)
             artifacts["database"]["schemaFingerprint"] = hashlib.sha256(schema).hexdigest()
+            metadata = connection.execute(
+                "SELECT generationID FROM catalogMetadata WHERE format = ? AND inputIdentity = ?",
+                ("PokemonReference", input_identity),
+            ).fetchall()
+            if metadata != [(pair_id,)]:
+                raise GateFailure("Native catalog metadata does not match the pair generation", 2, "candidate_binding")
+        artifacts["pair"] = {
+            "generationID": pair_id,
+            "inputIdentity": input_identity,
+            "descriptorSha256": descriptor_digest,
+            "validationEvidenceSha256": artifacts["pairValidation"]["sha256"],
+            "legacySha256": legacy_hash,
+            "nativeSha256": artifacts["database"]["sha256"],
+        }
         return artifacts
 
     def _bound_reference(self, legacy_hash: str) -> dict:
@@ -2286,13 +2376,35 @@ class VerificationRunner:
             if (retained.resolve() != self.evidence.resolve() / retained.relative_to(self.evidence)
                     or not retained.is_file() or sha256_file(retained) != artifacts["report"]["sha256"]):
                 raise GateFailure("Retained Pokémon reference report changed", 2, "candidate_binding")
+            retained_artifacts = record.get("retainedArtifacts")
+            expected_retained = {
+                "report": "reports/pokemon-reference/verification.json",
+                "pairDescriptor": "reports/pokemon-reference/CatalogPair.json",
+                "pairValidation": "reports/pokemon-reference/pair-validation.json",
+            }
+            if retained_artifacts != expected_retained:
+                raise GateFailure("Retained catalog pair evidence inventory changed", 2, "candidate_binding")
+            for key in ("pairDescriptor", "pairValidation"):
+                relative = Path(retained_artifacts[key])
+                retained_path = self.evidence / relative
+                information = retained_path.lstat()
+                if (
+                    retained_path.resolve() != self.evidence.resolve() / relative
+                    or not stat.S_ISREG(information.st_mode)
+                    or information.st_nlink != 1
+                    or information.st_uid != os.getuid()
+                    or information.st_mode & 0o022
+                    or sha256_file(retained_path) != artifacts[key]["sha256"]
+                ):
+                    raise GateFailure(f"Retained catalog pair evidence changed: {relative.name}", 2, "candidate_binding")
             self._require_reference_report(json.loads(retained.read_bytes()), legacy_hash, artifacts)
-        except (OSError, KeyError, TypeError, ValueError, sqlite3.Error) as error:
+        except (AttributeError, OSError, KeyError, TypeError, ValueError, sqlite3.Error) as error:
             raise GateFailure(f"Could not verify Pokémon reference artifacts: {error}", 2, "candidate_binding") from error
         current = {
             **catalog_scope(), "legacySha256": legacy_hash,
             "artifacts": artifacts,
             "retainedReport": retained.relative_to(self.evidence).as_posix(),
+            "retainedArtifacts": retained_artifacts,
         }
         if current != record:
             raise GateFailure("Pokémon reference artifacts changed after verification", 2, "candidate_binding")
@@ -2349,11 +2461,21 @@ class VerificationRunner:
         baseline = load_baseline(REFERENCE_BASELINE)
         frozen, original = baseline["manifest"], baseline["original"]
         moves = load_move_baseline(companion_path(REFERENCE_BASELINE), baseline)
+        coexistence = load_coexistence_baseline(
+            coexistence_companion_path(REFERENCE_BASELINE), baseline, moves
+        )
         if not isinstance(result, dict) or result.get("passed") is not True or result.get("scope") != REFERENCE_SCOPE:
             raise GateFailure("Pokémon reference verification report lacks a passing scoped result", 2, "candidate_binding")
         if (any(reference_json_bytes(result.get(k)) != reference_json_bytes(v) for k, v in catalog_scope().items())
                 or any(result.get(k) != frozen[k] for k in ("inputIdentitySHA256", "originalCommit", "crawlerRevision"))):
             raise GateFailure("Incorrect reference catalog scope, exclusions or provenance", 2, "candidate_binding")
+        pair = artifacts.get("pair")
+        if not isinstance(pair, dict) or result.get("catalogPair") != {
+            "generationID": pair.get("generationID"),
+            "inputIdentity": pair.get("inputIdentity"),
+            "descriptorSha256": pair.get("descriptorSha256"),
+        }:
+            raise GateFailure("Reference report does not bind the validated catalog pair", 2, "candidate_binding")
         previous = result.get("originalProjection")
         if (not isinstance(previous, dict) or previous.get("scope") != ",".join(baseline["definition"]["families"])
                 or previous.get("projectionVersion") != frozen["projectionVersion"]
@@ -2390,6 +2512,7 @@ class VerificationRunner:
                     or side_findings.get("changes") != []):
                 raise GateFailure(f"Incomplete {key} projection or findings in the reference report", 2, "candidate_binding")
         self._require_move_report(result, moves, legacy_hash, artifacts)
+        self._require_coexistence_report(result, coexistence)
         typed = previous.get("typedReads")
         try:
             verify_typed_fixture(typed, baseline["typedReads"])
@@ -2402,8 +2525,49 @@ class VerificationRunner:
         if previous.get("typedReadBinding") != binding:
             raise GateFailure("Typed Pokémon reference reads are not bound to the verified catalogs", 2, "candidate_binding")
 
-    def _verify_pokemon_reference(self, log: Path) -> None:
-        """Run the same offline scoped verification after either legacy selection path."""
+    @staticmethod
+    def _require_coexistence_report(result: dict, baseline: dict) -> None:
+        """Match both six-family pair projections and finding multisets to the frozen companion."""
+        section = result.get("catalogCoexistence")
+        manifest = baseline["manifest"]
+        expected_projection = manifest.get("metrics")
+        expected_scope = ",".join(baseline["definition"]["families"])
+        if (
+            not isinstance(section, dict)
+            or section.get("scope") != expected_scope
+            or section.get("projectionVersion") != manifest.get("projectionVersion")
+            or section.get("baselineManifestSHA256") != FROZEN_CATALOG_COEXISTENCE_MANIFEST
+            or reference_json_bytes(section.get("expected")) != reference_json_bytes(expected_projection)
+        ):
+            raise GateFailure("Missing or incompatible frozen catalog-coexistence expectations", 2, "candidate_binding")
+
+        expected_entries = baseline["findings"]["entries"]
+        for side in ("legacy", "native"):
+            observed = section.get(side)
+            if (
+                not isinstance(observed, dict)
+                or observed.get("differences") != []
+                or reference_json_bytes(observed.get("projection")) != reference_json_bytes(expected_projection)
+            ):
+                raise GateFailure(f"Incomplete {side} catalog-coexistence projection", 2, "candidate_binding")
+            expected_side_entries = [entry for entry in expected_entries if entry["scope"] == "projected"]
+            side_findings = section.get("findings", {}).get(side)
+            if (
+                not isinstance(side_findings, dict)
+                or side_findings.get("scope") != "projected"
+                or side_findings.get("expectedOccurrences")
+                != sum(entry["occurrences"] for entry in expected_side_entries)
+                or side_findings.get("observedOccurrences")
+                != sum(entry["occurrences"] for entry in expected_side_entries)
+                or side_findings.get("changes") != []
+                or not isinstance(side_findings.get("observedEntries"), list)
+                or sorted(map(reference_json_bytes, side_findings["observedEntries"]))
+                != sorted(map(reference_json_bytes, expected_side_entries))
+            ):
+                raise GateFailure(f"Incomplete {side} catalog-coexistence findings", 2, "candidate_binding")
+
+    def _verify_pokemon_reference(self, log: Path, *, native_database: Path | None = None) -> None:
+        """Run offline semantic verification, optionally reusing an exact cached native artifact."""
         if self.work.is_symlink() or os.path.lexists(self.reference_output):
             raise GateFailure("Pokémon reference verification requires fresh owned output", 2, "candidate_binding")
         legacy_hash = self._require_validated_candidate_hash()
@@ -2417,6 +2581,8 @@ class VerificationRunner:
             "--baseline-manifest", str(REFERENCE_BASELINE),
             "--output-dir", str(self.reference_output),
         ]
+        if native_database is not None:
+            command.extend(("--native-database", str(native_database)))
         code = self._run_process(command, log, environment)
         report = self.reference_output / "verification.json"
         retained = self.evidence / "reports/pokemon-reference/verification.json"
@@ -2424,7 +2590,8 @@ class VerificationRunner:
             self._retain_reference_report(report, Path("verification.json"))
         if code:
             for name in (
-                "inspect-legacy-reference.log", "generate-native-reference.log", "stages/preflight.json",
+                "inspect-legacy-reference.log", "generate-native-reference.log", "verify-native-reference.log",
+                "stages/preflight.json",
                 "stages/validation.json", "stages/typed-reads.json", "stages/typed-error.json",
                 "stages/legacy-native-differences.jsonl", "stages/move-legacy-native-differences.jsonl",
                 "stages/move-typed-reads.json",
@@ -2433,9 +2600,25 @@ class VerificationRunner:
                 path = self.reference_output / relative
                 if os.path.lexists(path):
                     self._retain_reference_report(path, relative)
+            for name in ("CatalogPair.json", "pair-validation.json"):
+                path = self.reference_output / name
+                if os.path.lexists(path):
+                    self._retain_reference_report(path, Path(name))
+            coexistence_stages = self.reference_output / "diagnostics" / "stages"
+            if coexistence_stages.is_dir() and not coexistence_stages.is_symlink():
+                for path in sorted(coexistence_stages.glob("*coexistence*.jsonl")):
+                    if path.is_file() and not path.is_symlink():
+                        relative = Path("diagnostics") / "stages" / path.name
+                        self._retain_reference_report(path, relative)
             raise GateFailure(f"Offline Pokémon reference verification exited with status {code}", code)
         try:
             artifacts = self._reference_artifacts()
+            retained_artifacts = {"report": retained.relative_to(self.evidence).as_posix()}
+            for key, name in (("pairDescriptor", "CatalogPair.json"), ("pairValidation", "pair-validation.json")):
+                retained_path = self._retain_reference_report(self.reference_output / name, Path(name))
+                if sha256_file(retained_path) != artifacts[key]["sha256"]:
+                    raise GateFailure(f"Retained catalog pair evidence changed: {name}", 2, "candidate_binding")
+                retained_artifacts[key] = retained_path.relative_to(self.evidence).as_posix()
             result = json.loads(retained.read_bytes())
             self._require_reference_report(result, legacy_hash, artifacts)
         except (OSError, KeyError, TypeError, ValueError, sqlite3.Error) as error:
@@ -2446,6 +2629,7 @@ class VerificationRunner:
         self.provenance["pokemonReference"] = {
             **catalog_scope(), "legacySha256": legacy_hash, "artifacts": artifacts,
             "retainedReport": retained.relative_to(self.evidence).as_posix(),
+            "retainedArtifacts": retained_artifacts,
         }
         atomic_json(self.evidence / "provenance.json", self.provenance)
 
@@ -2495,6 +2679,7 @@ class VerificationRunner:
 
     def _xcode_build_args(self, scheme: str, destination: str, action: str) -> list[str]:
         candidate_hash = self.provenance.get("candidateDatabase", {}).get("sha256")
+        pair = self._reference_artifacts()["pair"]
         return [
             "/usr/bin/xcodebuild",
             action,
@@ -2513,6 +2698,10 @@ class VerificationRunner:
             *([] if scheme == "UserJourneyUITests" else ["CODE_SIGNING_ALLOWED=NO"]),
             f"PIKADEX_GENERATED_DATABASE_PATH={self.candidate}",
             *([f"PIKADEX_GENERATED_DATABASE_SHA256={candidate_hash}"] if candidate_hash else []),
+            f"PIKADEX_NATIVE_DATABASE_PATH={self.reference_output / 'PokemonReference.sqlite'}",
+            f"PIKADEX_NATIVE_DATABASE_SHA256={pair['nativeSha256']}",
+            f"PIKADEX_CATALOG_PAIR_DESCRIPTOR_PATH={self.reference_output / 'CatalogPair.json'}",
+            f"PIKADEX_CATALOG_PAIR_DESCRIPTOR_SHA256={pair['descriptorSha256']}",
         ]
 
     def _app_build(self, log: Path) -> None:
@@ -2522,13 +2711,68 @@ class VerificationRunner:
 
     @staticmethod
     def _inspect_app_catalog_resources(bundle: Path) -> None:
-        allowed = bundle / "Frameworks/PokedexCore.framework/Pokedex.sqlite"
-        if not allowed.is_file() or allowed.resolve() != bundle.resolve() / allowed.relative_to(bundle):
-            raise GateFailure("The app is missing its regular PokedexCore catalog resource", 2, "candidate_binding")
+        framework = bundle / "Frameworks/PokedexCore.framework"
+        allowed = {
+            framework / "Pokedex.sqlite",
+            framework / "PokemonReference.sqlite",
+            framework / "CatalogPair.json",
+        }
+        for resource in allowed:
+            if (not resource.is_file() or resource.is_symlink()
+                    or resource.resolve() != bundle.resolve() / resource.relative_to(bundle)):
+                raise GateFailure(
+                    f"The app is missing a regular PokedexCore catalog resource: {resource.name}",
+                    2,
+                    "candidate_binding",
+                )
+
+        descriptor_path = framework / "CatalogPair.json"
+        try:
+            descriptor_bytes = descriptor_path.read_bytes()
+            descriptor = json.loads(descriptor_bytes)
+        except (OSError, UnicodeError, json.JSONDecodeError) as error:
+            raise GateFailure(f"The packaged catalog pair descriptor is unreadable: {error}", 2, "candidate_binding") from error
+        artifacts = descriptor.get("artifacts") if isinstance(descriptor, dict) else None
+        generation_id = descriptor.get("generationID") if isinstance(descriptor, dict) else None
+        if (
+            not isinstance(descriptor, dict)
+            or descriptor.get("format") != "PokedexCatalogPair"
+            or descriptor.get("schemaVersion") != 1
+            or not isinstance(generation_id, str)
+            or not generation_id
+            or not isinstance(descriptor.get("inputIdentity"), str)
+            or not descriptor["inputIdentity"]
+            or not isinstance(artifacts, dict)
+            or set(artifacts) != {"legacy", "native"}
+        ):
+            raise GateFailure("The packaged catalog pair descriptor has an invalid identity", 2, "candidate_binding")
+        expected = {
+            "legacy": (framework / "Pokedex.sqlite", "Pokedex.sqlite", "CoreData"),
+            "native": (framework / "PokemonReference.sqlite", "PokemonReference.sqlite", "PokemonReference"),
+        }
+        for key, (path, file_name, format_name) in expected.items():
+            record = artifacts.get(key)
+            if (
+                not isinstance(record, dict)
+                or record.get("fileName") != file_name
+                or record.get("format") != format_name
+                or record.get("generationID") != generation_id
+                or type(record.get("bytes")) is not int
+                or record.get("bytes") != path.stat().st_size
+                or record.get("sha256") != sha256_file(path)
+            ):
+                raise GateFailure(f"The packaged {key} catalog differs from CatalogPair.json", 2, "candidate_binding")
+        native_record = artifacts["native"]
+        if (type(native_record.get("schemaVersion")) is not int or native_record["schemaVersion"] <= 0
+                or not isinstance(native_record.get("scope"), str) or not native_record["scope"]):
+            raise GateFailure("The packaged native catalog schema identity is incomplete", 2, "candidate_binding")
+
         for resource in bundle.rglob("*"):
-            if resource == allowed:
+            if resource in allowed:
                 continue
             name = resource.name.lower()
+            if resource.name == "CatalogPair.json":
+                raise GateFailure(f"Unexpected catalog pair descriptor: {resource.relative_to(bundle)}", 2, "candidate_binding")
             if name.endswith((".sqlite", ".sqlite-wal", ".sqlite-shm", ".sqlite-journal")):
                 raise GateFailure(f"Unexpected app catalog resource: {resource.relative_to(bundle)}", 2, "candidate_binding")
             if resource.is_file():
@@ -2539,45 +2783,52 @@ class VerificationRunner:
     def _verify_packaged_candidate(
         self, log: Path, platform: str, require_app_bundle: bool = False
     ) -> None:
-        """Require every built framework resource for this platform to match the candidate."""
+        """Require each packaged catalog file to match the validated pair."""
         products = self.derived_data / "Build" / "Products"
-        matches = sorted(
-            path
-            for path in products.rglob("Pokedex.sqlite")
-            if path.is_file()
-            and not path.is_symlink()
-            and any(parent.name == "PokedexCore.framework" for parent in path.parents)
-        ) if products.exists() else []
-        expected_products = []
-        for resource in matches:
-            product_path = resource.relative_to(products)
-            configuration = product_path.parts[0].lower()
-            if platform == "ios-simulator" and "iphonesimulator" in configuration:
-                expected_products.append(resource)
-            elif platform == "macos" and "iphone" not in configuration:
-                expected_products.append(resource)
-        if not expected_products:
-            raise GateFailure(f"No packaged PokedexCore.sqlite resource was built for {platform}", 2)
+        pair = self._reference_artifacts()["pair"]
+        expected_hashes = {
+            "Pokedex.sqlite": pair["legacySha256"],
+            "PokemonReference.sqlite": pair["nativeSha256"],
+            "CatalogPair.json": pair["descriptorSha256"],
+        }
+        expected_products: dict[str, list[Path]] = {name: [] for name in expected_hashes}
+        if products.exists():
+            for name in expected_hashes:
+                for resource in products.rglob(name):
+                    if (resource.is_file() and not resource.is_symlink()
+                            and any(parent.name == "PokedexCore.framework" for parent in resource.parents)):
+                        product_path = resource.relative_to(products)
+                        configuration = product_path.parts[0].lower()
+                        if platform == "ios-simulator" and "iphonesimulator" in configuration:
+                            expected_products[name].append(resource)
+                        elif platform == "macos" and "iphone" not in configuration:
+                            expected_products[name].append(resource)
+        missing = sorted(name for name, values in expected_products.items() if not values)
+        if missing:
+            raise GateFailure(f"Missing packaged PokedexCore pair resources for {platform}: {missing}", 2)
         if platform == "ios-simulator":
             bundles = {
-                parent for resource in expected_products for parent in resource.parents
+                parent for resource in expected_products["Pokedex.sqlite"] for parent in resource.parents
                 if parent.suffix == ".app"
             }
             if require_app_bundle and not bundles:
-                raise GateFailure("Pokedex.app does not contain the bundled PokedexCore.sqlite resource", 2)
+                raise GateFailure("Pokedex.app does not contain the bundled PokedexCore catalog pair", 2)
             for bundle in sorted(bundles):
                 self._inspect_app_catalog_resources(bundle)
-        candidate_hash = self._require_validated_candidate_hash()
         observed = []
-        for resource in expected_products:
-            value = sha256_file(resource)
-            observed.append({
-                "productPath": resource.relative_to(self.derived_data).as_posix(),
-                "sha256": value,
-                "matchesCandidate": value == candidate_hash,
-            })
+        for name, paths in expected_products.items():
+            for resource in paths:
+                value = sha256_file(resource)
+                observed.append({
+                    "productPath": resource.relative_to(self.derived_data).as_posix(),
+                    "format": name,
+                    "sha256": value,
+                    "matchesCandidate": value == expected_hashes[name],
+                    "generationID": pair["generationID"],
+                    "pairDescriptorSha256": pair["descriptorSha256"],
+                })
         if not all(item["matchesCandidate"] for item in observed):
-            raise GateFailure(f"A packaged PokedexCore.sqlite resource differs from the verified candidate for {platform}", 2)
+            raise GateFailure(f"A packaged PokedexCore catalog pair differs from the verified pair for {platform}", 2)
         catalog_records = {
             item["productPath"]: item
             for item in self.provenance.get("packagedCatalogs", [])
@@ -3005,6 +3256,22 @@ class VerificationRunner:
             elif (reference.get("retainedReport") != relative_report or
                   reference.get("artifacts", {}).get("report", {}).get("sha256") != sha256_file(report)):
                 invalid.append(relative_report)
+            retained_pair_files = {
+                "pairDescriptor": "reports/pokemon-reference/CatalogPair.json",
+                "pairValidation": "reports/pokemon-reference/pair-validation.json",
+            }
+            if reference.get("retainedArtifacts") != {
+                "report": relative_report,
+                **retained_pair_files,
+            }:
+                invalid.append("reports/pokemon-reference/retainedArtifacts")
+            for key, relative in retained_pair_files.items():
+                retained_path = self.evidence / relative
+                expected_hash = reference.get("artifacts", {}).get(key, {}).get("sha256")
+                if not retained_path.is_file() or retained_path.is_symlink():
+                    missing.append(relative)
+                elif not isinstance(expected_hash, str) or sha256_file(retained_path) != expected_hash:
+                    invalid.append(relative)
             reported_pipeline_files = set(self.provenance.get("pipelineReports", []))
             required_pipeline_reports = (
                 "preflight.json",
@@ -3147,7 +3414,7 @@ class VerificationRunner:
                 },
             )
             self.provenance.setdefault("sourceDatabaseBefore", self.source_database_snapshot)
-            self.manifest.setdefault("task", "PikaDex Issue #10 A2 CI and local verification parity")
+            self.manifest.setdefault("task", "PikaDex release verification")
             self.manifest.setdefault("startedAt", utc_now())
             self.manifest["initializationState"] = "failed"
 

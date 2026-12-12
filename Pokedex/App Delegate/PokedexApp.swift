@@ -176,6 +176,7 @@ struct AppDependencyContext {
             if let persistenceStores {
                 $0.pokedexDataStore = persistenceStores.pokedex
                 $0.userDataDataStore = persistenceStores.userData
+                $0.nativeCatalogDatabase = persistenceStores.nativeCatalog
             }
         }, operation: operation)
     }

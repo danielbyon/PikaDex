@@ -7,12 +7,14 @@
 
 import CoreData
 import Foundation
+import SQLiteData
 
-/// A fully loaded pair of data stores used by PikaDex features.
+/// The loaded read-only catalogs and writable user-data store used by PikaDex features.
 ///
-/// Instances are created only after both required persistent stores have loaded
-/// successfully. Callers can therefore pass either data store to feature code
-/// without exposing a context that is still loading.
+/// Instances are returned only after the legacy catalog, native catalog, and
+/// user-data store are ready. The native catalog is exposed through
+/// `DatabaseReader`, so feature dependencies receive read access without a write
+/// API.
 public final class PersistenceStores {
 
     /// The read-only generated Pokédex catalog.
@@ -21,15 +23,20 @@ public final class PersistenceStores {
     /// The writable store containing user-owned data.
     public let userData: DataStore
 
+    /// The complete native reference catalog opened in read-only mode.
+    public let nativeCatalog: any DatabaseReader
+
     internal let pokedexContainer: NSPersistentContainer
     internal let userDataContainer: NSPersistentContainer
 
     internal init(
         pokedexContainer: NSPersistentContainer,
-        userDataContainer: NSPersistentContainer
+        userDataContainer: NSPersistentContainer,
+        nativeCatalog: any DatabaseReader
     ) {
         self.pokedexContainer = pokedexContainer
         self.userDataContainer = userDataContainer
+        self.nativeCatalog = nativeCatalog
         self.pokedex = DataStore(container: pokedexContainer)
         self.userData = DataStore(container: userDataContainer)
     }
@@ -51,6 +58,7 @@ public struct PersistenceBootstrapError: Error, LocalizedError, CustomStringConv
         case preparingStore
         case loadingStore
         case validatingStore
+        case validatingNativeCatalog
         case testConfiguration
     }
 
@@ -93,6 +101,8 @@ public struct PersistenceBootstrapError: Error, LocalizedError, CustomStringConv
             return "PikaDex could not open its data store."
         case .validatingStore:
             return "PikaDex opened its catalog but could not verify its contents."
+        case .validatingNativeCatalog:
+            return "PikaDex could not verify its native reference catalog."
         case .testConfiguration:
             return "A test data store must be injected before this dependency is used."
         }
@@ -182,10 +192,10 @@ public enum PersistenceBootstrap {
     /// Every read and replacement is protected by `productionCacheLock`.
     nonisolated(unsafe) private static var productionCache = makeProductionCache()
 
-    /// Loads and caches the production catalog and writable user-data store.
+    /// Loads and caches the legacy and native read-only catalogs with writable user data.
     ///
-    /// The call returns only after both stores are ready. A failed attempt is
-    /// cached as well, preventing implicit retry or destructive recovery.
+    /// The native pair is verified before the user-data store opens. A failed
+    /// attempt is cached, so later calls do not retry or recover stores implicitly.
     public static func production() throws -> PersistenceStores {
         productionCacheLock.lock()
         let cache = productionCache
@@ -193,18 +203,16 @@ public enum PersistenceBootstrap {
         return try cache.load()
     }
 
-    /// Creates uncached preview stores.
+    /// Creates uncached preview dependencies for the bundled catalog pair.
     ///
-    /// Previews read the real catalog in read-only mode while all user-data
-    /// writes remain in memory.
+    /// Both catalogs open read-only, and user-data writes remain in memory.
     public static func preview() throws -> PersistenceStores {
         try make(configuration: bundledCatalogConfiguration(userDataStore: .inMemory))
     }
 
-    /// Creates two isolated in-memory stores for tests.
+    /// Creates isolated in-memory stores and a native catalog reader for tests.
     ///
-    /// Each invocation returns independent contexts and never opens the bundled
-    /// production database.
+    /// Each invocation has independent storage and skips the bundled production files.
     public static func makeInMemoryForTesting() throws -> PersistenceStores {
         try make(configuration: Configuration(
             resolver: .bundle(.pokedexCore),
@@ -214,9 +222,9 @@ public enum PersistenceBootstrap {
         ))
     }
 
-    /// Creates two isolated SQLite stores inside a caller-owned test directory.
+    /// Creates isolated SQLite test stores and a native in-memory catalog reader.
     ///
-    /// The caller is responsible for deleting the directory after the test.
+    /// The caller owns the directory and removes it after the test.
     public static func makeTemporaryForTesting(directoryURL: URL) throws -> PersistenceStores {
         try make(configuration: Configuration(
             resolver: .bundle(.pokedexCore),
@@ -226,14 +234,14 @@ public enum PersistenceBootstrap {
         ))
     }
 
-    /// Loads the bundled catalog read-only and stores user data in the supplied directory.
+    /// Loads the bundled catalog pair read-only and stores user data in the supplied directory.
     public static func makeBundledCatalogForTesting(userDataDirectoryURL: URL) throws -> PersistenceStores {
         try make(configuration: bundledCatalogConfiguration(
             userDataStore: .sqlite(userDataDirectoryURL.appendingPathComponent("UserData.sqlite"))
         ))
     }
 
-    /// Creates an uncached read-only catalog for integration tests.
+    /// Creates uncached read-only catalog dependencies for integration tests.
     ///
     /// User data remains in memory, and this factory does not read or mutate the
     /// process-wide production cache.
@@ -248,6 +256,7 @@ public enum PersistenceBootstrap {
             resolver: configuration.resolver,
             validatesCatalog: configuration.validatesBundledCatalog
         )
+        let nativeCatalog = try makeNativeCatalogReader(configuration: configuration)
         let userDataContainer = try makeContainer(
             modelName: "UserData",
             location: configuration.userDataStore,
@@ -256,8 +265,68 @@ public enum PersistenceBootstrap {
         )
         return PersistenceStores(
             pokedexContainer: pokedexContainer,
-            userDataContainer: userDataContainer
+            userDataContainer: userDataContainer,
+            nativeCatalog: nativeCatalog
         )
+    }
+
+    private static func makeNativeCatalogReader(configuration: Configuration) throws -> any DatabaseReader {
+        guard configuration.validatesBundledCatalog else {
+            let queue = try DatabaseQueue()
+            try NativeCatalogSchema.migrator().migrate(queue)
+            try queue.write { db in
+                let metadata = NativeCatalogMetadata(
+                    format: NativeCatalogSchema.format,
+                    version: NativeCatalogSchema.version,
+                    scope: NativeCatalogSchema.scope,
+                    inputIdentity: "isolated-test-catalog",
+                    generationID: "isolated-test-generation"
+                )
+                try NativeCatalogMetadata.insert { metadata }.execute(db)
+            }
+            return queue
+        }
+
+        guard let legacyURL = configuration.resolver.resourceURL("Pokedex", "sqlite") else {
+            throw PersistenceBootstrapError(
+                stage: .locatingStore,
+                modelName: "PokemonReference",
+                resourceName: "Pokedex.sqlite",
+                recoveryContext: .verifyBundledResources
+            )
+        }
+        guard let nativeURL = configuration.resolver.resourceURL("PokemonReference", "sqlite") else {
+            throw PersistenceBootstrapError(
+                stage: .locatingStore,
+                modelName: "PokemonReference",
+                resourceName: "PokemonReference.sqlite",
+                recoveryContext: .verifyBundledResources
+            )
+        }
+        guard let descriptorURL = configuration.resolver.resourceURL("CatalogPair", "json") else {
+            throw PersistenceBootstrapError(
+                stage: .locatingStore,
+                modelName: "PokemonReference",
+                resourceName: "CatalogPair.json",
+                recoveryContext: .verifyBundledResources
+            )
+        }
+        do {
+            return try NativeCatalogReader.openPair(
+                legacyURL: legacyURL,
+                nativeURL: nativeURL,
+                descriptorURL: descriptorURL
+            )
+        } catch {
+            throw PersistenceBootstrapError(
+                stage: .validatingNativeCatalog,
+                modelName: "PokemonReference",
+                resourceName: "CatalogPair.json",
+                resourceURL: descriptorURL,
+                recoveryContext: .verifyBundledResources,
+                underlyingError: error
+            )
+        }
     }
 
     /// Replaces the production cache for deterministic singleton tests.

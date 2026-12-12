@@ -170,9 +170,24 @@ resolve_package_dependencies() {
 }
 
 prepare_tools() {
-  local generated_database_setting=()
+  local generated_catalog_settings=()
   if [[ -n "${PIKADEX_GENERATED_DATABASE_PATH:-}" ]]; then
-    generated_database_setting=("PIKADEX_GENERATED_DATABASE_PATH=${PIKADEX_GENERATED_DATABASE_PATH}")
+    generated_catalog_settings+=("PIKADEX_GENERATED_DATABASE_PATH=${PIKADEX_GENERATED_DATABASE_PATH}")
+  fi
+  if [[ -n "${PIKADEX_GENERATED_DATABASE_SHA256:-}" ]]; then
+    generated_catalog_settings+=("PIKADEX_GENERATED_DATABASE_SHA256=${PIKADEX_GENERATED_DATABASE_SHA256}")
+  fi
+  if [[ -n "${PIKADEX_NATIVE_DATABASE_PATH:-}" ]]; then
+    generated_catalog_settings+=("PIKADEX_NATIVE_DATABASE_PATH=${PIKADEX_NATIVE_DATABASE_PATH}")
+  fi
+  if [[ -n "${PIKADEX_NATIVE_DATABASE_SHA256:-}" ]]; then
+    generated_catalog_settings+=("PIKADEX_NATIVE_DATABASE_SHA256=${PIKADEX_NATIVE_DATABASE_SHA256}")
+  fi
+  if [[ -n "${PIKADEX_CATALOG_PAIR_DESCRIPTOR_PATH:-}" ]]; then
+    generated_catalog_settings+=("PIKADEX_CATALOG_PAIR_DESCRIPTOR_PATH=${PIKADEX_CATALOG_PAIR_DESCRIPTOR_PATH}")
+  fi
+  if [[ -n "${PIKADEX_CATALOG_PAIR_DESCRIPTOR_SHA256:-}" ]]; then
+    generated_catalog_settings+=("PIKADEX_CATALOG_PAIR_DESCRIPTOR_SHA256=${PIKADEX_CATALOG_PAIR_DESCRIPTOR_SHA256}")
   fi
   ensure_package_resolution_file
   resolve_package_dependencies
@@ -183,7 +198,7 @@ prepare_tools() {
       -configuration "${CONFIGURATION}" \
       "${XCODE_OFFLINE_FLAGS[@]}" \
       -derivedDataPath "${DERIVED_DATA}" \
-      "${generated_database_setting[@]}" \
+      "${generated_catalog_settings[@]}" \
       PIKADEX_SKIP_GENERATED_DATABASE_CHECK=YES \
       CODE_SIGNING_ALLOWED=NO
   done
