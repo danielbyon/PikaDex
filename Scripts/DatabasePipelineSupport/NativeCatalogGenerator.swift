@@ -19,11 +19,22 @@ public enum NativeCatalogGenerator {
         defer { try? files.removeItem(at: staging) }
         let temporary = staging.appendingPathComponent("PokemonReference.sqlite")
         let options = try DatabaseLoaderOptions(repositoryRoot: repositoryRoot, inputRoot: inputRoot, outputDatabase: temporary)
-        let inputs = try CatalogReferenceInputs(loader: Helper(options: options))
+        let loader = Helper(options: options)
+        let inputs = try CatalogReferenceInputs(loader: loader)
+        let moves = try CatalogMoveInputs(loader: loader)
         let writer = try DatabaseQueue(path: temporary.path)
         do {
             try NativeCatalogSchema.migrator().migrate(writer)
-            try writer.write { db in try populate(db, inputs: inputs, identity: inputIdentity) }
+            try writer.write { db in
+                try populate(db, inputs: inputs)
+                try insertMoves(moves, into: db)
+                try CatalogLearnsets.insert(into: db, loader: loader, reference: inputs, moves: moves)
+                let evolutions = try CatalogEvolutionInputs(loader: loader, reference: inputs, moves: moves.moves)
+                try evolutions.insert(into: db)
+                let metadata = NativeCatalogMetadata(format: NativeCatalogSchema.format, version: NativeCatalogSchema.version,
+                                                     scope: NativeCatalogSchema.scope, inputIdentity: inputIdentity)
+                try NativeCatalogMetadata.insert { metadata }.execute(db)
+            }
             try writer.close()
         } catch {
             try? writer.close()
@@ -36,10 +47,19 @@ public enum NativeCatalogGenerator {
         try files.linkItem(at: temporary, to: outputURL)
     }
 
-    private static func populate(_ db: Database, inputs: CatalogReferenceInputs, identity: String) throws {
-        let metadata = NativeCatalogMetadata(format: NativeCatalogSchema.format, version: 1,
-                                             scope: NativeCatalogSchema.scope, inputIdentity: identity)
-        try NativeCatalogMetadata.insert { metadata }.execute(db)
+    private static func insertMoves(_ inputs: CatalogMoveInputs, into db: Database) throws {
+        // Limit the number of bound columns per INSERT on supported SQLite versions.
+        for start in stride(from: 0, to: inputs.moves.count, by: 128) {
+            let batch = Array(inputs.moves[start..<min(start + 128, inputs.moves.count)])
+            try NativeMove.insert { batch }.execute(db)
+        }
+        for start in stride(from: 0, to: inputs.machines.count, by: 128) {
+            let batch = Array(inputs.machines[start..<min(start + 128, inputs.machines.count)])
+            try NativeMachine.insert { batch }.execute(db)
+        }
+    }
+
+    private static func populate(_ db: Database, inputs: CatalogReferenceInputs) throws {
         let datasets = Game.allCases.map { NativeDataset(game: $0.rawValue, databaseIndex: $0.databaseIndex) }
         try NativeDataset.insert { datasets }.execute(db)
         for input in inputs.abilities {

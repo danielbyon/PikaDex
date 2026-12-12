@@ -1,6 +1,7 @@
 """Read the partial native SQLite schema using its declared tables and foreign keys."""
 
 import base64
+import hashlib
 import sqlite3
 from collections import defaultdict
 
@@ -129,16 +130,27 @@ class NativeRows:
         return issues
 
 
+SCOPE = "dataset,pokemon,formsAndStats,pokedexNumbers,abilities,moves,machines,learnsets,evolutions"
+# SHA-256 of the ordered sqlite_schema tuples produced by both reviewed migrations.
+SCHEMA_SHA256 = "eefd9ae52422201b6588f98f925d3c979da534c87c6d10c2ca2b250d0f174a82"
+
+
 def native_schema(db, expected_identity):
     metadata = [tuple(row) for row in db.execute("SELECT format, version, scope, inputIdentity FROM catalogMetadata")]
-    expected = ("PokemonReference", 1, "dataset,pokemon,formsAndStats,pokedexNumbers,abilities", expected_identity)
+    expected = ("PokemonReference", 2, SCOPE, expected_identity)
     if metadata != [expected]:
         raise ValueError("native metadata has the wrong format, version, projection scope or input identity")
+    migrations = [r[0] for r in db.execute("SELECT identifier FROM grdb_migrations ORDER BY rowid")]
+    if migrations != ["native-reference-v1", "native-reference-v2"]:
+        raise ValueError("native migration history differs from the two reference migrations")
     if [tuple(r) for r in db.execute("PRAGMA integrity_check")] != [("ok",)]:
         raise ValueError("native SQLite integrity check failed")
     broken = db.execute("PRAGMA foreign_key_check").fetchone()
     if broken is not None:
         raise ValueError(f"native foreign-key violation {tuple(broken)!r}")
-    return encode([list(row) for row in db.execute(
-        "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
+    ddl = encode([list(row) for row in db.execute(
+        "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name"
     )])
+    if hashlib.sha256(ddl).hexdigest() != SCHEMA_SHA256:
+        raise ValueError("native tables, indexes or constraints differ from the reviewed schema")
+    return ddl

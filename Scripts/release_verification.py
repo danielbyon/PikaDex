@@ -26,9 +26,11 @@ from typing import TextIO
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from Scripts.pokemon_reference_native import native_schema
+from Scripts.pokemon_reference_native import SCOPE as REFERENCE_SCOPE, native_schema
 from Scripts.pokemon_reference_projection import encode as reference_json_bytes
-from Scripts.pokemon_reference_verification import load_baseline, verify_typed_fixture
+from Scripts.pokemon_reference_verification import (
+    catalog_scope, companion_path, load_baseline, load_move_baseline, move_typed_binding, verify_typed_fixture,
+)
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
@@ -40,7 +42,6 @@ PIPELINE_MANIFEST = SCRIPT_ROOT / "DataPipeline" / "pipeline-manifest.json"
 CRAWLER_PIN = SCRIPT_ROOT / "DataPipeline" / "crawler-source.json"
 PACKAGE_LOCK = SCRIPT_ROOT / "DataPipeline" / "Package.resolved"
 REFERENCE_BASELINE = SCRIPT_ROOT / "DataPipeline" / "PokemonReferenceBaseline" / "projection-manifest.json"
-REFERENCE_SCOPE = "dataset,pokemon,formsAndStats,pokedexNumbers,abilities"
 PIPELINE_RUNNER = SCRIPT_ROOT / "pokedex-data-pipeline"
 NETWORK_DENIED_RUNNER = SCRIPT_ROOT / "run-with-network-denied"
 NETWORK_DENIED_XCTEST_RUNNER = SCRIPT_ROOT / "run-xctest-bundle-with-network-denied"
@@ -66,6 +67,7 @@ PYTHON_REGRESSION_TEST_MODULES = (
     "Scripts.tests.test_catalog_cache",
     "Scripts.tests.test_ci_catalog_verification",
     "Scripts.tests.test_pokemon_reference_verification",
+    "Scripts.tests.test_capture_destinations",
     "Scripts.tests.test_generated_database_selection",
     "Scripts.tests.test_disposable_simulator",
 )
@@ -2258,6 +2260,7 @@ class VerificationRunner:
             ("database", database, self.work),
             ("report", report, self.work),
             ("baseline", REFERENCE_BASELINE, REPOSITORY_ROOT),
+            ("moveBaseline", companion_path(REFERENCE_BASELINE), REPOSITORY_ROOT),
         ):
             if path.resolve() != root.resolve() / path.relative_to(root):
                 raise GateFailure(f"Unsafe Pokémon reference artifact path: {path}", 2, "candidate_binding")
@@ -2272,13 +2275,6 @@ class VerificationRunner:
         with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro&immutable=1", uri=True)) as connection:
             input_identity = json.loads(REFERENCE_BASELINE.read_bytes())["inputIdentitySHA256"]
             schema = native_schema(connection, input_identity)
-            migrations = connection.execute("SELECT identifier FROM grdb_migrations ORDER BY identifier").fetchall()
-            tables = {name for (name,) in connection.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
-            if migrations != [("native-reference-v1",)] or not {
-                "dataset", "pokemon", "pokemonForm", "formStats", "pokedexNumber",
-                "ability", "abilityDescription", "formAbility",
-            }.issubset(tables):
-                raise GateFailure("Incomplete native Pokémon reference schema", 2, "candidate_binding")
             artifacts["database"]["schemaFingerprint"] = hashlib.sha256(schema).hexdigest()
         return artifacts
 
@@ -2290,10 +2286,11 @@ class VerificationRunner:
             if (retained.resolve() != self.evidence.resolve() / retained.relative_to(self.evidence)
                     or not retained.is_file() or sha256_file(retained) != artifacts["report"]["sha256"]):
                 raise GateFailure("Retained Pokémon reference report changed", 2, "candidate_binding")
+            self._require_reference_report(json.loads(retained.read_bytes()), legacy_hash, artifacts)
         except (OSError, KeyError, TypeError, ValueError, sqlite3.Error) as error:
             raise GateFailure(f"Could not verify Pokémon reference artifacts: {error}", 2, "candidate_binding") from error
         current = {
-            "legacySha256": legacy_hash,
+            **catalog_scope(), "legacySha256": legacy_hash,
             "artifacts": artifacts,
             "retainedReport": retained.relative_to(self.evidence).as_posix(),
         }
@@ -2314,6 +2311,96 @@ class VerificationRunner:
         with path.open("rb") as source, destination.open("xb") as output:
             shutil.copyfileobj(source, output)
         return destination
+
+    @staticmethod
+    def _require_move_report(result, baseline, legacy_sha, artifacts):
+        """Verify both observed projections, finding multisets and typed reads against the frozen companion."""
+        expanded = result.get("moveReference") if isinstance(result, dict) else None
+        expected = baseline["manifest"]["metrics"]
+        if (not isinstance(expanded, dict) or expanded.get("scope") != ",".join(baseline["definition"]["families"])
+                or expanded.get("projectionVersion") != 2
+                or expanded.get("baselineManifestSHA256") != artifacts["moveBaseline"]["sha256"]
+                or reference_json_bytes(expanded.get("expected")) != reference_json_bytes(expected)):
+            raise GateFailure("Missing or incompatible frozen move expectations", 2, "candidate_binding")
+        for side in ("legacy", "native"):
+            observed = expanded.get(side)
+            if (not isinstance(observed, dict) or observed.get("differences") != []
+                    or reference_json_bytes(observed.get("projection")) != reference_json_bytes(expected)):
+                raise GateFailure(f"Incomplete {side} move projection in the reference report", 2, "candidate_binding")
+            entries = [entry for entry in baseline["findings"]["entries"] if side == "legacy" or entry["scope"] == "projected"]
+            count = sum(entry["occurrences"] for entry in entries)
+            findings = expanded.get("findings")
+            findings = findings.get(side) if isinstance(findings, dict) else None
+            if (not isinstance(findings, dict) or findings.get("scope") != ("fullLegacy" if side == "legacy" else "projected")
+                    or findings.get("expectedOccurrences") != count or findings.get("observedOccurrences") != count
+                    or findings.get("changes") != [] or not isinstance(findings.get("observedEntries"), list)
+                    or sorted(map(reference_json_bytes, findings["observedEntries"])) != sorted(map(reference_json_bytes, entries))):
+                raise GateFailure(f"Incomplete {side} move findings in the reference report", 2, "candidate_binding")
+        typed = expanded.get("typedReads")
+        try:
+            verify_typed_fixture(typed, baseline["typedReads"])
+        except (KeyError, TypeError, ValueError) as error:
+            raise GateFailure(f"Incomplete typed move reference reads: {error}", 2, "candidate_binding") from error
+        if expanded.get("typedReadBinding") != move_typed_binding(typed, legacy_sha, artifacts["database"]["sha256"]):
+            raise GateFailure("Typed move reads do not identify both catalogs and the frozen companion", 2, "candidate_binding")
+
+    def _require_reference_report(self, result, legacy_hash, artifacts):
+        """Validate the retained receipt against the current artifacts at selection and handoff."""
+        baseline = load_baseline(REFERENCE_BASELINE)
+        frozen, original = baseline["manifest"], baseline["original"]
+        moves = load_move_baseline(companion_path(REFERENCE_BASELINE), baseline)
+        if not isinstance(result, dict) or result.get("passed") is not True or result.get("scope") != REFERENCE_SCOPE:
+            raise GateFailure("Pokémon reference verification report lacks a passing scoped result", 2, "candidate_binding")
+        if (any(reference_json_bytes(result.get(k)) != reference_json_bytes(v) for k, v in catalog_scope().items())
+                or any(result.get(k) != frozen[k] for k in ("inputIdentitySHA256", "originalCommit", "crawlerRevision"))):
+            raise GateFailure("Incorrect reference catalog scope, exclusions or provenance", 2, "candidate_binding")
+        previous = result.get("originalProjection")
+        if (not isinstance(previous, dict) or previous.get("scope") != ",".join(baseline["definition"]["families"])
+                or previous.get("projectionVersion") != frozen["projectionVersion"]
+                or previous.get("baselineManifestSHA256") != artifacts["baseline"]["sha256"]
+                or previous.get("exclusions") != baseline["definition"]["exclusions"]):
+            raise GateFailure("Incorrect original reference projection identity", 2, "candidate_binding")
+        legacy_report = result.get("legacy")
+        legacy_model = {key: original[key] for key in ("modelFingerprint", "semanticDigest", "rowCounts", "schemaVersion")}
+        if (not isinstance(legacy_report, dict) or legacy_report.get("expected") != legacy_model
+                or legacy_report.get("snapshotSchemaVersion") != legacy_model["schemaVersion"]
+                or any(legacy_report.get(key) != legacy_model[key] for key in ("modelFingerprint", "semanticDigest", "rowCounts"))):
+            raise GateFailure("Missing or incompatible legacy catalog schema evidence", 2, "candidate_binding")
+        expected = {
+            "legacy": {"sha256": legacy_hash, "bytes": self.candidate.stat().st_size},
+            "native": artifacts["database"],
+        }
+        for key, identity in expected.items():
+            reported = result.get(key)
+            if not isinstance(reported, dict) or any(reported.get(k) != v for k, v in identity.items()):
+                raise GateFailure(f"Pokémon reference report does not identify the verified {key} file", 2, "candidate_binding")
+            observed = previous.get(key)
+            projection = observed.get("projection") if isinstance(observed, dict) else None
+            findings = previous.get("findings")
+            side_findings = findings.get(key) if isinstance(findings, dict) else None
+            expected_occurrences = sum(
+                item["occurrences"] for item in baseline["findings"]["entries"]
+                if key == "legacy" or item["scope"] == "projected"
+            )
+            if (not isinstance(projection, dict) or observed.get("differences") != []
+                    or any(projection.get(level) != frozen[level] for level in ("total", "byFamily", "byDataset", "byFamilyAndDataset"))
+                    or not isinstance(side_findings, dict)
+                    or side_findings.get("expectedOccurrences") != expected_occurrences
+                    or side_findings.get("observedOccurrences") != expected_occurrences
+                    or side_findings.get("changes") != []):
+                raise GateFailure(f"Incomplete {key} projection or findings in the reference report", 2, "candidate_binding")
+        self._require_move_report(result, moves, legacy_hash, artifacts)
+        typed = previous.get("typedReads")
+        try:
+            verify_typed_fixture(typed, baseline["typedReads"])
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as error:
+            raise GateFailure(f"Incomplete typed Pokémon reference reads: {error}", 2, "candidate_binding") from error
+        binding = {
+            "legacySHA256": legacy_hash, "nativeSHA256": artifacts["database"]["sha256"],
+            "valuesSHA256": hashlib.sha256(reference_json_bytes(typed)).hexdigest(),
+        }
+        if previous.get("typedReadBinding") != binding:
+            raise GateFailure("Typed Pokémon reference reads are not bound to the verified catalogs", 2, "candidate_binding")
 
     def _verify_pokemon_reference(self, log: Path) -> None:
         """Run the same offline scoped verification after either legacy selection path."""
@@ -2339,7 +2426,8 @@ class VerificationRunner:
             for name in (
                 "inspect-legacy-reference.log", "generate-native-reference.log", "stages/preflight.json",
                 "stages/validation.json", "stages/typed-reads.json", "stages/typed-error.json",
-                "stages/legacy-native-differences.jsonl",
+                "stages/legacy-native-differences.jsonl", "stages/move-legacy-native-differences.jsonl",
+                "stages/move-typed-reads.json",
             ):
                 relative = Path("diagnostics") / name
                 path = self.reference_output / relative
@@ -2349,60 +2437,14 @@ class VerificationRunner:
         try:
             artifacts = self._reference_artifacts()
             result = json.loads(retained.read_bytes())
-            baseline = load_baseline(REFERENCE_BASELINE)
-            frozen, original = baseline["manifest"], baseline["original"]
+            self._require_reference_report(result, legacy_hash, artifacts)
         except (OSError, KeyError, TypeError, ValueError, sqlite3.Error) as error:
             raise GateFailure(f"Incomplete Pokémon reference verification: {error}", 2, "incomplete") from error
-        if not isinstance(result, dict) or result.get("passed") is not True or result.get("scope") != REFERENCE_SCOPE:
-            raise GateFailure("Pokémon reference verification report lacks a passing scoped result", 2, "candidate_binding")
-        if (result.get("exclusions") != baseline["definition"]["exclusions"] or any(
-                result.get(field) != frozen[field] for field in
-                ("projectionVersion", "inputIdentitySHA256", "originalCommit", "crawlerRevision"))):
-            raise GateFailure("Pokémon reference report has the wrong baseline or schema version", 2, "candidate_binding")
-        legacy_report = result.get("legacy")
-        legacy_model = {key: original[key] for key in ("modelFingerprint", "semanticDigest", "rowCounts", "schemaVersion")}
-        if (not isinstance(legacy_report, dict) or legacy_report.get("expected") != legacy_model
-                or legacy_report.get("snapshotSchemaVersion") != legacy_model["schemaVersion"]
-                or any(legacy_report.get(key) != legacy_model[key] for key in ("modelFingerprint", "semanticDigest", "rowCounts"))):
-            raise GateFailure("Missing or incompatible legacy catalog schema evidence", 2, "candidate_binding")
-        expected = {
-            "legacy": {"sha256": legacy_hash, "bytes": self.candidate.stat().st_size},
-            "native": artifacts["database"],
-        }
-        for key, identity in expected.items():
-            reported = result.get(key)
-            if not isinstance(reported, dict) or any(reported.get(k) != v for k, v in identity.items()):
-                raise GateFailure(f"Pokémon reference report does not identify the verified {key} file", 2, "candidate_binding")
-            projection = reported.get("projection")
-            findings = result.get("findings")
-            side_findings = findings.get(key) if isinstance(findings, dict) else None
-            expected_occurrences = sum(
-                item["occurrences"] for item in baseline["findings"]["entries"]
-                if key == "legacy" or item["scope"] == "projected"
-            )
-            if (reported.get("differences") != [] or not isinstance(projection, dict)
-                    or any(projection.get(level) != frozen[level] for level in ("total", "byFamily", "byDataset", "byFamilyAndDataset"))
-                    or not isinstance(side_findings, dict)
-                    or side_findings.get("expectedOccurrences") != expected_occurrences
-                    or side_findings.get("observedOccurrences") != expected_occurrences
-                    or side_findings.get("changes") != []):
-                raise GateFailure(f"Incomplete {key} projection or findings in the reference report", 2, "candidate_binding")
-        typed = result.get("typedReads")
-        try:
-            verify_typed_fixture(typed, baseline["typedReads"])
-        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as error:
-            raise GateFailure(f"Incomplete typed Pokémon reference reads: {error}", 2, "candidate_binding") from error
-        binding = {
-            "legacySHA256": legacy_hash, "nativeSHA256": artifacts["database"]["sha256"],
-            "valuesSHA256": hashlib.sha256(reference_json_bytes(typed)).hexdigest(),
-        }
-        if result.get("typedReadBinding") != binding:
-            raise GateFailure("Typed Pokémon reference reads are not bound to the verified catalogs", 2, "candidate_binding")
-        if (result.get("baselineManifestSHA256") != baseline_hash or artifacts["baseline"]["sha256"] != baseline_hash
+        if (artifacts["baseline"]["sha256"] != baseline_hash
                 or sha256_file(retained) != artifacts["report"]["sha256"] or self._require_validated_candidate_hash() != legacy_hash):
             raise GateFailure("Pokémon reference verification inputs or report changed", 2, "candidate_binding")
         self.provenance["pokemonReference"] = {
-            "legacySha256": legacy_hash, "artifacts": artifacts,
+            **catalog_scope(), "legacySha256": legacy_hash, "artifacts": artifacts,
             "retainedReport": retained.relative_to(self.evidence).as_posix(),
         }
         atomic_json(self.evidence / "provenance.json", self.provenance)

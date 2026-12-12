@@ -4,6 +4,9 @@ import hashlib
 import heapq
 import json
 import struct
+import tempfile
+from contextlib import ExitStack
+from pathlib import Path
 from collections import Counter, defaultdict
 from itertools import chain
 
@@ -55,42 +58,109 @@ def put_unique(mapping, key, value):
 
 
 class Projection:
-    """Hash each record and relationship stream independently in unsigned UTF-8 order."""
+    """Sort bounded runs in private scratch and hash the four frozen bucket levels."""
 
-    def __init__(self, families, datasets):
+    def __init__(self, families, datasets, scratch=None, run_bytes=16 * 1024 * 1024):
         self.families = tuple(families)
         self.datasets = ("global", *datasets)
-        self.rows = defaultdict(list)
-        self.seen = set()
+        self.scratch = scratch
+        self.run_bytes = run_bytes
+        self.pending = defaultdict(dict)
+        self.runs = defaultdict(list)
+        self.size = 0
+        self.temp = None
+        self.next_file = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        if self.temp:
+            self.temp.cleanup()
+
+    def _path(self):
+        if self.temp is None:
+            self.temp = tempfile.TemporaryDirectory(dir=self.scratch, prefix="projection-")
+        self.next_file += 1
+        return Path(self.temp.name) / str(self.next_file)
 
     def emit(self, family, dataset, kind, key, value):
         if family not in self.families or dataset not in self.datasets or kind not in KINDS:
             raise ValueError(f"unexpected projection bucket {(family, dataset, kind)!r}")
-        identity = encode([family, dataset, kind, key])
-        if identity in self.seen:
-            raise ValueError(f"duplicate semantic identity {identity.decode()}")
-        self.seen.add(identity)
-        self.rows[family, dataset, kind].append(encode([family, dataset, key, value]) + b"\n")
+        # Include the following comma so byte order also holds for numeric keys.
+        identity = encode(key) + b","
+        payload = encode(value)
+        bucket = self.pending[family, dataset, kind]
+        if identity in bucket:
+            raise ValueError(f"duplicate semantic identity {(family, dataset, kind, key)!r}")
+        bucket[identity] = payload
+        self.size += len(identity) + len(payload) + 128
+        if self.size >= self.run_bytes:
+            self._spill()
+
+    def _spill(self):
+        for bucket, values in self.pending.items():
+            path = self._path()
+            with path.open("xb") as stream:
+                for key, payload in sorted(values.items()):
+                    stream.write(key + b"\t" + payload + b"\n")
+            self.runs[bucket].append(path)
+        self.pending.clear()
+        self.size = 0
+
+    @staticmethod
+    def _merged(paths):
+        with ExitStack() as stack:
+            yield from heapq.merge(*(stack.enter_context(p.open("rb")) for p in paths))
+
+    def entries(self, bucket):
+        """Yield unique encoded keys and values in snapshot order, including across runs."""
+        paths = self.runs[bucket]
+        while len(paths) > 32:
+            group = paths[:32]
+            merged = self._path()
+            with merged.open("xb") as stream:
+                stream.writelines(self._merged(group))
+            for path in group:
+                path.unlink()
+            paths[:] = [*paths[32:], merged]
+        memory = (key + b"\t" + value + b"\n" for key, value in sorted(self.pending.get(bucket, {}).items()))
+        previous = None
+        for line in heapq.merge(self._merged(paths), memory):
+            key, value = line[:-1].split(b"\t", 1)
+            if key == previous:
+                raise ValueError(f"duplicate semantic identity {bucket!r} {key[:-1].decode()}")
+            previous = key
+            yield key, value
 
     def metrics(self):
-        for lines in self.rows.values():
-            lines.sort()
+        hashes, counts = {}, Counter()
+        def result(*scope):
+            return {kind: {"count": counts[(*scope, kind)], "sha256": hashes[(*scope, kind)].hexdigest()}
+                    for kind in KINDS}
 
-        def streams(families, datasets):
-            result = {}
-            for kind in KINDS:
-                buckets = [self.rows[f, g, kind] for f in families for g in datasets]
-                digest = hashlib.sha256()
-                for line in heapq.merge(*buckets):
-                    digest.update(line)
-                result[kind] = {"sha256": digest.hexdigest(), "count": sum(map(len, buckets))}
-            return result
-
+        for f in sorted(self.families, key=encode):
+            for g in sorted(self.datasets, key=encode):
+                prefix = encode([f, g])[:-1] + b","
+                for kind in KINDS:
+                    scopes = [(kind,), ("family", f, kind), ("dataset", g, kind), ("bucket", f, g, kind)]
+                    for scope in scopes:
+                        if scope not in hashes:
+                            hashes[scope] = hashlib.sha256()
+                    digests = [hashes[scope] for scope in scopes]
+                    count = 0
+                    for key, value in self.entries((f, g, kind)):
+                        line = prefix + key + value + b"]\n"
+                        for digest in digests:
+                            digest.update(line)
+                        count += 1
+                    for scope in scopes:
+                        counts[scope] += count
         return {
-            "total": streams(self.families, self.datasets),
-            "byFamily": {f: streams([f], self.datasets) for f in self.families},
-            "byDataset": {g: streams(self.families, [g]) for g in self.datasets},
-            "byFamilyAndDataset": {f: {g: streams([f], [g]) for g in self.datasets} for f in self.families},
+            "total": result(),
+            "byFamily": {f: result("family", f) for f in self.families},
+            "byDataset": {g: result("dataset", g) for g in self.datasets},
+            "byFamilyAndDataset": {f: {g: result("bucket", f, g) for g in self.datasets} for f in self.families},
         }
 
 
@@ -107,15 +177,20 @@ def legacy_rows(directory, entity):
             yield row["key"], attrs, rels
 
 
-def project(definition, read_rows, observe=None):
+def project(definition, read_rows, observe=None, *, scratch=None):
+    with Projection(definition["families"], definition["datasetIndex"], scratch) as projection:
+        def emit(family, game, kind, key, value):
+            projection.emit(family, game, kind, key, value)
+            if observe is not None:
+                observe(family, game, kind, key, value)
+        write_pokemon_rows(definition, read_rows, emit)
+        return projection.metrics()
+
+
+def write_pokemon_rows(definition, read_rows, emit):
     """Apply the same keys, scalars and named edges as the retained capture helper."""
     games = definition["datasetIndex"]
     fields = definition["retainedSchemaV2ScalarFields"]
-    projection = Projection(definition["families"], games)
-    def emit(family, dataset, kind, key, value):
-        projection.emit(family, dataset, kind, key, value)
-        if observe is not None:
-            observe(family, dataset, kind, key, value)
 
     def records(entity):
         expected = set(fields[entity])
@@ -206,15 +281,14 @@ def project(definition, read_rows, observe=None):
         emit("pokedexNumbers", owner[0], "relationships", [owner, "pokemon"], owner)
     if dex:
         raise ValueError("missing referenced Pokédex number records")
-    return projection.metrics()
 
 
-def finding_entries(preflight, validation, definition):
+def finding_entries(preflight, validation, definition, *, inputs=SCOPED_INPUTS, prefixes=("Research/PokedexNumbers/",)):
     """Classify the two observed phases exactly as the immutable baseline does."""
     counts = Counter()
     for phase, item in chain((("preflight", i) for i in preflight), (("database", i) for i in validation)):
         if phase == "preflight":
-            scoped = item["key"] in SCOPED_INPUTS or item["key"].startswith("Research/PokedexNumbers/")
+            scoped = item["key"] in inputs or item["key"].startswith(prefixes)
         else:
             scoped = item["entity"] in definition["retainedSchemaV2ScalarFields"]
         counts[encode(dict(item, phase=phase, scope="projected" if scoped else "outsideProjection"))] += 1

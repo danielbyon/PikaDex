@@ -5,6 +5,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+
+from Scripts.tests.fixtures.reference_database import create_reference_database
 from unittest.mock import patch
 
 from Scripts import catalog_cache
@@ -47,6 +49,9 @@ class FingerprintFixture:
             "Scripts/pokemon_reference_verification.py": "reference verifier",
             "Scripts/pokemon_reference_projection.py": "reference projection",
             "Scripts/pokemon_reference_native.py": "reference rows",
+            "Scripts/move_reference_projection.py": "move and evolution projection",
+            "Scripts/DataPipeline/MoveReferenceBaseline/projection-manifest.json": "{}",
+            "Scripts/DataPipeline/MoveReferenceBaseline/typed-reads.json": "frozen move queries",
             "Scripts/DataPipeline/PokemonReferenceBaseline/projection-manifest.json": "{}",
             "Scripts/DataPipeline/PokemonReferenceBaseline/project.py": "original projection",
             "Scripts/check-generated-pokedex-database.sh": "verify resource",
@@ -162,6 +167,9 @@ class CatalogFingerprintTests(unittest.TestCase):
             "Scripts/check-generated-pokedex-database.sh",
             "Scripts/pokemon_reference_verification.py",
             "Scripts/pokemon_reference_native.py",
+            "Scripts/move_reference_projection.py",
+            "Scripts/DataPipeline/MoveReferenceBaseline/projection-manifest.json",
+            "Scripts/DataPipeline/MoveReferenceBaseline/typed-reads.json",
             "Scripts/pokemon_reference_projection.py",
             "Scripts/DataPipeline/PokemonReferenceBaseline/projection-manifest.json",
             "Scripts/DataPipeline/PokemonReferenceBaseline/project.py",
@@ -789,8 +797,7 @@ class CachePayloadRejectionTests(unittest.TestCase):
         size = self.candidate.stat().st_size
         renamed = self.root / "Pokedex.sqlite"
         with sqlite3.connect(renamed) as db:
-            db.execute("CREATE TABLE catalogMetadata(format TEXT)")
-            db.execute("INSERT INTO catalogMetadata VALUES ('PokemonReference')")
+            create_reference_database(db, "reviewed-input-identity")
         db.close()
         destination = self.root / "native-payload"
         with self.assertRaises(catalog_cache.CacheCandidateRejected):

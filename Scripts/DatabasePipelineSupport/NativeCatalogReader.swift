@@ -2,26 +2,37 @@ import Foundation
 import SQLiteData
 
 public enum NativeCatalogReader {
-    /// Opens an existing reference catalog and checks its version before returning the reader.
-    public static func open(at url: URL) throws -> any DatabaseReader {
+    /// Opens a closed catalog read-only and checks it against the caller's reviewed input identity.
+    public static func open(at url: URL, expectedInputIdentity: String) throws -> any DatabaseReader {
         var configuration = Configuration()
         configuration.readonly = true
-        let queue = try DatabaseQueue(path: url.path, configuration: configuration)
         do {
+            let queue = try DatabaseQueue(path: url.path, configuration: configuration)
             try queue.read { db in
+                let migrator = NativeCatalogSchema.migrator()
+                let migrations = try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid")
+                guard migrations == migrator.migrations else {
+                    throw PipelineError.validation("Unexpected native catalog migrations at \(url.path): \(migrations)")
+                }
                 let metadata = try NativeCatalogMetadata.fetchAll(db)
                 guard metadata.count == 1, let row = metadata.first,
-                      row.format == NativeCatalogSchema.format, row.version == 1,
-                      row.scope == NativeCatalogSchema.scope, !row.inputIdentity.isEmpty,
-                      try NativeCatalogSchema.migrator().appliedIdentifiers(db) == [NativeCatalogSchema.migration] else {
-                    throw PipelineError.validation("Unrecognized native reference catalog: \(url.path)")
+                      row.format == NativeCatalogSchema.format, row.version == NativeCatalogSchema.version,
+                      row.scope == NativeCatalogSchema.scope else {
+                    throw PipelineError.validation("Unexpected native catalog metadata at \(url.path)")
+                }
+                guard !expectedInputIdentity.isEmpty, row.inputIdentity == expectedInputIdentity else {
+                    throw PipelineError.validation("Native catalog input identity mismatch at \(url.path)")
+                }
+                guard try !migrator.hasSchemaChanges(db) else {
+                    throw PipelineError.validation("Native catalog schema differs from its migrations at \(url.path)")
                 }
             }
-        } catch {
-            try? queue.close()
+            return queue
+        } catch let error as PipelineError {
             throw error
+        } catch {
+            throw PipelineError.validation("Cannot open native catalog at \(url.path): \(error)")
         }
-        return queue
     }
 
     /// Renders each distinct stored Double as the schema-v2 Core Data snapshot

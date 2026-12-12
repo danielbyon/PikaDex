@@ -135,15 +135,20 @@ a positive nonzero status from its compiled tool.
 
 ### Native Pokémon reference candidate
 
-The production artifact is still the complete Core Data `Pokedex.sqlite`. The
-SQLiteData candidate covers Pokémon, ordered forms, attributes and stats,
-National and game-specific Pokédex numbers, and abilities with their scoped
-relationships. Qualification of this partial file is pending in
-[#71](https://github.com/danielbyon/PikaDex/issues/71). It has no app or
-extension consumer, installation step or complete-catalog cache entry.
-[#72](https://github.com/danielbyon/PikaDex/issues/72) adds move-related
-families and evolutions. [#73](https://github.com/danielbyon/PikaDex/issues/73)
-owns complete-catalog qualification and coherent two-format publication.
+The app uses the complete Core Data `Pokedex.sqlite`. The separate
+`PokemonReference.sqlite` covers Pokémon, forms, stats, Pokédex numbers,
+abilities, moves, machines, learnsets and evolutions. The native writer builds
+it from reviewed input files. Only the macOS verifier opens it, read-only.
+The app, widget and complete-catalog cache continue to consume the legacy
+format through their existing selection paths.
+
+Learnset machine references retain the source machine on a National copy.
+The entry's move and form belong to National. Breeding fathers are a set of
+species and can be empty on a copied entry. Evolution rows and membership in
+a form's family list are separate. Item-based methods retain the item's game
+and name. [Issue #73](https://github.com/danielbyon/PikaDex/issues/73) owns
+full item and location data, complete relationship validation and publication
+of the two complete catalogs together.
 
 Local and hosted catalog verification both call this command from the checkout.
 `run_root` is the external build root supplied to that run. Its `work` directory
@@ -180,10 +185,33 @@ Git and the evidence upload.
 The full capture of the original loader's records, relationships and findings
 is retained outside the disposable verification workspace. Local and hosted
 runs, including fork pull requests, read the compact baseline from the checkout.
-The verifier checks the projection manifest's pinned digest and its companion
-files before comparing either candidate. It never rebuilds those expectations
-from the candidate. Use the full capture to investigate a difference. Changing
-an expectation requires a reviewed content decision. [Frozen projection manifest](PokemonReferenceBaseline/projection-manifest.json)
+The verifier checks both projection manifests and their artifact digests before
+comparing either candidate. The first manifest covers the original five families.
+The companion adds the move, machine, learnset and evolution rows and the two
+form membership lists. Use the full capture to investigate a difference. Changing
+an expectation requires a reviewed content decision.
+[Five-family manifest](PokemonReferenceBaseline/projection-manifest.json) ·
+[Four-family extension](MoveReferenceBaseline/projection-manifest.json)
+
+To reproduce the companion metrics, use Python 3.11 or later to run
+`MoveReferenceBaseline/derive.py` with
+`--capture` pointing to the original full capture, `--previous` to
+`PokemonReferenceBaseline`, and `--scratch` and `--output` to separate writable
+directories. Compare the resulting metrics, projection definition and finding
+multisets to the committed companion. The ordered query fixture has a separate
+source. `MoveReferenceBaseline/CaptureReads.swift` reads a private copy of the
+original Core Data database with the original PokedexCore framework. The
+candidate's readback uses the SQLiteData reader.
+
+The destination audit checks each captured relationship against a disk-backed
+index of domain keys. It verifies required targets, optional slots and form
+membership, including National entries with a source-game machine. Run it on
+the retained capture to reproduce the separate audit receipt.
+
+```sh
+python3 Scripts/DataPipeline/MoveReferenceBaseline/audit_destinations.py \
+  --capture "$capture" --scratch "$scratch" --receipt "$scratch/destinations.json"
+```
 
 Compare format and schema identity, semantic differences and exact file hashes
 separately. Reconcile finding identities, severities and counts, including a

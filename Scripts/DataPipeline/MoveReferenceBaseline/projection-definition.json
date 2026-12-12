@@ -1,0 +1,161 @@
+{
+  "datasetIndex": {
+    "alphaSapphire": 23,
+    "black": 16,
+    "black2": 18,
+    "blue": 1,
+    "brilliantDiamond": 32,
+    "crystal": 5,
+    "diamond": 11,
+    "emerald": 8,
+    "fireRed": 9,
+    "gold": 3,
+    "heartGold": 14,
+    "leafGreen": 10,
+    "legendsArceus": 34,
+    "letsGoEevee": 29,
+    "letsGoPikachu": 28,
+    "moon": 25,
+    "national": 37,
+    "omegaRuby": 22,
+    "pearl": 12,
+    "platinum": 13,
+    "red": 0,
+    "ruby": 6,
+    "sapphire": 7,
+    "scarlet": 35,
+    "shield": 31,
+    "shiningPearl": 33,
+    "silver": 4,
+    "soulSilver": 15,
+    "sun": 24,
+    "sword": 30,
+    "ultraMoon": 27,
+    "ultraSun": 26,
+    "violet": 36,
+    "white": 17,
+    "white2": 19,
+    "x": 20,
+    "y": 21,
+    "yellow": 2
+  },
+  "encoding": "Unsigned UTF-8 sorted compact JSON lines [family, dataset, schema-v2 domain key, value] with LF. Records carry typed z_ attributes. Relationships carry named destination-key arrays including empty arrays. Form membership has separate learnset and evolution streams.",
+  "entities": {
+    "StoredEvolution": {
+      "attributes": [
+        "z_conditionData",
+        "z_conditionData2",
+        "z_conditionName",
+        "z_conditionName2",
+        "z_familyName",
+        "z_game",
+        "z_methodData",
+        "z_methodName"
+      ],
+      "relationships": [
+        "ability",
+        "item",
+        "move",
+        "pokemon",
+        "z_from",
+        "z_to"
+      ]
+    },
+    "StoredLearnsetEntry": {
+      "attributes": [
+        "z_game",
+        "z_learnsetType",
+        "z_level"
+      ],
+      "relationships": [
+        "z_fathers",
+        "z_form",
+        "z_machine",
+        "z_move"
+      ]
+    },
+    "StoredMachine": {
+      "attributes": [
+        "z_game",
+        "z_number",
+        "z_type"
+      ],
+      "relationships": [
+        "z_move"
+      ]
+    },
+    "StoredMove": {
+      "attributes": [
+        "z_accuracy",
+        "z_bulbapediaURL",
+        "z_canonicalName",
+        "z_category",
+        "z_game",
+        "z_generationIntroduced",
+        "z_index",
+        "z_maxPP",
+        "z_moveDescription",
+        "z_name",
+        "z_pokemonDBURL",
+        "z_power",
+        "z_pp",
+        "z_priority",
+        "z_targetAlly1",
+        "z_targetAlly2",
+        "z_targetDescription",
+        "z_targetEnemy1",
+        "z_targetEnemy2",
+        "z_targetEnemy3",
+        "z_targetSelf",
+        "z_type"
+      ],
+      "relationships": []
+    }
+  },
+  "families": [
+    "moves",
+    "machines",
+    "learnsets",
+    "evolutions"
+  ],
+  "keyComponents": {
+    "StoredEvolution": [
+      "z_game",
+      "z_familyName",
+      "@z_from",
+      "@z_to",
+      "z_methodName",
+      "z_methodData",
+      "z_conditionName",
+      "z_conditionData",
+      "z_conditionName2",
+      "z_conditionData2"
+    ],
+    "StoredLearnsetEntry": [
+      "z_game",
+      "z_learnsetType",
+      "z_level",
+      "@z_form",
+      "@z_move",
+      "@z_machine",
+      "@z_fathers"
+    ],
+    "StoredMachine": [
+      "z_game",
+      "z_type",
+      "z_number"
+    ],
+    "StoredMove": [
+      "z_game",
+      "z_index",
+      "z_name"
+    ],
+    "StoredPokemonForm": [
+      "z_game",
+      "z_index",
+      "z_formIndex",
+      "z_name"
+    ]
+  },
+  "version": 2
+}

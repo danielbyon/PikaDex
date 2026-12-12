@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 import unittest
 
+from Scripts.tests.fixtures.reference_database import create_reference_database
+
 
 SCRIPT = Path(__file__).resolve().parents[1] / "check-generated-pokedex-database.sh"
 RESOURCE_RELATIVE_PATH = Path("Products/PokedexCore.framework/Pokedex.sqlite")
@@ -174,8 +176,7 @@ class GeneratedDatabaseSelectionTests(unittest.TestCase):
 
     def test_renamed_native_catalog_is_rejected_even_when_already_packaged(self):
         with sqlite3.connect(self.source_database) as db:
-            db.execute("CREATE TABLE catalogMetadata(format TEXT)")
-            db.execute("INSERT INTO catalogMetadata VALUES ('PokemonReference')")
+            create_reference_database(db, "reviewed-input-identity")
         db.close()
         native = self.source_database.read_bytes()
         self.resource.parent.mkdir(parents=True)
