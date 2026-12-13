@@ -328,6 +328,18 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             "expected": coexistence_metrics,
             "findings": {},
         }
+        typed_readback = {
+            field: None for field in release_verification.COEXISTENCE_TYPED_READBACK_FIELDS
+        }
+        typed_readback["game"] = "moon"
+        catalog["typedReads"] = typed_readback
+        catalog["typedReadBinding"] = {
+            "legacySHA256": report["legacy"]["sha256"],
+            "nativeSHA256": report["native"]["sha256"],
+            "valuesSHA256": hashlib.sha256(
+                release_verification.reference_json_bytes(typed_readback)
+            ).hexdigest(),
+        }
         for side in ("legacy", "native"):
             catalog[side] = {"projection": coexistence_metrics, "differences": []}
             catalog["findings"][side] = {
@@ -890,6 +902,10 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             self.runner.reference_output.mkdir()
             diagnostics = self.runner.reference_output / "diagnostics"
             diagnostics.mkdir()
+            stages = diagnostics / "stages"
+            stages.mkdir()
+            coexistence_readback = stages / "coexistence-typed-reads.json"
+            coexistence_readback.write_text('{"locations":[]}', encoding="utf-8")
             stage_log = "verify-native-reference.log" if "--native-database" in args else "generate-native-reference.log"
             (diagnostics / stage_log).write_text("typed read failed")
             (self.runner.reference_output / "verification.json").write_text('{"passed":false,"error":"projection mismatch"}')
@@ -925,8 +941,14 @@ class CICatalogVerificationStageTests(unittest.TestCase):
                 stage_log = "verify-native-reference.log" if warm else "generate-native-reference.log"
                 diagnostic = Path("diagnostics") / stage_log
                 self.assertEqual((retained.parent / diagnostic).read_text(), "typed read failed")
+                coexistence_diagnostic = Path("diagnostics/stages/coexistence-typed-reads.json")
+                retained_readback = retained.parent / coexistence_diagnostic
+                self.assertEqual(retained_readback.read_text(), '{"locations":[]}')
+                retained_readback.unlink()
                 (retained.parent / diagnostic).unlink()
                 (self.runner.reference_output / diagnostic).unlink()
+                (self.runner.reference_output / coexistence_diagnostic).unlink()
+                (self.runner.reference_output / coexistence_diagnostic.parent).rmdir()
                 (self.runner.reference_output / diagnostic.parent).rmdir()
                 retained.unlink()
                 (self.runner.reference_output / "verification.json").unlink()

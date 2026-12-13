@@ -74,6 +74,11 @@ private func runReferenceStage(_ arguments: [String]) throws {
             do {
                 let typed = try NativeCatalogQualification.qualify(reader: reader, legacyURL: legacy)
                 try PipelineIO.writeJSON(typed, to: work.appendingPathComponent("typed-reads.json"))
+                let coexistenceTyped = try NativeCatalogQualification.qualifyCoexistence(
+                    reader: reader,
+                    legacyURL: legacy
+                )
+                try PipelineIO.writeJSON(coexistenceTyped, to: work.appendingPathComponent("coexistence-typed-reads.json"))
                 let moves = try MoveReferenceQueries(reader: reader).readback()
                 try PipelineIO.writeJSON(moves, to: work.appendingPathComponent("move-typed-reads.json"))
             } catch {

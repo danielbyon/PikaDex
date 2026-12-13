@@ -4,6 +4,7 @@ import os
 import sqlite3
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -12,6 +13,24 @@ from unittest.mock import patch
 
 from Scripts import catalog_cache
 from Scripts.pokemon_reference_projection import encode as reference_json_bytes
+
+
+class CatalogCacheImportModeTests(unittest.TestCase):
+    def test_direct_script_import_resolves_sibling_projection_module(self):
+        scripts_directory = Path(catalog_cache.__file__).resolve().parent
+        environment = os.environ.copy()
+        environment.pop("PYTHONPATH", None)
+
+        result = subprocess.run(
+            [sys.executable, "-c", "import catalog_cache"],
+            cwd=scripts_directory,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 TOOLCHAIN = {

@@ -29,8 +29,8 @@ if not __package__:
 from Scripts.pokemon_reference_native import SCOPE as REFERENCE_SCOPE, native_schema
 from Scripts.pokemon_reference_projection import encode as reference_json_bytes
 from Scripts.pokemon_reference_verification import (
-    FROZEN_CATALOG_COEXISTENCE_MANIFEST, catalog_scope, coexistence_companion_path, companion_path,
-    load_baseline, load_coexistence_baseline,
+    COEXISTENCE_TYPED_READBACK_FIELDS, FROZEN_CATALOG_COEXISTENCE_MANIFEST, catalog_scope,
+    coexistence_companion_path, companion_path, load_baseline, load_coexistence_baseline,
     load_move_baseline, move_typed_binding, verify_typed_fixture,
 )
 
@@ -2512,7 +2512,9 @@ class VerificationRunner:
                     or side_findings.get("changes") != []):
                 raise GateFailure(f"Incomplete {key} projection or findings in the reference report", 2, "candidate_binding")
         self._require_move_report(result, moves, legacy_hash, artifacts)
-        self._require_coexistence_report(result, coexistence)
+        self._require_coexistence_report(
+            result, coexistence, legacy_hash, artifacts["database"]["sha256"]
+        )
         typed = previous.get("typedReads")
         try:
             verify_typed_fixture(typed, baseline["typedReads"])
@@ -2526,7 +2528,7 @@ class VerificationRunner:
             raise GateFailure("Typed Pokémon reference reads are not bound to the verified catalogs", 2, "candidate_binding")
 
     @staticmethod
-    def _require_coexistence_report(result: dict, baseline: dict) -> None:
+    def _require_coexistence_report(result: dict, baseline: dict, legacy_sha: str, native_sha: str) -> None:
         """Match both six-family pair projections and finding multisets to the frozen companion."""
         section = result.get("catalogCoexistence")
         manifest = baseline["manifest"]
@@ -2566,6 +2568,21 @@ class VerificationRunner:
             ):
                 raise GateFailure(f"Incomplete {side} catalog-coexistence findings", 2, "candidate_binding")
 
+        typed = section.get("typedReads")
+        binding = section.get("typedReadBinding")
+        expected_binding = {
+            "legacySHA256": legacy_sha,
+            "nativeSHA256": native_sha,
+            "valuesSHA256": hashlib.sha256(reference_json_bytes(typed)).hexdigest()
+            if isinstance(typed, dict) else None,
+        }
+        if (
+            not isinstance(typed, dict)
+            or set(typed) != COEXISTENCE_TYPED_READBACK_FIELDS
+            or binding != expected_binding
+        ):
+            raise GateFailure("Coexistence typed readback is not bound to the verified catalogs", 2, "candidate_binding")
+
     def _verify_pokemon_reference(self, log: Path, *, native_database: Path | None = None) -> None:
         """Run offline semantic verification, optionally reusing an exact cached native artifact."""
         if self.work.is_symlink() or os.path.lexists(self.reference_output):
@@ -2592,7 +2609,8 @@ class VerificationRunner:
             for name in (
                 "inspect-legacy-reference.log", "generate-native-reference.log", "verify-native-reference.log",
                 "stages/preflight.json",
-                "stages/validation.json", "stages/typed-reads.json", "stages/typed-error.json",
+                "stages/validation.json", "stages/typed-reads.json", "stages/coexistence-typed-reads.json",
+                "stages/typed-error.json",
                 "stages/legacy-native-differences.jsonl", "stages/move-legacy-native-differences.jsonl",
                 "stages/move-typed-reads.json",
             ):

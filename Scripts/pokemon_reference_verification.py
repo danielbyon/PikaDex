@@ -36,6 +36,11 @@ CATALOG_NAME = "PokemonReference.sqlite"
 # The companion was derived from the same original snapshot and ordered database reads.
 FROZEN_MOVE_MANIFEST = "6ed53534a04fdc8584c98b5069e88aad281b2d1dddcae537a222265083aae322"
 FROZEN_CATALOG_COEXISTENCE_MANIFEST = "ecefc774ec926ed048dd9422679035c94b7530b0a0154b6521b88cc4ed14e813"
+COEXISTENCE_TYPED_READBACK_FIELDS = frozenset({
+    "game", "locations", "mapLocation", "maps", "encounterLocation", "encountersAtLocation",
+    "encountersForPokemonName", "encountersForPokemon", "items", "bagItem", "bagDetails",
+    "bagDetailsForBerryItem", "berryItem", "berryDetails", "berryDetailsForBagItem",
+})
 METRIC_LEVELS = ("total", "byFamily", "byDataset", "byFamilyAndDataset")
 PAIR_FILE_NAME = "CatalogPair.json"
 PAIR_VALIDATION_FILE_NAME = "pair-validation.json"
@@ -392,6 +397,28 @@ def move_typed_binding(typed, legacy_sha, native_sha):
             "valuesSHA256": hashlib.sha256(encode(typed)).hexdigest()}
 
 
+def coexistence_typed_readback_record(work, typed_error, legacy_sha, native_sha):
+    """Read and bind typed rows from the native catalog coexistence checks."""
+    path = Path(work) / "coexistence-typed-reads.json"
+    if not path.exists():
+        if Path(typed_error).exists():
+            return None
+        raise ValueError("native typed qualification omitted coexistence-typed-reads.json")
+    readback = read_json(path)
+    if not isinstance(readback, dict):
+        raise ValueError("coexistence typed readback must be a JSON object")
+    if set(readback) != COEXISTENCE_TYPED_READBACK_FIELDS:
+        raise ValueError("coexistence typed readback has missing or unexpected fields")
+    return {
+        "typedReads": readback,
+        "typedReadBinding": {
+            "legacySHA256": legacy_sha,
+            "nativeSHA256": native_sha,
+            "valuesSHA256": hashlib.sha256(encode(readback)).hexdigest(),
+        },
+    }
+
+
 def catalog_scope():
     """Describe the complete native catalog alongside the current Core Data consumer."""
     return {
@@ -586,6 +613,11 @@ def verify(args, work, report):
     typed_error = work / "typed-error.json"
     if typed_error.exists():
         errors.append(read_json(typed_error)["error"])
+    coexistence_typed = coexistence_typed_readback_record(
+        work, typed_error, identity["sha256"], native["sha256"]
+    )
+    if coexistence_typed is not None:
+        catalog.update(coexistence_typed)
     if (work / "typed-reads.json").exists() or not typed_error.exists():
         typed = read_json(work / "typed-reads.json")
         previous["typedReads"] = typed

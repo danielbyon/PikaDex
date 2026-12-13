@@ -2,11 +2,42 @@ import CryptoKit
 import CoreData
 import Foundation
 import GRDB
+@testable import DatabasePipelineSupport
 import PokedexCore
 import SQLiteData
 import XCTest
 
 final class NativeReaderQualificationTests: XCTestCase {
+    func testOrderedTieGroupsPreserveGroupOrderAndRowFrequency() {
+        struct Row: Hashable {
+            let sortGroup: Int
+            let value: String
+        }
+
+        let first = Row(sortGroup: 0, value: "first")
+        let second = Row(sortGroup: 0, value: "second")
+        let final = Row(sortGroup: 1, value: "final")
+        let legacy = [first, second, first, final]
+
+        XCTAssertTrue(NativeCatalogQualification.orderedTieGroupsMatch(
+            [second, first, first, final], legacy, orderKey: \.sortGroup
+        ))
+        XCTAssertFalse(NativeCatalogQualification.orderedTieGroupsMatch(
+            [first, second, second, final], legacy, orderKey: \.sortGroup
+        ))
+        XCTAssertFalse(NativeCatalogQualification.orderedTieGroupsMatch(
+            [final, first, second, first], legacy, orderKey: \.sortGroup
+        ))
+    }
+
+    func testDanglingPokemonReferenceIsNotEquivalentToNull() throws {
+        let names = [1: "Pikachu"]
+
+        XCTAssertNil(try NativeCatalogQualification.resolvePokemonName(nil, from: names))
+        XCTAssertEqual(try NativeCatalogQualification.resolvePokemonName(1, from: names), "Pikachu")
+        XCTAssertThrowsError(try NativeCatalogQualification.resolvePokemonName(2, from: names))
+    }
+
     func testRepeatedAbilitySlotsReturnOneOrderedFormAndZeroDexNumber() throws {
         let queue = try DatabaseQueue()
         try NativeCatalogSchema.migrator().migrate(queue)

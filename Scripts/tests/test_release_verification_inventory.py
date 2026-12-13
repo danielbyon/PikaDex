@@ -1578,6 +1578,15 @@ class CandidateDatabaseBindingTests(unittest.TestCase):
 
 
 class SuiteConfigurationTests(unittest.TestCase):
+    def test_suite_registry_matches_approved_digest(self):
+        registry_path = Path(__file__).resolve().parents[1] / "release-verification-suites.json"
+        actual_digest = hashlib.sha256(registry_path.read_bytes()).hexdigest()
+
+        self.assertEqual(
+            actual_digest,
+            "4bade543387f12114829996baeae8b87ca179255da2e9f7f93add64c60d87795",
+        )
+
     def test_canonical_registry_requires_every_suite_and_all_target_memberships(self):
         config = verification._load_config()
         suites = config["suites"]
@@ -1651,19 +1660,65 @@ class CoexistenceReportTests(unittest.TestCase):
                 "findings": {"legacy": findings, "native": findings},
             }
         }
+        self.legacy_sha = "a" * 64
+        self.native_sha = "b" * 64
+        typed_reads = {
+            field: None for field in verification.COEXISTENCE_TYPED_READBACK_FIELDS
+        }
+        typed_reads["game"] = "moon"
+        self.report["catalogCoexistence"].update(
+            typedReads=typed_reads,
+            typedReadBinding={
+                "legacySHA256": self.legacy_sha,
+                "nativeSHA256": self.native_sha,
+                "valuesSHA256": hashlib.sha256(verification.reference_json_bytes(typed_reads)).hexdigest(),
+            },
+        )
 
     def test_both_coexistence_sides_must_match_frozen_rows_relationships_and_findings(self):
-        verification.VerificationRunner._require_coexistence_report(self.report, self.coexistence)
+        verification.VerificationRunner._require_coexistence_report(
+            self.report, self.coexistence, self.legacy_sha, self.native_sha
+        )
 
         mutated = json.loads(json.dumps(self.report))
         mutated["catalogCoexistence"]["native"]["projection"]["total"]["records"]["count"] += 1
         with self.assertRaisesRegex(verification.GateFailure, "projection"):
-            verification.VerificationRunner._require_coexistence_report(mutated, self.coexistence)
+            verification.VerificationRunner._require_coexistence_report(
+                mutated, self.coexistence, self.legacy_sha, self.native_sha
+            )
 
         mutated = json.loads(json.dumps(self.report))
         mutated["catalogCoexistence"]["findings"]["legacy"]["observedEntries"].pop()
         with self.assertRaisesRegex(verification.GateFailure, "findings"):
-            verification.VerificationRunner._require_coexistence_report(mutated, self.coexistence)
+            verification.VerificationRunner._require_coexistence_report(
+                mutated, self.coexistence, self.legacy_sha, self.native_sha
+            )
+
+    def test_coexistence_typed_readback_rejects_unbound_values(self):
+        mutated = json.loads(json.dumps(self.report))
+        mutated["catalogCoexistence"]["typedReads"]["representative"] = "changed"
+
+        with self.assertRaisesRegex(verification.GateFailure, "typed"):
+            verification.VerificationRunner._require_coexistence_report(
+                mutated, self.coexistence, self.legacy_sha, self.native_sha
+            )
+
+        mutated = json.loads(json.dumps(self.report))
+        mutated["catalogCoexistence"]["typedReadBinding"]["nativeSHA256"] = "c" * 64
+        with self.assertRaisesRegex(verification.GateFailure, "typed"):
+            verification.VerificationRunner._require_coexistence_report(
+                mutated, self.coexistence, self.legacy_sha, self.native_sha
+            )
+
+        mutated = json.loads(json.dumps(self.report))
+        mutated["catalogCoexistence"]["typedReads"].pop("bagDetailsForBerryItem")
+        mutated["catalogCoexistence"]["typedReadBinding"]["valuesSHA256"] = hashlib.sha256(
+            verification.reference_json_bytes(mutated["catalogCoexistence"]["typedReads"])
+        ).hexdigest()
+        with self.assertRaisesRegex(verification.GateFailure, "typed"):
+            verification.VerificationRunner._require_coexistence_report(
+                mutated, self.coexistence, self.legacy_sha, self.native_sha
+            )
 
 
 class ArtifactScopeTests(unittest.TestCase):

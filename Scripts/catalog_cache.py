@@ -14,7 +14,10 @@ import stat
 import subprocess
 from typing import Mapping
 
-from Scripts.pokemon_reference_projection import encode as reference_json_bytes
+if __package__:
+    from .pokemon_reference_projection import encode as reference_json_bytes
+else:
+    from pokemon_reference_projection import encode as reference_json_bytes
 
 
 FINGERPRINT_PREFIX = "pikadex-catalog-v1-"

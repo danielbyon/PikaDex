@@ -27,17 +27,22 @@ from Scripts.pokemon_reference_projection import (
     Projection, encode, finding_changes, project, project_catalog_coexistence, typed_scalar,
 )
 from Scripts.pokemon_reference_verification import (
-    CATALOG_NAME, PAIR_FILE_NAME, PAIR_VALIDATION_FILE_NAME, catalog_coexistence_scope,
+    CATALOG_NAME, COEXISTENCE_TYPED_READBACK_FIELDS, PAIR_FILE_NAME, PAIR_VALIDATION_FILE_NAME,
+    catalog_coexistence_scope,
     catalog_pair_manifest, companion_path,
     compare_metrics, coexistence_companion_path, legacy_generation_id, load_baseline,
     load_coexistence_baseline, load_move_baseline, main, move_metrics, pair_validation_inputs,
     pair_validation_record, reconcile, record_differences, safe_output, stream_differences,
-    verify_typed_fixture,
+    coexistence_typed_readback_record, verify_typed_fixture,
 )
 
 BASELINE = Path(__file__).resolve().parents[1] / "DataPipeline/PokemonReferenceBaseline/projection-manifest.json"
 COEXISTENCE_BASELINE = Path(__file__).resolve().parents[1] / "DataPipeline/CatalogCoexistenceBaseline/projection-manifest.json"
 FIXTURE_GENERATION_ID = "fixture-generation"
+
+
+def make_coexistence_readback_fixture():
+    return {field: None for field in COEXISTENCE_TYPED_READBACK_FIELDS}
 
 
 def write_legacy_fixture(path, generation_id="legacy-store-generation"):
@@ -233,6 +238,41 @@ class PokemonReferenceVerificationTests(unittest.TestCase):
                 self.assertNotEqual(digest, hashlib.sha256(encode(expected)).hexdigest())
                 with self.assertRaisesRegex(ValueError, path[0]):
                     verify_typed_fixture(values, expected)
+
+    def test_coexistence_typed_readback_binding_requires_success_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            typed_error = work / "typed-error.json"
+            readback_path = work / "coexistence-typed-reads.json"
+            readback = make_coexistence_readback_fixture()
+            readback.update(locations=[{"name": "Pallet Town"}], items=[{"name": "Potion"}])
+            readback_path.write_bytes(encode(readback))
+
+            record = coexistence_typed_readback_record(work, typed_error, "legacy-sha", "native-sha")
+            self.assertEqual(record["typedReads"], readback)
+            self.assertEqual(
+                record["typedReadBinding"],
+                {
+                    "legacySHA256": "legacy-sha",
+                    "nativeSHA256": "native-sha",
+                    "valuesSHA256": hashlib.sha256(encode(readback)).hexdigest(),
+                },
+            )
+
+            incomplete = dict(readback)
+            incomplete.pop("bagDetailsForBerryItem")
+            readback_path.write_bytes(encode(incomplete))
+            with self.assertRaisesRegex(ValueError, "missing or unexpected fields"):
+                coexistence_typed_readback_record(work, typed_error, "legacy-sha", "native-sha")
+
+            readback_path.unlink()
+            with self.assertRaisesRegex(ValueError, "coexistence-typed-reads.json"):
+                coexistence_typed_readback_record(work, typed_error, "legacy-sha", "native-sha")
+
+            typed_error.write_bytes(encode({"error": "typed query failed"}))
+            self.assertIsNone(
+                coexistence_typed_readback_record(work, typed_error, "legacy-sha", "native-sha")
+            )
 
     def test_compact_typed_fixture_substitution_fails_before_comparison(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -834,6 +874,9 @@ class MoveProjectionTests(unittest.TestCase):
                     (stage_root / "decimal-strings.json").write_bytes(b"{}")
                     (stage_root / "typed-reads.json").write_bytes(encode(self.baseline["typedReads"]))
                     (stage_root / "move-typed-reads.json").write_bytes(encode(self.moves["typedReads"]))
+                    (stage_root / "coexistence-typed-reads.json").write_bytes(
+                        encode(make_coexistence_readback_fixture())
+                    )
 
             original_metrics = {
                 key: self.baseline["manifest"][key]
@@ -864,6 +907,8 @@ class MoveProjectionTests(unittest.TestCase):
             flags = ["--repository-root", str(root / "repo"), "--crawlers-root", str(root / "crawlers"),
                      "--legacy-database", str(source), "--baseline-manifest", str(BASELINE),
                      "--output-dir", str(output), "--tool", str(root / "tool")]
+            coexistence_typed_reads = make_coexistence_readback_fixture()
+            coexistence_typed_reads.update(locations=[{"name": "Pallet Town"}], items=[{"name": "Potion"}])
 
             def stages(tool, stage, args, directory):
                 work = directory / "stages"
@@ -888,6 +933,7 @@ class MoveProjectionTests(unittest.TestCase):
                     (work / "decimal-strings.json").write_bytes(b"{}")
                     (work / "typed-reads.json").write_bytes(encode(self.baseline["typedReads"]))
                     (work / "move-typed-reads.json").write_bytes(encode(self.moves["typedReads"]))
+                    (work / "coexistence-typed-reads.json").write_bytes(encode(coexistence_typed_reads))
 
             original_metrics = {k: self.baseline["manifest"][k] for k in ("total", "byFamily", "byDataset", "byFamilyAndDataset")}
             with (patch("Scripts.pokemon_reference_verification.check_reviewed_inputs"),
@@ -899,6 +945,16 @@ class MoveProjectionTests(unittest.TestCase):
             self.assertEqual(result["projectionVersion"], 1)
             self.assertEqual(result["originalProjection"]["projectionVersion"], 1)
             self.assertEqual(result["nativeArtifactClassification"], "completeReadOnlyCoexistence")
+            coexistence = result["catalogCoexistence"]
+            self.assertEqual(coexistence["typedReads"], coexistence_typed_reads)
+            self.assertEqual(
+                coexistence["typedReadBinding"],
+                {
+                    "legacySHA256": result["legacy"]["sha256"],
+                    "nativeSHA256": result["native"]["sha256"],
+                    "valuesSHA256": hashlib.sha256(encode(coexistence_typed_reads)).hexdigest(),
+                },
+            )
             expanded = result["moveReference"]
             for side in ("legacy", "native"):
                 self.assertEqual(expanded[side]["projection"]["total"]["records"]["count"], 0)
