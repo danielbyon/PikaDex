@@ -1128,6 +1128,24 @@ class MacSuiteIsolationTests(unittest.TestCase):
 
 
 class FailureClassificationTests(unittest.TestCase):
+    def test_invalid_suite_registry_uses_no_hardcoded_suite_inventory(self):
+        with patch.object(
+            verification,
+            "_load_config",
+            side_effect=verification.VerificationError("invalid canonical suite registry"),
+        ):
+            runner = verification.VerificationRunner()
+
+        self.assertEqual(runner.configuration_error, "invalid canonical suite registry")
+        self.assertEqual(runner.configuration, {"requiredSuites": [], "suites": []})
+        self.assertIn("preflight", runner.gate_names)
+        self.assertFalse(any(name.startswith("execute_") for name in runner.gate_names))
+
+        with patch.object(runner, "_validate_root"):
+            with self.assertRaises(verification.GateFailure) as failure:
+                runner._preflight(Path("/private/tmp/unused-release-verification.log"))
+        self.assertEqual(failure.exception.failure_kind, "suite_configuration")
+
     def test_initialization_failure_does_not_write_through_an_unowned_evidence_root(self):
         with tempfile.TemporaryDirectory(prefix="pokedex-release-unowned-root-") as directory:
             root = Path(directory) / "verification"

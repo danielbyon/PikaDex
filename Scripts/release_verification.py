@@ -1097,7 +1097,7 @@ class VerificationRunner:
             self.configuration = _load_config()
         except VerificationError as error:
             self.configuration_error = str(error)
-            self.configuration = {"requiredSuites": sorted(MANDATORY_SUITE_NAMES), "suites": []}
+            self.configuration = {"requiredSuites": [], "suites": []}
         self.suite_records: dict[str, dict] = {}
         self.source_database_snapshot: dict | None = None
         self.initial_lock_sha = ""
