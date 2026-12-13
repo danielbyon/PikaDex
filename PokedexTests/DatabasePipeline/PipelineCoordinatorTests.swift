@@ -32,6 +32,16 @@ final class PipelineCoordinatorTests: XCTestCase {
         }
     }
 
+    private struct QualifiedCatalogPairFixture {
+        let legacy: URL
+        let native: URL
+        let descriptor: URL
+        let pairValidation: URL
+        let verificationReport: URL
+        let generationID: String
+        let inputIdentity: String
+    }
+
     private var fixtureRoot: URL!
     private var root: URL!
     private var crawlersRoot: URL!
@@ -227,6 +237,46 @@ final class PipelineCoordinatorTests: XCTestCase {
             to: outputDirectory.appendingPathComponent("pair-validation.json"),
             options: .atomic
         )
+    }
+
+    private func makeQualifiedPairFixture(named name: String) throws -> QualifiedCatalogPairFixture {
+        let directory = root.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let legacy = directory.appendingPathComponent("Pokedex.sqlite")
+        try Self.createCatalogStore(at: legacy)
+        try makePairVerificationOutput(legacyDatabase: legacy, outputDirectory: directory)
+        let descriptor = directory.appendingPathComponent("CatalogPair.json")
+        let manifest = try JSONDecoder().decode(CatalogPairManifest.self, from: Data(contentsOf: descriptor))
+        return QualifiedCatalogPairFixture(
+            legacy: legacy,
+            native: directory.appendingPathComponent("PokemonReference.sqlite"),
+            descriptor: descriptor,
+            pairValidation: directory.appendingPathComponent("pair-validation.json"),
+            verificationReport: directory.appendingPathComponent("verification.json"),
+            generationID: manifest.generationID,
+            inputIdentity: manifest.inputIdentity
+        )
+    }
+
+    private func install(pair: QualifiedCatalogPairFixture, into resourceDirectory: URL) throws {
+        _ = try DatabaseInstaller.installPair(
+            candidate: pair.legacy,
+            nativeCandidate: pair.native,
+            pairDescriptor: pair.descriptor,
+            pairValidation: pair.pairValidation,
+            verificationReport: pair.verificationReport,
+            resourceDirectory: resourceDirectory
+        )
+    }
+
+    private static func packagedPairBytes(at directory: URL) throws -> [String: Data] {
+        try Dictionary(uniqueKeysWithValues: ["Pokedex.sqlite", "PokemonReference.sqlite", "CatalogPair.json"].map { name in
+            (name, try Data(contentsOf: directory.appendingPathComponent(name)))
+        })
+    }
+
+    private static func pairGenerationID(at descriptor: URL) throws -> String {
+        try JSONDecoder().decode(CatalogPairManifest.self, from: Data(contentsOf: descriptor)).generationID
     }
 
     private static func legacyStoreUUID(at database: URL) throws -> String {
@@ -808,6 +858,61 @@ final class PipelineCoordinatorTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: database), originalDatabase)
         XCTAssertEqual(try Data(contentsOf: wal), originalWAL)
         XCTAssertEqual(try Data(contentsOf: shm), originalSHM)
+    }
+
+    func testPairInstallerRejectsCrossedValidPairsAndRollsBackInterruption() throws {
+        let first = try makeQualifiedPairFixture(named: "first-pair")
+        let second = try makeQualifiedPairFixture(named: "second-pair")
+        XCTAssertEqual(first.inputIdentity, second.inputIdentity)
+        XCTAssertNotEqual(first.generationID, second.generationID)
+
+        for pair in [first, second] {
+            let reader = try NativeCatalogReader.openPair(
+                legacyURL: pair.legacy,
+                nativeURL: pair.native,
+                descriptorURL: pair.descriptor
+            )
+            try reader.close()
+        }
+
+        let resourceDirectory = root.appendingPathComponent("Modules/PokedexCore/Resources/Database")
+        try install(pair: first, into: resourceDirectory)
+        try install(pair: second, into: resourceDirectory)
+        let secondArtifacts = try Self.packagedPairBytes(at: resourceDirectory)
+        XCTAssertEqual(
+            try Self.pairGenerationID(at: resourceDirectory.appendingPathComponent("CatalogPair.json")),
+            second.generationID
+        )
+
+        XCTAssertThrowsError(try DatabaseInstaller.installPair(
+            candidate: first.legacy,
+            nativeCandidate: second.native,
+            pairDescriptor: second.descriptor,
+            pairValidation: second.pairValidation,
+            verificationReport: second.verificationReport,
+            resourceDirectory: resourceDirectory
+        ))
+        XCTAssertEqual(try Self.packagedPairBytes(at: resourceDirectory), secondArtifacts)
+
+        var reachedInterruption = false
+        XCTAssertThrowsError(try DatabaseInstaller.installPair(
+            candidate: first.legacy,
+            nativeCandidate: first.native,
+            pairDescriptor: first.descriptor,
+            pairValidation: first.pairValidation,
+            verificationReport: first.verificationReport,
+            resourceDirectory: resourceDirectory,
+            afterExchange: { _ in
+                reachedInterruption = true
+                throw PipelineError.generation("controlled pair-promotion interruption")
+            }
+        ))
+        XCTAssertTrue(reachedInterruption)
+        XCTAssertEqual(try Self.packagedPairBytes(at: resourceDirectory), secondArtifacts)
+        XCTAssertEqual(
+            try Self.pairGenerationID(at: resourceDirectory.appendingPathComponent("CatalogPair.json")),
+            second.generationID
+        )
     }
 
     func testAcquisitionRequiresNetworkAndIndividualVerification() throws {

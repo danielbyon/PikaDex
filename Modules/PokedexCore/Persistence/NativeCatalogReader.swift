@@ -53,7 +53,7 @@ public enum NativeCatalogReader {
                 let migrator = NativeCatalogSchema.migrator()
                 let migrations = try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid")
                 guard migrations == migrator.migrations else {
-                    throw NativeCatalogError.validation("Unexpected native catalog migration history at \(url.path)")
+                    throw NativeCatalogError.validation("Unexpected native catalog migration history")
                 }
                 guard try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM catalogMetadata") == 1,
                       let format = try String.fetchOne(db, sql: "SELECT format FROM catalogMetadata"),
@@ -61,31 +61,37 @@ public enum NativeCatalogReader {
                       let scope = try String.fetchOne(db, sql: "SELECT scope FROM catalogMetadata"),
                       let inputIdentity = try String.fetchOne(db, sql: "SELECT inputIdentity FROM catalogMetadata"),
                       let generationID = try String.fetchOne(db, sql: "SELECT generationID FROM catalogMetadata") else {
-                    throw NativeCatalogError.validation("Unexpected native catalog metadata at \(url.path)")
+                    throw NativeCatalogError.validation("Unexpected native catalog metadata")
                 }
                 guard format == NativeCatalogSchema.format, version == NativeCatalogSchema.version,
                       scope == NativeCatalogSchema.scope, !generationID.isEmpty else {
-                    throw NativeCatalogError.validation("Unexpected native catalog metadata at \(url.path)")
+                    throw NativeCatalogError.validation("Unexpected native catalog metadata")
                 }
                 guard !expectedInputIdentity.isEmpty, inputIdentity == expectedInputIdentity else {
-                    throw NativeCatalogError.validation("Native catalog input identity mismatch at \(url.path)")
+                    throw NativeCatalogError.inputIdentityMismatch(
+                        expected: expectedInputIdentity,
+                        observed: inputIdentity
+                    )
                 }
                 if let expectedGenerationID,
                    expectedGenerationID.isEmpty || generationID != expectedGenerationID {
-                    throw NativeCatalogError.validation("Native catalog generation identity mismatch at \(url.path)")
+                    throw NativeCatalogError.generationIdentityMismatch(
+                        expected: expectedGenerationID,
+                        observed: generationID
+                    )
                 }
                 guard try !migrator.hasSchemaChanges(db) else {
-                    throw NativeCatalogError.validation("Native catalog schema differs from its migrations at \(url.path)")
+                    throw NativeCatalogError.validation("Native catalog schema differs from its migrations")
                 }
                 guard try Bool.fetchOne(db, sql: "SELECT NOT EXISTS (SELECT 1 FROM pragma_foreign_key_check)") == true else {
-                    throw NativeCatalogError.validation("Native catalog contains a foreign-key violation at \(url.path)")
+                    throw NativeCatalogError.validation("Native catalog contains a foreign-key violation")
                 }
             }
             return queue
         } catch let error as NativeCatalogError {
             throw error
         } catch {
-            throw NativeCatalogError.validation("Cannot open native catalog at \(url.path): \(error)")
+            throw NativeCatalogError.openFailed(underlying: error)
         }
     }
 
@@ -111,7 +117,7 @@ public enum NativeCatalogReader {
         } catch let error as NativeCatalogError {
             throw error
         } catch {
-            throw NativeCatalogError.validation("Cannot open catalog pair at \(directory.path): \(error)")
+            throw NativeCatalogError.openFailed(underlying: error)
         }
     }
 
@@ -202,7 +208,7 @@ public enum NativeCatalogReader {
         } catch let error as NativeCatalogError {
             throw error
         } catch {
-            throw NativeCatalogError.validation("Cannot open catalog pair: \(error)")
+            throw NativeCatalogError.openFailed(underlying: error)
         }
     }
 

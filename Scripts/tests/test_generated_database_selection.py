@@ -165,6 +165,7 @@ class GeneratedDatabaseSelectionTests(unittest.TestCase):
         skip_check=False,
         expected_legacy_hash=None,
         expected_descriptor_hash=None,
+        path_overrides=None,
         unset=(),
     ):
         environment = os.environ.copy()
@@ -192,6 +193,7 @@ class GeneratedDatabaseSelectionTests(unittest.TestCase):
                 "descriptor_path": str(pair["descriptor"]),
                 "descriptor_sha256": expected_descriptor_hash or pair["descriptor_sha256"],
             }
+            values.update(path_overrides or {})
             environment.update({PAIR_ENVIRONMENT[key]: value for key, value in values.items()})
         for key in unset:
             environment.pop(PAIR_ENVIRONMENT[key], None)
@@ -262,9 +264,61 @@ class GeneratedDatabaseSelectionTests(unittest.TestCase):
 
         for key in PAIR_ENVIRONMENT:
             with self.subTest(missing=key):
+                self.seed_packaged_pair()
                 result = self.run_copy_phase(pair, unset=(key,))
                 self.assertNotEqual(result.returncode, 0)
                 self.assert_no_packaged_pair()
+
+    def test_relative_explicit_path_rejects_and_clears_previous_packaged_pair(self):
+        candidate = self.root / "candidate/Pokedex.sqlite"
+        self.make_legacy_store(candidate)
+        pair = self.make_pair(candidate, self.root / "candidate/pair")
+        self.seed_packaged_pair()
+
+        result = self.run_copy_phase(pair, path_overrides={"legacy_path": "candidate/Pokedex.sqlite"})
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assert_no_packaged_pair()
+
+    def test_two_valid_same_input_pairs_reject_cross_generation_selection(self):
+        first_legacy = self.root / "first/Pokedex.sqlite"
+        second_legacy = self.root / "second/Pokedex.sqlite"
+        self.make_legacy_store(first_legacy)
+        self.make_legacy_store(second_legacy)
+        first = self.make_pair(first_legacy, self.root / "first/pair")
+        second = self.make_pair(second_legacy, self.root / "second/pair")
+
+        self.assertEqual(first["input_identity"], second["input_identity"])
+        self.assertNotEqual(first["generation_id"], second["generation_id"])
+        for pair in (first, second):
+            selected = self.run_copy_phase(pair)
+            self.assertEqual(selected.returncode, 0, selected.stderr)
+            self.assert_packaged_pair_matches(pair)
+
+        mixed = dict(first)
+        mixed["native"] = second["native"]
+        mixed["native_sha256"] = second["native_sha256"]
+        self.seed_packaged_pair()
+
+        result = self.run_copy_phase(mixed)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assert_no_packaged_pair()
+
+    def test_copy_failure_after_legacy_install_clears_pair_ready_marker(self):
+        candidate = self.root / "candidate/Pokedex.sqlite"
+        self.make_legacy_store(candidate)
+        pair = self.make_pair(candidate, self.root / "candidate/pair")
+        self.seed_packaged_pair()
+        self.resource_paths["PokemonReference.sqlite"].unlink()
+        self.resource_paths["PokemonReference.sqlite"].mkdir()
+
+        result = self.run_copy_phase(pair)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.resource_paths["CatalogPair.json"].exists())
+        self.assertFalse(self.resource_paths["Pokedex.sqlite"].exists())
+        self.assertTrue(self.resource_paths["PokemonReference.sqlite"].is_dir())
 
     def test_mixed_generation_descriptor_is_rejected(self):
         candidate = self.root / "candidate/Pokedex.sqlite"
@@ -319,14 +373,14 @@ class GeneratedDatabaseSelectionTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assert_no_packaged_pair()
 
-    def test_symlinked_product_resource_directory_is_rejected_without_following_it(self):
+    def test_symlinked_product_resource_directory_is_removed_without_following_it(self):
         candidate = self.root / "candidate/Pokedex.sqlite"
         self.make_legacy_store(candidate)
         pair = self.make_pair(candidate, self.root / "candidate/pair")
         self.resources.parent.mkdir(parents=True)
         redirected = self.root / "redirected-resources"
         redirected.mkdir()
-        sentinel = redirected / "Pokedex.sqlite"
+        sentinel = redirected / "CatalogPair.json"
         sentinel.write_bytes(b"must not be removed through a symlink")
         self.resources.symlink_to(redirected, target_is_directory=True)
 
@@ -335,6 +389,30 @@ class GeneratedDatabaseSelectionTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("unsafe catalog resource directory", result.stderr)
         self.assertEqual(sentinel.read_bytes(), b"must not be removed through a symlink")
+        self.assertFalse(os.path.lexists(self.resources))
+
+    def test_symlinked_build_root_invalidates_stale_packaged_pair(self):
+        candidate = self.root / "candidate/Pokedex.sqlite"
+        self.make_legacy_store(candidate)
+        pair = self.make_pair(candidate, self.root / "candidate/pair")
+
+        physical_build_directory = self.root / "physical-build"
+        self.target_build_directory = physical_build_directory
+        self.resources = physical_build_directory / RESOURCE_DIRECTORY
+        self.resource_paths = {name: self.resources / name for name in RESOURCE_NAMES}
+        self.seed_packaged_pair()
+
+        linked_build_directory = self.root / "linked-build"
+        linked_build_directory.symlink_to(physical_build_directory, target_is_directory=True)
+        self.target_build_directory = linked_build_directory
+        self.resources = linked_build_directory / RESOURCE_DIRECTORY
+        self.resource_paths = {name: self.resources / name for name in RESOURCE_NAMES}
+
+        result = self.run_copy_phase(pair, path_overrides={"legacy_path": "relative/Pokedex.sqlite"})
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(linked_build_directory.is_symlink())
+        self.assert_no_packaged_pair()
 
     def test_descriptor_rejects_artifact_byte_size_drift(self):
         candidate = self.root / "candidate/Pokedex.sqlite"

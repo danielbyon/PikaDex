@@ -1,3 +1,4 @@
+import Foundation
 import SQLiteData
 
 /// Schema for the standalone, read-only Pokémon reference catalog.
@@ -380,14 +381,29 @@ public enum NativeCatalogSchema {
     }
 }
 
-public enum NativeCatalogError: Error, LocalizedError, Equatable {
+public enum NativeCatalogError: Error, LocalizedError {
     case validation(String)
+    case inputIdentityMismatch(expected: String, observed: String)
+    case generationIdentityMismatch(expected: String, observed: String)
+    case openFailed(underlying: any Error)
+
+    public var underlyingError: (any Error)? {
+        guard case let .openFailed(underlying) = self else { return nil }
+        return underlying
+    }
 
     public var errorDescription: String? {
         switch self {
         case .validation(let message): message
+        case .inputIdentityMismatch:
+            "Native catalog input identity mismatch."
+        case .generationIdentityMismatch:
+            "Native catalog generation identity mismatch."
+        case .openFailed:
+            "Cannot open native catalog."
         }
     }
+
 }
 
 @Table("catalogMetadata")

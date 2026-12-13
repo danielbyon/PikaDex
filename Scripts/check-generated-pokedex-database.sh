@@ -38,9 +38,81 @@ except (OSError, ValueError) as error:
 PY
 }
 
+remove_resource_pair() {
+    /usr/bin/env python3 -I -B - "${TARGET_BUILD_DIR}" "${UNLOCALIZED_RESOURCES_FOLDER_PATH}" <<'PY'
+import os
+import stat
+import sys
+from pathlib import Path, PurePosixPath
+
+try:
+    # Resolve the root as the resource path check does before opening it without following child links.
+    build_root = Path(sys.argv[1]).resolve(strict=True)
+    relative = PurePosixPath(sys.argv[2])
+    if relative.is_absolute() or not relative.parts or ".." in relative.parts:
+        raise ValueError("resource path escapes the product build directory")
+
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        current = os.open(build_root, directory_flags)
+    except FileNotFoundError:
+        raise StopIteration
+    try:
+        for component in relative.parts:
+            try:
+                child = os.open(component, directory_flags, dir_fd=current)
+            except FileNotFoundError:
+                raise StopIteration
+            except OSError:
+                information = os.stat(component, dir_fd=current, follow_symlinks=False)
+                if stat.S_ISLNK(information.st_mode):
+                    os.unlink(component, dir_fd=current)
+                    raise StopIteration
+                raise
+            os.close(current)
+            current = child
+
+        for name in (
+            "CatalogPair.json",
+            "Pokedex.sqlite",
+            "PokemonReference.sqlite",
+            "Pokedex.sqlite-wal",
+            "Pokedex.sqlite-shm",
+            "Pokedex.sqlite-journal",
+            "PokemonReference.sqlite-wal",
+            "PokemonReference.sqlite-shm",
+            "PokemonReference.sqlite-journal",
+        ):
+            try:
+                information = os.stat(name, dir_fd=current, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            if stat.S_ISDIR(information.st_mode):
+                raise IsADirectoryError(name)
+            os.unlink(name, dir_fd=current)
+    finally:
+        os.close(current)
+except StopIteration:
+    pass
+except (OSError, ValueError) as error:
+    print(f"error: could not safely invalidate catalog resources: {error}", file=sys.stderr)
+    raise SystemExit(1)
+PY
+}
+
+fail_build_phase() {
+    exit_status="$1"
+    shift
+    if ! remove_resource_pair; then
+        echo "error: could not invalidate the previously packaged catalog pair." >&2
+        exit 1
+    fi
+    echo "error: $*" >&2
+    exit "${exit_status}"
+}
+
 if ! resource_directory_is_safe; then
-    echo "error: refusing to select catalog resources through an unsafe product path." >&2
-    exit 2
+    fail_build_phase 2 "refusing to select catalog resources through an unsafe product path."
 fi
 
 if [ "${PIKADEX_GENERATED_DATABASE_PATH+x}" = x ] || \
@@ -50,7 +122,7 @@ if [ "${PIKADEX_GENERATED_DATABASE_PATH+x}" = x ] || \
    [ "${PIKADEX_NATIVE_DATABASE_SHA256+x}" = x ] || \
    [ "${PIKADEX_CATALOG_PAIR_DESCRIPTOR_SHA256+x}" = x ]; then
     EXPLICIT_PAIR=YES
-    LEGACY_DATABASE="${PIKADEX_GENERATED_DATABASE_PATH}"
+    LEGACY_DATABASE="${PIKADEX_GENERATED_DATABASE_PATH:-}"
     NATIVE_DATABASE="${PIKADEX_NATIVE_DATABASE_PATH:-}"
     PAIR_DESCRIPTOR="${PIKADEX_CATALOG_PAIR_DESCRIPTOR_PATH:-}"
     EXPECTED_LEGACY_SHA256="${PIKADEX_GENERATED_DATABASE_SHA256:-}"
@@ -59,16 +131,14 @@ if [ "${PIKADEX_GENERATED_DATABASE_PATH+x}" = x ] || \
     for value in "${LEGACY_DATABASE}" "${NATIVE_DATABASE}" "${PAIR_DESCRIPTOR}" \
         "${EXPECTED_LEGACY_SHA256}" "${EXPECTED_NATIVE_SHA256}" "${EXPECTED_PAIR_SHA256}"; do
         if [ -z "${value}" ]; then
-            echo "error: An explicit catalog build requires both databases, the pair descriptor, and their verified hashes." >&2
-            exit 2
+            fail_build_phase 2 "an explicit catalog build requires both databases, the pair descriptor, and their verified hashes."
         fi
     done
     for path in "${LEGACY_DATABASE}" "${NATIVE_DATABASE}" "${PAIR_DESCRIPTOR}"; do
         case "${path}" in
             /*) ;;
             *)
-                echo "error: Explicit catalog paths must be absolute." >&2
-                exit 2
+                fail_build_phase 2 "explicit catalog paths must be absolute."
                 ;;
         esac
     done
@@ -80,27 +150,6 @@ else
     EXPECTED_NATIVE_SHA256="${PIKADEX_NATIVE_DATABASE_SHA256:-}"
     EXPECTED_PAIR_SHA256="${PIKADEX_CATALOG_PAIR_DESCRIPTOR_SHA256:-}"
 fi
-
-remove_resource_pair() {
-    resource_directory_is_safe || return 1
-    for path in "${LEGACY_RESOURCE}" "${NATIVE_RESOURCE}" "${PAIR_RESOURCE}" \
-        "${LEGACY_RESOURCE}-wal" "${LEGACY_RESOURCE}-shm" "${LEGACY_RESOURCE}-journal" \
-        "${NATIVE_RESOURCE}-wal" "${NATIVE_RESOURCE}-shm" "${NATIVE_RESOURCE}-journal"; do
-        if [ -f "${path}" ] || [ -L "${path}" ]; then
-            /bin/rm -f "${path}" || true
-        fi
-    done
-}
-
-fail_build_phase() {
-    exit_status="$1"
-    shift
-    if resource_directory_is_safe; then
-        remove_resource_pair || true
-    fi
-    echo "error: $*" >&2
-    exit "${exit_status}"
-}
 
 require_standalone_file() {
     file="$1"
@@ -267,7 +316,7 @@ PY
 
 if [ "${EXPLICIT_PAIR}" != YES ] && [ ! -f "${LEGACY_DATABASE}" ] && \
    [ "${PIKADEX_SKIP_GENERATED_DATABASE_CHECK:-NO}" = "YES" ]; then
-    remove_resource_pair
+    remove_resource_pair || fail_build_phase 1 "could not remove previous catalog resources."
     exit 0
 fi
 

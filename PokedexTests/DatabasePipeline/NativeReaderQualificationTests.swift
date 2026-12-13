@@ -3,7 +3,7 @@ import CoreData
 import Foundation
 import GRDB
 @testable import DatabasePipelineSupport
-import PokedexCore
+@testable import PokedexCore
 import SQLiteData
 import XCTest
 
@@ -240,7 +240,10 @@ final class NativeReaderQualificationTests: XCTestCase {
             }
             assertReaderRejects(url, reason: "migration history")
             XCTAssertThrowsError(try migrator.migrate(writer)) { error in
-                XCTAssertEqual(error as? NativeCatalogError, .validation("Regenerate the populated v1 catalog from its reviewed inputs"))
+                guard case let .validation(message) = error as? NativeCatalogError else {
+                    return XCTFail("Expected a native catalog validation error, got \(error)")
+                }
+                XCTAssertEqual(message, "Regenerate the populated v1 catalog from its reviewed inputs")
             }
             try writer.write { db in
                 XCTAssertEqual(try Int.fetchAll(db, sql: "SELECT version FROM catalogMetadata"), [1])
@@ -282,6 +285,128 @@ final class NativeReaderQualificationTests: XCTestCase {
             }
             try writer.close()
         }
+    }
+
+    func testReaderPreservesExpectedAndObservedCatalogIdentities() throws {
+        try withCatalogURL { url in
+            let writer = try DatabaseQueue(path: url.path)
+            try NativeCatalogSchema.migrator().migrate(writer)
+            try writer.write(insertMetadata)
+
+            let expectedInputIdentity = String(repeating: "b", count: 64)
+            XCTAssertThrowsError(try NativeCatalogReader.open(
+                at: url,
+                expectedInputIdentity: expectedInputIdentity
+            )) { error in
+                guard let catalogError = error as? NativeCatalogError,
+                      case let .inputIdentityMismatch(expected, observed) = catalogError else {
+                    return XCTFail("Expected a structured catalog input identity mismatch, got \(error)")
+                }
+                XCTAssertEqual(expected, expectedInputIdentity)
+                XCTAssertEqual(observed, Self.identity)
+            }
+
+            let expectedGenerationID = "other-generation"
+            XCTAssertThrowsError(try NativeCatalogReader.open(
+                at: url,
+                expectedInputIdentity: Self.identity,
+                expectedGenerationID: expectedGenerationID
+            )) { error in
+                guard let catalogError = error as? NativeCatalogError,
+                      case let .generationIdentityMismatch(expected, observed) = catalogError else {
+                    return XCTFail("Expected a structured catalog generation identity mismatch, got \(error)")
+                }
+                XCTAssertEqual(expected, expectedGenerationID)
+                XCTAssertEqual(observed, Self.generationID)
+            }
+            try writer.close()
+        }
+    }
+
+    func testReaderPreservesUnderlyingOpenErrorWithoutExposingPath() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let directory = root.appendingPathComponent("private-location", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = directory.appendingPathComponent("PokemonReference.sqlite")
+        let writer = try DatabaseQueue(path: url.path)
+        try writer.close()
+
+        XCTAssertThrowsError(try NativeCatalogReader.open(at: url, expectedInputIdentity: Self.identity)) { error in
+            guard let catalogError = error as? NativeCatalogError,
+                  case let .openFailed(underlying) = catalogError else {
+                return XCTFail("Expected the structured database open failure, got \(error)")
+            }
+            XCTAssertTrue(underlying is DatabaseError)
+            XCTAssertEqual(catalogError.localizedDescription, "Cannot open native catalog.")
+            XCTAssertFalse(catalogError.localizedDescription.contains(root.path))
+        }
+    }
+
+    func testBootstrapPreservesUnderlyingNativeCatalogOpenError() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let bundleResolver = PersistenceBootstrap.ResourceResolver.bundle(.pokedexCore)
+        let legacySource = try XCTUnwrap(bundleResolver.resourceURL("Pokedex", "sqlite"))
+        let descriptorSource = try XCTUnwrap(bundleResolver.resourceURL("CatalogPair", "json"))
+        let legacyURL = root.appendingPathComponent("Pokedex.sqlite")
+        let nativeURL = root.appendingPathComponent("PokemonReference.sqlite")
+        let descriptorURL = root.appendingPathComponent("CatalogPair.json")
+        let userDataURL = root.appendingPathComponent("UserData.sqlite")
+
+        try FileManager.default.copyItem(at: legacySource, to: legacyURL)
+        let writer = try DatabaseQueue(path: nativeURL.path)
+        try writer.write { db in
+            try db.execute(sql: "CREATE TABLE unrelated (value TEXT NOT NULL)")
+        }
+        try writer.close()
+
+        let descriptorData = try Data(contentsOf: descriptorSource)
+        var descriptor = try XCTUnwrap(JSONSerialization.jsonObject(with: descriptorData) as? [String: Any])
+        var artifacts = try XCTUnwrap(descriptor["artifacts"] as? [String: Any])
+        var native = try XCTUnwrap(artifacts["native"] as? [String: Any])
+        let nativeData = try Data(contentsOf: nativeURL)
+        native["sha256"] = Self.sha256(nativeData)
+        native["bytes"] = Int64(nativeData.count)
+        artifacts["native"] = native
+        descriptor["artifacts"] = artifacts
+        try JSONSerialization.data(withJSONObject: descriptor, options: [.sortedKeys]).write(to: descriptorURL)
+
+        let configuration = PersistenceBootstrap.Configuration(
+            resolver: .init(
+                modelURL: bundleResolver.modelURL,
+                resourceURL: { name, extensionName in
+                    switch (name, extensionName) {
+                    case ("Pokedex", "sqlite"):
+                        return legacyURL
+                    case ("PokemonReference", "sqlite"):
+                        return nativeURL
+                    case ("CatalogPair", "json"):
+                        return descriptorURL
+                    default:
+                        return bundleResolver.resourceURL(name, extensionName)
+                    }
+                }
+            ),
+            pokedexStore: .bundledCatalog,
+            userDataStore: .sqlite(userDataURL),
+            validatesBundledCatalog: true
+        )
+
+        XCTAssertThrowsError(try PersistenceBootstrap.make(configuration: configuration)) { error in
+            guard let bootstrapError = error as? PersistenceBootstrapError,
+                  let catalogError = bootstrapError.underlyingError as? NativeCatalogError,
+                  case let .openFailed(underlying) = catalogError else {
+                return XCTFail("Expected the structured native catalog open error, received \(error)")
+            }
+            XCTAssertEqual(bootstrapError.stage, .validatingNativeCatalog)
+            XCTAssertTrue(underlying is DatabaseError)
+            XCTAssertEqual(catalogError.localizedDescription, "Cannot open native catalog.")
+            XCTAssertFalse(bootstrapError.localizedDescription.contains(root.path))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: userDataURL.path))
     }
 
     func testReaderRejectsMissingUnknownAndReorderedMigrations() throws {
@@ -487,11 +612,12 @@ final class NativeReaderQualificationTests: XCTestCase {
         XCTAssertThrowsError(try NativeCatalogReader.open(
             at: url, expectedInputIdentity: expected, expectedGenerationID: expectedGeneration
         ), file: file, line: line) { error in
-            guard case let .validation(message) = error as? NativeCatalogError else {
+            guard let catalogError = error as? NativeCatalogError else {
                 return XCTFail("Expected a pipeline validation error, got \(error)", file: file, line: line)
             }
+            let message = catalogError.errorDescription ?? ""
             XCTAssertTrue(message.contains(reason), message, file: file, line: line)
-            XCTAssertTrue(message.contains(url.path), message, file: file, line: line)
+            XCTAssertFalse(message.contains(url.path), message, file: file, line: line)
         }
     }
 
