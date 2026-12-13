@@ -487,7 +487,11 @@ final class NativeReaderQualificationTests: XCTestCase {
             }
             assertReaderRejects(url, reason: "schema differs")
             try writer.write { try $0.execute(sql: "DROP TABLE catalogMetadata") }
-            assertReaderRejects(url, reason: "catalogMetadata")
+            assertReaderRejects(
+                url,
+                reason: "Cannot open native catalog.",
+                underlyingReason: "catalogMetadata"
+            )
             try writer.close()
         }
     }
@@ -607,17 +611,36 @@ final class NativeReaderQualificationTests: XCTestCase {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    private func assertReaderRejects(_ url: URL, expected: String = identity, expectedGeneration: String? = nil, reason: String,
-                                     file: StaticString = #filePath, line: UInt = #line) {
+    private func assertReaderRejects(
+        _ url: URL,
+        expected: String = identity,
+        expectedGeneration: String? = nil,
+        reason: String,
+        underlyingReason: String? = nil,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
         XCTAssertThrowsError(try NativeCatalogReader.open(
             at: url, expectedInputIdentity: expected, expectedGenerationID: expectedGeneration
         ), file: file, line: line) { error in
             guard let catalogError = error as? NativeCatalogError else {
                 return XCTFail("Expected a pipeline validation error, got \(error)", file: file, line: line)
             }
-            let message = catalogError.errorDescription ?? ""
-            XCTAssertTrue(message.contains(reason), message, file: file, line: line)
-            XCTAssertFalse(message.contains(url.path), message, file: file, line: line)
+            let publicMessage = catalogError.errorDescription ?? ""
+            XCTAssertTrue(publicMessage.contains(reason), publicMessage, file: file, line: line)
+            XCTAssertFalse(publicMessage.contains(url.path), publicMessage, file: file, line: line)
+            if let underlyingReason {
+                guard let databaseError = catalogError.underlyingError as? DatabaseError else {
+                    return XCTFail("Expected an underlying SQLite error, got \(catalogError)", file: file, line: line)
+                }
+                XCTAssertEqual(databaseError.resultCode, .SQLITE_ERROR, file: file, line: line)
+                XCTAssertTrue(
+                    databaseError.message?.contains(underlyingReason) == true,
+                    databaseError.message ?? "SQLite error has no message",
+                    file: file,
+                    line: line
+                )
+            }
         }
     }
 
