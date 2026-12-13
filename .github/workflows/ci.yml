@@ -148,6 +148,27 @@ jobs:
           path: build/ci-catalog-cache/payload
           key: ${{ steps.cache_fingerprint.outputs.key }}
 
+      - name: Upload catalog-stage qualification evidence
+        if: >-
+          always() &&
+          steps.cache_fingerprint.outcome == 'success' &&
+          steps.catalog_stage.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        continue-on-error: true
+        timeout-minutes: 5
+        with:
+          name: pikadex-catalog-stage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/PikaDex-A2/evidence/manifest.json
+            ${{ runner.temp }}/PikaDex-A2/evidence/provenance.json
+            ${{ runner.temp }}/PikaDex-A2/evidence/cache-fingerprint.json
+            ${{ runner.temp }}/PikaDex-A2/evidence/cache-restore-observation.json
+            ${{ runner.temp }}/PikaDex-A2/evidence/cache-decision.json
+            ${{ runner.temp }}/PikaDex-A2/evidence/reports/pipeline/*.json
+            ${{ runner.temp }}/PikaDex-A2/evidence/reports/pokemon-reference/*.json
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Build app and run canonical suites
         id: app_stage
         if: always()
