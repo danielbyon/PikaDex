@@ -17,6 +17,34 @@ SCOPED_INPUTS = {
     "Research/Pokemon.tsv", "Research/PokemonForms.tsv", "Research/AbilityExternalLinks.tsv",
     "Research/AbilitiesGeneration9.json", "Crawlers/Data/Abilities.json",
 }
+COEXISTENCE_FAMILIES = ("locations", "maps", "encounters", "items", "bagItems", "berryDetails")
+COEXISTENCE_SCALAR_FIELDS = {
+    "StoredLocation": ["i_nameIndex", "z_bulbapediaURL", "z_canonicalName", "z_game", "z_name", "z_pokemonDBURL", "z_region"],
+    "StoredLocationMap": ["z_areaName", "z_filename"],
+    "StoredLocationPokemon": ["detail", "z_area", "z_captureMethod", "z_encounterCondition", "z_encounterRate",
+                              "z_encounterRateType", "z_game", "z_levelHigh", "z_levelLow", "z_timeOfDay"],
+    "StoredItem": ["i_gameIndex", "i_nameIndex", "z_bulbapediaURL", "z_canonicalName", "z_game",
+                   "z_generationIntroduced", "z_imageName", "z_itemDescription", "z_itemType", "z_name",
+                   "z_pokemonDBURL"],
+    "StoredBagItemInfo": ["cost", "sell", "z_itemDescription", "z_pocket"],
+    "StoredBerryItemInfo": ["bitter", "dry", "sizeInCm", "sour", "spicy", "sweet", "z_firmness",
+                             "z_itemDescription"],
+}
+COEXISTENCE_RELATIONSHIPS = {
+    "StoredLocation": {"locationPokemon", "z_maps"},
+    "StoredLocationMap": {"z_location"},
+    "StoredLocationPokemon": {"z_location", "z_pokemon"},
+    "StoredItem": {"bagInfo", "berryInfo"},
+    "StoredBagItemInfo": {"z_item"},
+    "StoredBerryItemInfo": {"z_item"},
+}
+COEXISTENCE_INPUTS = {
+    "Data/PokemonLocations.json", "Data/PokemonWildDen.json", "Data/BulbapediaItems.json", "Data/PokemonDBItems.json",
+    "Crawlers/Data/PokemonLocations.json", "Crawlers/Data/PokemonWildDen.json",
+    "Crawlers/Data/BulbapediaItems.json", "Crawlers/Data/PokemonDBItems.json",
+    "Research/ManualPokemonLocations.json", "Research/LocationExternalLinks.tsv", "Research/LocationMaps.tsv",
+    "Research/Berries.tsv", "Research/ItemExternalLinksBulbapedia.tsv", "Research/ItemExternalLinksPokemonDB.tsv",
+}
 
 
 def encode(value):
@@ -283,6 +311,111 @@ def write_pokemon_rows(definition, read_rows, emit):
         raise ValueError("missing referenced Pokédex number records")
 
 
+def write_catalog_coexistence_rows(definition, read_rows, emit):
+    """Project location and item records with every persisted scalar and named edge."""
+    if definition["semanticScalarFields"] != COEXISTENCE_SCALAR_FIELDS:
+        raise ValueError("catalog coexistence scalar schema differs from the reviewed projection")
+    datasets = definition["datasetIndex"]
+    location_games, item_games = {}, {}
+    location_keys, map_keys, encounter_keys = set(), set(), set()
+    item_keys, bag_keys, berry_keys = set(), set(), set()
+
+    def records(entity, family):
+        expected = set(COEXISTENCE_SCALAR_FIELDS[entity])
+        relationships = COEXISTENCE_RELATIONSHIPS[entity]
+        grouped = {}
+        for key, attrs, rels in read_rows(entity):
+            if set(attrs) - {"i_gameIndex", "i_nameIndex"} != expected - {"i_gameIndex", "i_nameIndex"}:
+                raise ValueError(f"{entity} {key!r} has different semantic scalar fields")
+            if set(rels) != relationships:
+                raise ValueError(f"{entity} {key!r} has different relationship fields")
+            for name in relationships:
+                if not isinstance(rels[name], list):
+                    raise ValueError(f"{entity} {key!r} relationship {name} is not an ordered key array")
+            grouped.setdefault(key, []).append((attrs, rels))
+        for key in sorted(grouped, key=encode):
+            rows = sorted(grouped[key], key=lambda row: encode([
+                {name: row[0][name] for name in COEXISTENCE_SCALAR_FIELDS[entity]}, row[1],
+            ]))
+            for ordinal, (attrs, rels) in enumerate(rows):
+                identity = key if len(rows) == 1 else [key, ordinal]
+                payload = {name: attrs[name] for name in COEXISTENCE_SCALAR_FIELDS[entity]}
+                game = dataset_for(entity, attrs, rels)
+                emit(family, game, "records", [entity, identity], payload)
+                for name in sorted(relationships):
+                    emit(family, game, "relationships", [identity, name], rels[name])
+                yield key, attrs, rels
+
+    def dataset_for(entity, attrs, rels):
+        if entity in ("StoredLocation", "StoredLocationPokemon", "StoredItem"):
+            game = string(attrs["z_game"])
+        else:
+            relationship = "z_location" if entity == "StoredLocationMap" else "z_item"
+            targets = rels[relationship]
+            if len(targets) != 1:
+                raise ValueError(f"{entity} requires exactly one {relationship} destination")
+            owners = location_games if entity == "StoredLocationMap" else item_games
+            try:
+                game = owners[targets[0]]
+            except KeyError as error:
+                raise ValueError(f"{entity} references an unknown {relationship} destination") from error
+        if game not in datasets:
+            raise ValueError(f"{entity} references unknown dataset {game!r}")
+        return game
+
+    for key, attrs, _ in records("StoredLocation", "locations"):
+        location_games[key] = string(attrs["z_game"])
+        location_keys.add(key)
+
+    for key, attrs, _ in records("StoredItem", "items"):
+        item_games[key] = string(attrs["z_game"])
+        item_keys.add(key)
+
+    for key, _, rels in records("StoredLocationMap", "maps"):
+        if not rels["z_location"] or any(target not in location_keys for target in rels["z_location"]):
+            raise ValueError(f"StoredLocationMap {key!r} has a missing location target")
+        map_keys.add(key)
+
+    for key, _, rels in records("StoredLocationPokemon", "encounters"):
+        if len(rels["z_location"]) != 1 or any(target not in location_keys for target in rels["z_location"]):
+            raise ValueError(f"StoredLocationPokemon {key!r} has an invalid location target")
+        if len(rels["z_pokemon"]) > 1:
+            raise ValueError(f"StoredLocationPokemon {key!r} has multiple Pokémon targets")
+        encounter_keys.add(key)
+
+    for key, _, rels in records("StoredBagItemInfo", "bagItems"):
+        if len(rels["z_item"]) != 1 or any(target not in item_keys for target in rels["z_item"]):
+            raise ValueError(f"StoredBagItemInfo {key!r} has an invalid item target")
+        bag_keys.add(key)
+
+    for key, _, rels in records("StoredBerryItemInfo", "berryDetails"):
+        if len(rels["z_item"]) != 1 or any(target not in item_keys for target in rels["z_item"]):
+            raise ValueError(f"StoredBerryItemInfo {key!r} has an invalid item target")
+        berry_keys.add(key)
+
+    for key, _, rels in read_rows("StoredLocation"):
+        if any(target not in map_keys for target in rels["z_maps"]):
+            raise ValueError(f"StoredLocation {key!r} references an unknown map")
+        if any(target not in encounter_keys for target in rels["locationPokemon"]):
+            raise ValueError(f"StoredLocation {key!r} references an unknown encounter")
+    for key, _, rels in read_rows("StoredItem"):
+        if any(target not in bag_keys for target in rels["bagInfo"]):
+            raise ValueError(f"StoredItem {key!r} references unknown bag details")
+        if any(target not in berry_keys for target in rels["berryInfo"]):
+            raise ValueError(f"StoredItem {key!r} references unknown berry details")
+
+
+def project_catalog_coexistence(definition, read_rows, observe=None, *, scratch=None):
+    with Projection(COEXISTENCE_FAMILIES, definition["datasetIndex"], scratch) as projection:
+        def emit(family, game, kind, key, value):
+            projection.emit(family, game, kind, key, value)
+            if observe is not None:
+                observe(family, game, kind, key, value)
+
+        write_catalog_coexistence_rows(definition, read_rows, emit)
+        return projection.metrics()
+
+
 def finding_entries(preflight, validation, definition, *, inputs=SCOPED_INPUTS, prefixes=("Research/PokedexNumbers/",)):
     """Classify the two observed phases exactly as the immutable baseline does."""
     counts = Counter()
@@ -290,7 +423,9 @@ def finding_entries(preflight, validation, definition, *, inputs=SCOPED_INPUTS, 
         if phase == "preflight":
             scoped = item["key"] in inputs or item["key"].startswith(prefixes)
         else:
-            scoped = item["entity"] in definition["retainedSchemaV2ScalarFields"]
+            entities = set(definition.get("retainedSchemaV2ScalarFields", {}))
+            entities.update(definition.get("semanticScalarFields", {}))
+            scoped = item["entity"] in entities
         counts[encode(dict(item, phase=phase, scope="projected" if scoped else "outsideProjection"))] += 1
     return [dict(json.loads(key), occurrences=counts[key]) for key in sorted(counts)]
 

@@ -1128,6 +1128,24 @@ class MacSuiteIsolationTests(unittest.TestCase):
 
 
 class FailureClassificationTests(unittest.TestCase):
+    def test_invalid_suite_registry_uses_no_hardcoded_suite_inventory(self):
+        with patch.object(
+            verification,
+            "_load_config",
+            side_effect=verification.VerificationError("invalid canonical suite registry"),
+        ):
+            runner = verification.VerificationRunner()
+
+        self.assertEqual(runner.configuration_error, "invalid canonical suite registry")
+        self.assertEqual(runner.configuration, {"requiredSuites": [], "suites": []})
+        self.assertIn("preflight", runner.gate_names)
+        self.assertFalse(any(name.startswith("execute_") for name in runner.gate_names))
+
+        with patch.object(runner, "_validate_root"):
+            with self.assertRaises(verification.GateFailure) as failure:
+                runner._preflight(Path("/private/tmp/unused-release-verification.log"))
+        self.assertEqual(failure.exception.failure_kind, "suite_configuration")
+
     def test_initialization_failure_does_not_write_through_an_unowned_evidence_root(self):
         with tempfile.TemporaryDirectory(prefix="pokedex-release-unowned-root-") as directory:
             root = Path(directory) / "verification"
@@ -1458,12 +1476,55 @@ class CandidateDatabaseBindingTests(unittest.TestCase):
             )
             product.parent.mkdir(parents=True)
             product.write_bytes(candidate.read_bytes())
+            native = product.with_name("PokemonReference.sqlite")
+            native.write_bytes(b"validated native catalog")
+            descriptor = product.with_name("CatalogPair.json")
+            generation_id = "verified-generation"
+            input_identity = "1" * 64
+            descriptor.write_text(
+                json.dumps(
+                    {
+                        "format": "PokedexCatalogPair",
+                        "schemaVersion": 1,
+                        "generationID": generation_id,
+                        "inputIdentity": input_identity,
+                        "artifacts": {
+                            "legacy": {
+                                "fileName": "Pokedex.sqlite",
+                                "format": "CoreData",
+                                "sha256": verification.sha256_file(product),
+                                "bytes": product.stat().st_size,
+                                "generationID": generation_id,
+                            },
+                            "native": {
+                                "fileName": "PokemonReference.sqlite",
+                                "format": "PokemonReference",
+                                "schemaVersion": 3,
+                                "scope": "pokemon",
+                                "sha256": verification.sha256_file(native),
+                                "bytes": native.stat().st_size,
+                                "generationID": generation_id,
+                            },
+                        },
+                    },
+                    sort_keys=True,
+                ),
+                encoding="utf-8",
+            )
             evidence = root / "evidence"
             evidence.mkdir()
             runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
             runner.candidate = candidate
             runner.derived_data = root / "DerivedData"
             runner.evidence = evidence
+            runner._reference_artifacts = lambda: {
+                "pair": {
+                    "generationID": "verified-generation",
+                    "legacySha256": verification.sha256_file(candidate),
+                    "nativeSha256": verification.sha256_file(native),
+                    "descriptorSha256": verification.sha256_file(descriptor),
+                }
+            }
             runner.provenance = {
                 "candidateDatabase": {"sha256": verification.sha256_file(candidate)},
                 "packagedCatalogs": [],
@@ -1504,12 +1565,24 @@ class CandidateDatabaseBindingTests(unittest.TestCase):
             )
             product.parent.mkdir(parents=True)
             product.write_bytes(candidate.read_bytes())
+            native = product.with_name("PokemonReference.sqlite")
+            native.write_bytes(b"validated native catalog")
+            descriptor = product.with_name("CatalogPair.json")
+            descriptor.write_bytes(b"validated pair descriptor")
             evidence = root / "evidence"
             evidence.mkdir()
             runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
             runner.candidate = candidate
             runner.derived_data = root / "DerivedData"
             runner.evidence = evidence
+            runner._reference_artifacts = lambda: {
+                "pair": {
+                    "generationID": "verified-generation",
+                    "legacySha256": verification.sha256_file(candidate),
+                    "nativeSha256": verification.sha256_file(native),
+                    "descriptorSha256": verification.sha256_file(descriptor),
+                }
+            }
             runner.provenance = {
                 "candidateDatabase": {"sha256": verification.sha256_file(candidate)},
                 "packagedCatalogs": [],
@@ -1523,15 +1596,147 @@ class CandidateDatabaseBindingTests(unittest.TestCase):
 
 
 class SuiteConfigurationTests(unittest.TestCase):
-    def test_configuration_cannot_remove_any_original_required_suite(self):
+    def test_suite_registry_matches_approved_digest(self):
+        registry_path = Path(__file__).resolve().parents[1] / "release-verification-suites.json"
+        actual_digest = hashlib.sha256(registry_path.read_bytes()).hexdigest()
+
+        self.assertEqual(
+            actual_digest,
+            "4bade543387f12114829996baeae8b87ca179255da2e9f7f93add64c60d87795",
+        )
+
+    def test_canonical_registry_requires_every_suite_and_all_target_memberships(self):
+        config = verification._load_config()
+        suites = config["suites"]
+        self.assertEqual(set(config["requiredSuites"]), {suite["name"] for suite in suites})
+        self.assertEqual(len(config["requiredSuites"]), len(suites))
+        for suite in suites:
+            targets = verification._suite_targets(suite)
+            self.assertEqual(
+                len(targets),
+                1 + len(suite.get("additionalTargets", [])),
+                suite["name"],
+            )
+
+    def test_configuration_cannot_drop_a_suite_from_its_canonical_inventory(self):
+        config = verification._load_config()
+        config["requiredSuites"] = config["requiredSuites"][:-1]
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "suites.json"
-            path.write_text(
-                json.dumps({"requiredSuites": ["Modules"], "suites": []}),
-                encoding="utf-8",
-            )
-            with self.assertRaisesRegex(verification.VerificationError, "original suites"):
+            path.write_text(json.dumps(config), encoding="utf-8")
+            with self.assertRaisesRegex(verification.VerificationError, "canonical registry"):
                 verification._load_config(path)
+
+    def test_ui_suite_requires_disposable_simulator_from_registry(self):
+        config = verification._load_config()
+        ui_suite = next(
+            suite
+            for suite in config["suites"]
+            if any(target["targetName"].endswith("UITests") for target in verification._suite_targets(suite))
+        )
+        ui_suite["disposableSimulator"] = False
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "suites.json"
+            path.write_text(json.dumps(config), encoding="utf-8")
+            with self.assertRaisesRegex(verification.VerificationError, "disposable simulator"):
+                verification._load_config(path)
+
+
+class CoexistenceReportTests(unittest.TestCase):
+    def setUp(self):
+        baseline = verification.load_baseline(verification.REFERENCE_BASELINE)
+        moves = verification.load_move_baseline(
+            verification.companion_path(verification.REFERENCE_BASELINE), baseline
+        )
+        self.coexistence = verification.load_coexistence_baseline(
+            verification.coexistence_companion_path(verification.REFERENCE_BASELINE),
+            baseline,
+            moves,
+        )
+        manifest = self.coexistence["manifest"]
+        metrics = manifest["metrics"]
+        entries = [
+            entry
+            for entry in self.coexistence["findings"]["entries"]
+            if entry["scope"] == "projected"
+        ]
+        findings = {
+            "scope": "projected",
+            "expectedOccurrences": sum(entry["occurrences"] for entry in entries),
+            "observedOccurrences": sum(entry["occurrences"] for entry in entries),
+            "changes": [],
+            "observedEntries": entries,
+        }
+        self.report = {
+            "catalogCoexistence": {
+                "scope": ",".join(self.coexistence["definition"]["families"]),
+                "projectionVersion": manifest["projectionVersion"],
+                "baselineManifestSHA256": verification.FROZEN_CATALOG_COEXISTENCE_MANIFEST,
+                "expected": metrics,
+                "legacy": {"projection": metrics, "differences": []},
+                "native": {"projection": metrics, "differences": []},
+                "findings": {"legacy": findings, "native": findings},
+            }
+        }
+        self.legacy_sha = "a" * 64
+        self.native_sha = "b" * 64
+        typed_reads = {
+            field: None for field in verification.COEXISTENCE_TYPED_READBACK_FIELDS
+        }
+        typed_reads["game"] = "moon"
+        self.report["catalogCoexistence"].update(
+            typedReads=typed_reads,
+            typedReadBinding={
+                "legacySHA256": self.legacy_sha,
+                "nativeSHA256": self.native_sha,
+                "valuesSHA256": hashlib.sha256(verification.reference_json_bytes(typed_reads)).hexdigest(),
+            },
+        )
+
+    def test_both_coexistence_sides_must_match_frozen_rows_relationships_and_findings(self):
+        verification.VerificationRunner._require_coexistence_report(
+            self.report, self.coexistence, self.legacy_sha, self.native_sha
+        )
+
+        mutated = json.loads(json.dumps(self.report))
+        mutated["catalogCoexistence"]["native"]["projection"]["total"]["records"]["count"] += 1
+        with self.assertRaisesRegex(verification.GateFailure, "projection"):
+            verification.VerificationRunner._require_coexistence_report(
+                mutated, self.coexistence, self.legacy_sha, self.native_sha
+            )
+
+        mutated = json.loads(json.dumps(self.report))
+        mutated["catalogCoexistence"]["findings"]["legacy"]["observedEntries"].pop()
+        with self.assertRaisesRegex(verification.GateFailure, "findings"):
+            verification.VerificationRunner._require_coexistence_report(
+                mutated, self.coexistence, self.legacy_sha, self.native_sha
+            )
+
+    def test_coexistence_typed_readback_rejects_unbound_values(self):
+        mutated = json.loads(json.dumps(self.report))
+        mutated["catalogCoexistence"]["typedReads"]["representative"] = "changed"
+
+        with self.assertRaisesRegex(verification.GateFailure, "typed"):
+            verification.VerificationRunner._require_coexistence_report(
+                mutated, self.coexistence, self.legacy_sha, self.native_sha
+            )
+
+        mutated = json.loads(json.dumps(self.report))
+        mutated["catalogCoexistence"]["typedReadBinding"]["nativeSHA256"] = "c" * 64
+        with self.assertRaisesRegex(verification.GateFailure, "typed"):
+            verification.VerificationRunner._require_coexistence_report(
+                mutated, self.coexistence, self.legacy_sha, self.native_sha
+            )
+
+        mutated = json.loads(json.dumps(self.report))
+        mutated["catalogCoexistence"]["typedReads"].pop("bagDetailsForBerryItem")
+        mutated["catalogCoexistence"]["typedReadBinding"]["valuesSHA256"] = hashlib.sha256(
+            verification.reference_json_bytes(mutated["catalogCoexistence"]["typedReads"])
+        ).hexdigest()
+        with self.assertRaisesRegex(verification.GateFailure, "typed"):
+            verification.VerificationRunner._require_coexistence_report(
+                mutated, self.coexistence, self.legacy_sha, self.native_sha
+            )
 
 
 class ArtifactScopeTests(unittest.TestCase):
@@ -1764,6 +1969,26 @@ class ArtifactScopeTests(unittest.TestCase):
             pipeline_reports.mkdir(parents=True)
             for name in runner.provenance["pipelineReports"]:
                 (pipeline_reports / name).write_text("{}\n", encoding="utf-8")
+            reference_reports = evidence / "reports/pokemon-reference"
+            reference_reports.mkdir(parents=True)
+            retained_hashes = {}
+            for name in ("verification.json", "CatalogPair.json", "pair-validation.json"):
+                path = reference_reports / name
+                path.write_text("{}\n", encoding="utf-8")
+                retained_hashes[name] = verification.sha256_file(path)
+            runner.provenance["pokemonReference"] = {
+                "retainedReport": "reports/pokemon-reference/verification.json",
+                "retainedArtifacts": {
+                    "report": "reports/pokemon-reference/verification.json",
+                    "pairDescriptor": "reports/pokemon-reference/CatalogPair.json",
+                    "pairValidation": "reports/pokemon-reference/pair-validation.json",
+                },
+                "artifacts": {
+                    "report": {"sha256": retained_hashes["verification.json"]},
+                    "pairDescriptor": {"sha256": retained_hashes["CatalogPair.json"]},
+                    "pairValidation": {"sha256": retained_hashes["pair-validation.json"]},
+                },
+            }
 
             with self.assertRaises(verification.GateFailure) as raised:
                 runner._evidence_completeness(evidence / "completeness.log")

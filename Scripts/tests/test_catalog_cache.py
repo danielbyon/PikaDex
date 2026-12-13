@@ -1,8 +1,10 @@
+import hashlib
 import json
 import os
 import sqlite3
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -10,6 +12,25 @@ from Scripts.tests.fixtures.reference_database import create_reference_database
 from unittest.mock import patch
 
 from Scripts import catalog_cache
+from Scripts.pokemon_reference_projection import encode as reference_json_bytes
+
+
+class CatalogCacheImportModeTests(unittest.TestCase):
+    def test_direct_script_import_resolves_sibling_projection_module(self):
+        scripts_directory = Path(catalog_cache.__file__).resolve().parent
+        environment = os.environ.copy()
+        environment.pop("PYTHONPATH", None)
+
+        result = subprocess.run(
+            [sys.executable, "-c", "import catalog_cache"],
+            cwd=scripts_directory,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 TOOLCHAIN = {
@@ -50,6 +71,7 @@ class FingerprintFixture:
             "Scripts/pokemon_reference_projection.py": "reference projection",
             "Scripts/pokemon_reference_native.py": "reference rows",
             "Scripts/move_reference_projection.py": "move and evolution projection",
+    "Scripts/DataPipeline/CatalogCoexistenceBaseline/projection-manifest.json": "{}",
             "Scripts/DataPipeline/MoveReferenceBaseline/projection-manifest.json": "{}",
             "Scripts/DataPipeline/MoveReferenceBaseline/typed-reads.json": "frozen move queries",
             "Scripts/DataPipeline/PokemonReferenceBaseline/projection-manifest.json": "{}",
@@ -106,10 +128,11 @@ class FingerprintFixture:
                 path.write_text(content, encoding="utf-8")
             self.tracked[relative] = 0o100755 if relative in executable else 0o100644
 
-    def fingerprint(self, environment=None):
+    def fingerprint(self, environment=None, artifact_format="legacy"):
         return catalog_cache.build_catalog_fingerprint(
             self.root,
             TOOLCHAIN,
+            artifact_format=artifact_format,
             environment=environment or {},
             tracked_files=self.tracked,
         )
@@ -137,6 +160,21 @@ class CatalogFingerprintTests(unittest.TestCase):
                 {"path": "Research/Pokemon.tsv", "sha256": "b" * 64},
             ],
         )
+
+    def test_pair_and_legacy_fingerprints_have_distinct_format_identities(self):
+        legacy = self.fixture.fingerprint()
+        pair = self.fixture.fingerprint(artifact_format="pair")
+
+        self.assertTrue(legacy["key"].startswith("pikadex-catalog-v1-"))
+        self.assertTrue(pair["key"].startswith("pikadex-catalog-pair-v1-"))
+        self.assertNotEqual(legacy["key"], pair["key"])
+        self.assertEqual(legacy["identity"]["artifactFormat"], "legacy")
+        self.assertEqual(pair["identity"]["artifactFormat"], "pair")
+        self.assertEqual(pair["key"], self.fixture.fingerprint(artifact_format="pair")["key"])
+
+    def test_fingerprint_rejects_unknown_artifact_format(self):
+        with self.assertRaisesRegex(catalog_cache.FingerprintInputError, "Unsupported catalog artifact format"):
+            self.fixture.fingerprint(artifact_format="unknown")
 
     def test_fingerprint_runs_without_workspace_lock_packages_or_crawler_checkout(self):
         fingerprint = self.fixture.fingerprint()
@@ -170,6 +208,7 @@ class CatalogFingerprintTests(unittest.TestCase):
             "Scripts/move_reference_projection.py",
             "Scripts/DataPipeline/MoveReferenceBaseline/projection-manifest.json",
             "Scripts/DataPipeline/MoveReferenceBaseline/typed-reads.json",
+            "Scripts/DataPipeline/CatalogCoexistenceBaseline/projection-manifest.json",
             "Scripts/pokemon_reference_projection.py",
             "Scripts/DataPipeline/PokemonReferenceBaseline/projection-manifest.json",
             "Scripts/DataPipeline/PokemonReferenceBaseline/project.py",
@@ -262,6 +301,383 @@ class CatalogFingerprintTests(unittest.TestCase):
                 "linked-source/input.swift",
                 0o100644,
             )
+
+
+class CatalogPairFixture:
+    def __init__(self, root):
+        self.root = Path(root)
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.legacy_root = self.root / "legacy-output"
+        self.verifier_root = self.root / "verifier-output"
+        self.legacy_root.mkdir()
+        self.verifier_root.mkdir()
+        self.payload = self.root / "pair-payload"
+        self.key = "pikadex-catalog-pair-v1-" + "e" * 64
+        self.generation = dict(GENERATION)
+        self.generation_id = "fixture-generation-001"
+        self.input_identity = "reviewed-fixture-input-identity"
+        self.legacy = self.legacy_root / "Pokedex.sqlite"
+        self.native = self.verifier_root / "PokemonReference.sqlite"
+        self.descriptor_path = self.verifier_root / "CatalogPair.json"
+        self.validation_path = self.verifier_root / "pair-validation.json"
+        self.verification_path = self.verifier_root / "verification.json"
+        self._write_database(self.legacy, "legacy_rows")
+        self._write_database(self.native, "native_rows")
+        self._write_pair_evidence()
+
+    @staticmethod
+    def _write_database(path, table):
+        database = sqlite3.connect(path)
+        try:
+            with database:
+                database.execute(f"CREATE TABLE {table} (id INTEGER PRIMARY KEY, generation_id TEXT NOT NULL)")
+                database.execute(f"INSERT INTO {table} (generation_id) VALUES (?)", ("fixture-generation-001",))
+        finally:
+            database.close()
+
+    @staticmethod
+    def _json_bytes(value):
+        return (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+
+    def _write_pair_evidence(self):
+        legacy_bytes = self.legacy.read_bytes()
+        native_bytes = self.native.read_bytes()
+        descriptor = {
+            "format": "PokedexCatalogPair",
+            "schemaVersion": 1,
+            "generationID": self.generation_id,
+            "inputIdentity": self.input_identity,
+            "artifacts": {
+                "legacy": {
+                    "fileName": "Pokedex.sqlite",
+                    "format": "CoreDataSQLite",
+                    "sha256": hashlib.sha256(legacy_bytes).hexdigest(),
+                    "bytes": len(legacy_bytes),
+                    "generationID": self.generation_id,
+                },
+                "native": {
+                    "fileName": "PokemonReference.sqlite",
+                    "format": "SQLiteData",
+                    "schemaVersion": 2,
+                    "scope": "pokemon,formsAndStats,pokedexNumbers,abilities,moves,machines,learnsets,evolutions",
+                    "sha256": hashlib.sha256(native_bytes).hexdigest(),
+                    "bytes": len(native_bytes),
+                    "generationID": self.generation_id,
+                },
+            },
+        }
+        descriptor_bytes = self._json_bytes(descriptor)
+        self.descriptor_path.write_bytes(descriptor_bytes)
+        validation_inputs = {
+            "legacy": {"databaseRole": "candidate", "passed": True, "semanticDigest": self.generation["semanticDigest"]},
+            "native": {"databaseRole": "native", "passed": True, "semanticDigest": self.generation["semanticDigest"]},
+        }
+        verification = {
+            "passed": True,
+            "originalProjection": {"baselineManifestSHA256": "7" * 64},
+            "catalogPair": {
+                "generationID": self.generation_id,
+                "inputIdentity": self.input_identity,
+                "descriptorSha256": hashlib.sha256(descriptor_bytes).hexdigest(),
+            },
+            "pairValidationInputs": validation_inputs,
+            "semanticDigest": self.generation["semanticDigest"],
+        }
+        verification_bytes = self._json_bytes(verification)
+        self.verification_path.write_bytes(verification_bytes)
+        validation = {
+            "schemaVersion": 1,
+            "status": "passed",
+            "generationID": self.generation_id,
+            "inputIdentity": self.input_identity,
+            "pairDescriptorSha256": hashlib.sha256(descriptor_bytes).hexdigest(),
+            "legacyValidationSha256": hashlib.sha256(reference_json_bytes(validation_inputs["legacy"])).hexdigest(),
+            "nativeValidationSha256": hashlib.sha256(reference_json_bytes(validation_inputs["native"])).hexdigest(),
+            "semanticReportSha256": hashlib.sha256(verification_bytes).hexdigest(),
+        }
+        self.validation_path.write_bytes(self._json_bytes(validation))
+
+    def write(self):
+        return catalog_cache.write_cache_payload(
+            self.legacy,
+            self.payload,
+            self.key,
+            self.generation,
+            expected_sha256=catalog_cache.sha256_file(self.legacy),
+            expected_bytes=self.legacy.stat().st_size,
+            repository_root=self.root,
+            source_root=self.legacy_root,
+            artifact_format="pair",
+            native_candidate_path=self.native,
+            pair_descriptor_path=self.descriptor_path,
+            pair_validation_path=self.validation_path,
+            verification_report_path=self.verification_path,
+            native_source_root=self.verifier_root,
+        )
+
+
+class CachePairPayloadTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary_directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary_directory.name)
+        self.fixture = CatalogPairFixture(self.root)
+
+    def tearDown(self):
+        self.temporary_directory.cleanup()
+
+    def test_pair_payload_validates_distinct_sources_and_exact_artifact_set(self):
+        written = self.fixture.write()
+        result = catalog_cache.inspect_cache_payload(self.fixture.payload, self.fixture.key)
+
+        self.assertEqual(set(path.name for path in self.fixture.payload.iterdir()), catalog_cache.PAIR_CACHE_ENTRIES)
+        self.assertEqual(written["artifactFormat"], "pair")
+        self.assertEqual(result["artifactFormat"], "pair")
+        self.assertEqual(result["candidate"], self.fixture.payload / "Pokedex.sqlite")
+        self.assertEqual(result["nativeCandidate"], self.fixture.payload / "PokemonReference.sqlite")
+        self.assertEqual(result["generation"], self.fixture.generation)
+        self.assertEqual(result["pairDescriptorSha256"], result["validation"]["pairDescriptorSha256"])
+        self.assertEqual(result["artifacts"]["legacy"]["sha256"], written["sha256"])
+        self.assertEqual(result["artifacts"]["native"]["path"].read_bytes(), self.fixture.native.read_bytes())
+        self.assertEqual(
+            result["validation"]["semanticReportSha256"],
+            result["verificationReport"]["sha256"],
+        )
+        self.assertEqual(
+            result["verificationReport"]["path"].read_bytes(),
+            self.fixture.verification_path.read_bytes(),
+        )
+
+    def test_legacy_key_and_old_single_file_payload_are_rejected_as_a_pair(self):
+        legacy_payload = self.root / "legacy-payload"
+        legacy = self.fixture.legacy
+        legacy_key = "pikadex-catalog-v1-" + "7" * 64
+        catalog_cache.write_cache_payload(
+            legacy,
+            legacy_payload,
+            legacy_key,
+            self.fixture.generation,
+            expected_sha256=catalog_cache.sha256_file(legacy),
+            expected_bytes=legacy.stat().st_size,
+            repository_root=self.root,
+            source_root=self.fixture.legacy_root,
+        )
+
+        with self.assertRaisesRegex(catalog_cache.CacheCandidateRejected, "missing or unexpected"):
+            catalog_cache.inspect_cache_payload(legacy_payload, self.fixture.key)
+
+        self.fixture.write()
+        with self.assertRaisesRegex(catalog_cache.CacheCandidateRejected, "missing or unexpected"):
+            catalog_cache.inspect_cache_payload(self.fixture.payload, legacy_key)
+
+    def test_pair_payload_rejects_partial_extra_and_mixed_generation_contents(self):
+        mutations = (
+            lambda payload: (payload / "PokemonReference.sqlite").unlink(),
+            lambda payload: (payload / "verification.json").unlink(),
+            lambda payload: (payload / "unexpected.bin").write_bytes(b"extra"),
+            lambda payload: (payload / "PokemonReference.sqlite").write_bytes(b"replaced native bytes"),
+        )
+        for index, mutate in enumerate(mutations):
+            with self.subTest(index=index), tempfile.TemporaryDirectory() as directory:
+                fixture = CatalogPairFixture(Path(directory))
+                fixture.write()
+                mutate(fixture.payload)
+                with self.assertRaises(catalog_cache.CacheCandidateRejected):
+                    catalog_cache.inspect_cache_payload(fixture.payload, fixture.key)
+
+    def test_pair_payload_rejects_a_changed_verification_report(self):
+        self.fixture.write()
+        report = self.fixture.payload / "verification.json"
+        report.write_bytes(report.read_bytes() + b"\nchanged")
+
+        with self.assertRaisesRegex(catalog_cache.CacheCandidateRejected, "verification report is malformed"):
+            catalog_cache.inspect_cache_payload(self.fixture.payload, self.fixture.key)
+
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = CatalogPairFixture(Path(directory))
+            fixture.write()
+            evidence = json.loads(fixture.validation_path.read_text(encoding="utf-8"))
+            evidence["generationID"] = "different-generation"
+            fixture.validation_path.write_bytes(fixture._json_bytes(evidence))
+            (fixture.payload / "pair-validation.json").write_bytes(fixture.validation_path.read_bytes())
+            with self.assertRaisesRegex(catalog_cache.CacheCandidateRejected, "validation evidence"):
+                catalog_cache.inspect_cache_payload(fixture.payload, fixture.key)
+
+    def test_pair_payload_rejects_forged_semantic_verification_reports(self):
+        mutations = ("failed", "pair_identity", "descriptor_digest", "legacy_inputs", "native_inputs", "extra_input")
+        for mutation in mutations:
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as directory:
+                fixture = CatalogPairFixture(Path(directory))
+                fixture.write()
+                report_path = fixture.payload / "verification.json"
+                report = json.loads(report_path.read_text(encoding="utf-8"))
+                if mutation == "failed":
+                    report["passed"] = False
+                elif mutation == "pair_identity":
+                    report["catalogPair"]["generationID"] = "other-generation"
+                elif mutation == "descriptor_digest":
+                    report["catalogPair"]["descriptorSha256"] = "0" * 64
+                elif mutation == "legacy_inputs":
+                    report["pairValidationInputs"]["legacy"]["passed"] = False
+                elif mutation == "native_inputs":
+                    report["pairValidationInputs"]["native"]["passed"] = False
+                else:
+                    report["pairValidationInputs"]["extra"] = {"passed": True}
+
+                forged_report = fixture._json_bytes(report)
+                report_path.write_bytes(forged_report)
+                validation_path = fixture.payload / "pair-validation.json"
+                validation = json.loads(validation_path.read_text(encoding="utf-8"))
+                validation["semanticReportSha256"] = hashlib.sha256(forged_report).hexdigest()
+                validation_path.write_bytes(fixture._json_bytes(validation))
+
+                with self.assertRaises(catalog_cache.CacheCandidateRejected):
+                    catalog_cache.inspect_cache_payload(fixture.payload, fixture.key)
+
+    def test_pair_payload_rejects_stale_descriptor_digest_and_malformed_evidence(self):
+        for mutation in ("descriptor_digest", "descriptor_format", "native_generation"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as directory:
+                fixture = CatalogPairFixture(Path(directory))
+                fixture.write()
+                descriptor_path = fixture.payload / "CatalogPair.json"
+                evidence_path = fixture.payload / "pair-validation.json"
+                if mutation == "descriptor_digest":
+                    evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+                    evidence["pairDescriptorSha256"] = "0" * 64
+                    evidence_path.write_bytes(fixture._json_bytes(evidence))
+                else:
+                    descriptor = json.loads(descriptor_path.read_text(encoding="utf-8"))
+                    if mutation == "descriptor_format":
+                        descriptor["format"] = "UnexpectedCatalog"
+                    else:
+                        descriptor["artifacts"]["native"]["generationID"] = "other-generation"
+                    descriptor_path.write_bytes(fixture._json_bytes(descriptor))
+                with self.assertRaises(catalog_cache.CacheCandidateRejected):
+                    catalog_cache.inspect_cache_payload(fixture.payload, fixture.key)
+
+    def test_pair_payload_rejects_duplicate_json_keys(self):
+        self.fixture.write()
+        descriptor = self.fixture.payload / "CatalogPair.json"
+        contents = descriptor.read_text(encoding="utf-8")
+        duplicated = contents.replace(
+            '"format":"PokedexCatalogPair"',
+            '"format":"unexpected","format":"PokedexCatalogPair"',
+            1,
+        )
+        descriptor.write_text(duplicated, encoding="utf-8")
+
+        with self.assertRaisesRegex(catalog_cache.CacheCandidateRejected, "descriptor is malformed"):
+            catalog_cache.inspect_cache_payload(self.fixture.payload, self.fixture.key)
+
+    def test_pair_writer_removes_partial_publication_after_controlled_failure(self):
+        fixture = self.fixture
+        original_link = os.link
+        link_count = 0
+
+        def fail_during_publication(*args, **kwargs):
+            nonlocal link_count
+            link_count += 1
+            if link_count == 3:
+                raise OSError("controlled pair publication interruption")
+            return original_link(*args, **kwargs)
+
+        with patch.object(catalog_cache.os, "link", side_effect=fail_during_publication):
+            with self.assertRaisesRegex(OSError, "controlled pair publication"):
+                fixture.write()
+
+        self.assertEqual(list(fixture.payload.iterdir()), [])
+
+    def test_pair_restore_failure_leaves_no_partial_destination(self):
+        written = self.fixture.write()
+        original_copy = catalog_cache._copy_database_no_follow
+        copy_count = 0
+
+        def fail_after_first_artifact(*args, **kwargs):
+            nonlocal copy_count
+            copy_count += 1
+            if copy_count == 2:
+                raise OSError("controlled pair restore interruption")
+            return original_copy(*args, **kwargs)
+
+        destination = self.root / "restore-interrupted"
+        with patch.object(catalog_cache, "_copy_database_no_follow", side_effect=fail_after_first_artifact):
+            with self.assertRaisesRegex(OSError, "controlled pair restore"):
+                catalog_cache.copy_cached_candidate(
+                    written["candidate"],
+                    destination / "Pokedex.sqlite",
+                    written["sha256"],
+                    written["bytes"],
+                    repository_root=self.root,
+                    expected_key=self.fixture.key,
+                    pair_destination_root=destination,
+                )
+
+        self.assertFalse(destination.exists())
+        self.assertFalse(any(path.name.startswith(".catalog-pair-restore-") for path in self.root.iterdir()))
+
+    def test_pair_restore_does_not_replace_an_existing_destination(self):
+        written = self.fixture.write()
+        destination = self.root / "existing-pair"
+        destination.mkdir()
+        sentinel = destination / "keep.txt"
+        sentinel.write_text("preserve", encoding="utf-8")
+
+        with self.assertRaisesRegex(catalog_cache.CacheCandidateInfrastructureError, "already exists"):
+            catalog_cache.copy_cached_candidate(
+                written["candidate"],
+                destination / "Pokedex.sqlite",
+                written["sha256"],
+                written["bytes"],
+                repository_root=self.root,
+                expected_key=self.fixture.key,
+                pair_destination_root=destination,
+            )
+
+        self.assertEqual(sentinel.read_text(encoding="utf-8"), "preserve")
+
+    def test_pair_restore_requires_pair_identity_and_publishes_all_artifacts(self):
+        written = self.fixture.write()
+        destination = self.root / "restored-pair"
+        candidate = destination / "Pokedex.sqlite"
+        with self.assertRaisesRegex(catalog_cache.CacheCandidateRejected, "dedicated pair destination"):
+            catalog_cache.copy_cached_candidate(
+                written["candidate"], candidate, written["sha256"], written["bytes"],
+                repository_root=self.root, expected_key=self.fixture.key,
+            )
+
+        restored = catalog_cache.copy_cached_candidate(
+            written["candidate"],
+            candidate,
+            written["sha256"],
+            written["bytes"],
+            repository_root=self.root,
+            expected_key=self.fixture.key,
+            pair_destination_root=destination,
+        )
+        self.assertEqual(restored["artifactFormat"], "pair")
+        self.assertEqual({path.name for path in destination.iterdir()}, catalog_cache.PAIR_ARTIFACTS)
+        for name in catalog_cache.PAIR_ARTIFACTS:
+            self.assertEqual((destination / name).read_bytes(), (self.fixture.payload / name).read_bytes())
+
+    def test_pair_payload_rejects_hardlinked_and_symlinked_native_database(self):
+        with self.subTest(kind="hardlink"):
+            fixture = CatalogPairFixture(self.root / "hardlink-case")
+            fixture.write()
+            native = fixture.payload / "PokemonReference.sqlite"
+            external = fixture.root / "native-hardlink.sqlite"
+            os.link(native, external)
+            with self.assertRaisesRegex(catalog_cache.CacheCandidateRejected, "unsafe"):
+                catalog_cache.inspect_cache_payload(fixture.payload, fixture.key)
+
+        with self.subTest(kind="symlink"):
+            fixture = CatalogPairFixture(self.root / "symlink-case")
+            fixture.write()
+            native = fixture.payload / "PokemonReference.sqlite"
+            external = fixture.root / "native-outside.sqlite"
+            external.write_bytes(native.read_bytes())
+            native.unlink()
+            native.symlink_to(external)
+            with self.assertRaises(catalog_cache.CacheCandidateRejected):
+                catalog_cache.inspect_cache_payload(fixture.payload, fixture.key)
 
 
 class CachePayloadTests(unittest.TestCase):

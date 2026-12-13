@@ -6,6 +6,7 @@ import io
 import json
 import math
 import os
+import plistlib
 import shutil
 import sqlite3
 import subprocess
@@ -21,13 +22,37 @@ from unittest.mock import patch
 from Scripts.move_reference_projection import FAMILIES, MOVE_INPUT_PREFIXES, MOVE_INPUTS, native_move_rows
 from Scripts.pokemon_reference_native import native_schema
 from Scripts.tests.fixtures.reference_database import create_reference_database
-from Scripts.pokemon_reference_projection import Projection, encode, finding_changes, project, typed_scalar
+from Scripts.pokemon_reference_projection import (
+    COEXISTENCE_FAMILIES, COEXISTENCE_RELATIONSHIPS, COEXISTENCE_SCALAR_FIELDS,
+    Projection, encode, finding_changes, project, project_catalog_coexistence, typed_scalar,
+)
 from Scripts.pokemon_reference_verification import (
-    CATALOG_NAME, companion_path, compare_metrics, load_baseline, load_move_baseline, main, move_metrics,
-    reconcile, record_differences, safe_output, stream_differences, verify_typed_fixture,
+    CATALOG_NAME, COEXISTENCE_TYPED_READBACK_FIELDS, PAIR_FILE_NAME, PAIR_VALIDATION_FILE_NAME,
+    catalog_coexistence_scope,
+    catalog_pair_manifest, companion_path,
+    compare_metrics, coexistence_companion_path, legacy_generation_id, load_baseline,
+    load_coexistence_baseline, load_move_baseline, main, move_metrics, pair_validation_inputs,
+    pair_validation_record, reconcile, record_differences, safe_output, stream_differences,
+    coexistence_typed_readback_record, verify_typed_fixture,
 )
 
 BASELINE = Path(__file__).resolve().parents[1] / "DataPipeline/PokemonReferenceBaseline/projection-manifest.json"
+COEXISTENCE_BASELINE = Path(__file__).resolve().parents[1] / "DataPipeline/CatalogCoexistenceBaseline/projection-manifest.json"
+FIXTURE_GENERATION_ID = "fixture-generation"
+
+
+def make_coexistence_readback_fixture():
+    return {field: None for field in COEXISTENCE_TYPED_READBACK_FIELDS}
+
+
+def write_legacy_fixture(path, generation_id="legacy-store-generation"):
+    """Write the Core Data metadata shape needed to bind a temporary pair fixture."""
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE Z_METADATA (Z_VERSION INTEGER PRIMARY KEY, Z_UUID TEXT, Z_PLIST BLOB)")
+        db.execute(
+            "INSERT INTO Z_METADATA VALUES (?, ?, ?)",
+            (1, generation_id, plistlib.dumps({"NSStoreUUID": generation_id}, fmt=plistlib.FMT_BINARY)),
+        )
 
 
 class PokemonReferenceVerificationTests(unittest.TestCase):
@@ -77,6 +102,108 @@ class PokemonReferenceVerificationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "frozen.*manifest"):
                 load_baseline(modified)
 
+    def test_coexistence_companion_binds_both_prior_projections(self):
+        original = load_baseline(BASELINE)
+        moves = load_move_baseline(companion_path(BASELINE), original)
+        coexistence = load_coexistence_baseline(COEXISTENCE_BASELINE, original, moves)
+        self.assertEqual(coexistence["manifest"]["baselineManifestSHA256"], original["manifest"]["baselineManifestSHA256"])
+        self.assertEqual(coexistence["manifest"]["previousProjectionSHA256"],
+                         "6ed53534a04fdc8584c98b5069e88aad281b2d1dddcae537a222265083aae322")
+        self.assertEqual(coexistence["definition"]["families"], list(COEXISTENCE_FAMILIES))
+        self.assertEqual(coexistence["manifest"]["metrics"]["total"]["records"]["count"], 107838)
+        self.assertEqual(coexistence["manifest"]["metrics"]["total"]["relationships"]["count"], 195115)
+        report_scope = catalog_coexistence_scope(coexistence)
+        self.assertEqual(set(report_scope), {
+            "scope", "projectionVersion", "baselineManifestSHA256", "expected", "legacy", "native", "findings",
+        })
+        projected = [entry for entry in coexistence["findings"]["entries"] if entry["scope"] == "projected"]
+        self.assertEqual(sum(entry["occurrences"] for entry in projected), 258)
+
+    def test_pair_json_contract_uses_exact_fields_and_canonical_section_hashes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy = root / "Pokedex.sqlite"
+            native = root / CATALOG_NAME
+            legacy.write_bytes(b"legacy-candidate")
+            native.write_bytes(b"native-candidate")
+            descriptor = catalog_pair_manifest(
+                legacy, native, "legacy-store-generation", "reviewed-input-identity"
+            )
+            self.assertEqual(set(descriptor), {"format", "schemaVersion", "generationID", "inputIdentity", "artifacts"})
+            self.assertEqual(set(descriptor["artifacts"]), {"legacy", "native"})
+            self.assertEqual(set(descriptor["artifacts"]["legacy"]),
+                             {"fileName", "format", "sha256", "bytes", "generationID"})
+            self.assertEqual(set(descriptor["artifacts"]["native"]),
+                             {"fileName", "format", "schemaVersion", "scope", "sha256", "bytes", "generationID"})
+            self.assertEqual(descriptor["artifacts"]["legacy"]["generationID"], "legacy-store-generation")
+            self.assertNotEqual(descriptor["inputIdentity"], descriptor["generationID"])
+
+            scope = {
+                "legacy": {"projection": {"total": {"records": {"count": 1, "sha256": "é"}}},
+                           "differences": [], "findings": {"changes": []}},
+                "native": {"projection": {"total": {"records": {"count": 0, "sha256": ""}}},
+                           "differences": [], "findings": {"changes": []}},
+                "findings": {"legacy": {"changes": []}, "native": {"changes": []}},
+            }
+            report = {
+                "originalProjection": scope,
+                "moveReference": scope,
+                "catalogCoexistence": scope,
+            }
+            sections = pair_validation_inputs(report)
+            self.assertEqual(set(sections), {"legacy", "native"})
+            for side in sections:
+                self.assertEqual(set(sections[side]), {"pokemonReference", "moveReference", "catalogCoexistence"})
+                for name in sections[side]:
+                    self.assertEqual(set(sections[side][name]), {"projection", "differences", "findings"})
+            descriptor_bytes = encode(descriptor)
+            report_bytes = b'{"passed":true}\n'
+            pair_sha = hashlib.sha256(descriptor_bytes).hexdigest()
+            values = pair_validation_record(
+                {"passed": True, "pairValidationInputs": sections,
+                 "catalogPair": {"generationID": "legacy-store-generation",
+                                 "inputIdentity": "reviewed-input-identity", "descriptorSha256": pair_sha}},
+                descriptor_bytes, report_bytes
+            )
+            self.assertEqual(set(values), {
+                "schemaVersion", "status", "generationID", "inputIdentity", "pairDescriptorSha256",
+                "legacyValidationSha256", "nativeValidationSha256", "semanticReportSha256",
+            })
+            self.assertEqual(values["schemaVersion"], 1)
+            self.assertEqual(values["status"], "passed")
+            self.assertEqual(values["generationID"], "legacy-store-generation")
+            self.assertEqual(values["inputIdentity"], "reviewed-input-identity")
+            self.assertEqual(values["pairDescriptorSha256"], hashlib.sha256(descriptor_bytes).hexdigest())
+            self.assertEqual(values["semanticReportSha256"], hashlib.sha256(report_bytes).hexdigest())
+            self.assertEqual(values["legacyValidationSha256"], hashlib.sha256(encode(sections["legacy"])).hexdigest())
+            self.assertFalse(encode(sections["legacy"]).endswith(b"\n"))
+            self.assertIn("é".encode(), encode(sections["legacy"]))
+
+    def test_legacy_generation_id_uses_read_only_core_data_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "Pokedex.sqlite"
+            command = ["/usr/bin/osascript", "-l", "JavaScript", "-", str(path.resolve())]
+            result = subprocess.CompletedProcess(command, 0, stdout="uuid-73\n", stderr="")
+            with patch("Scripts.pokemon_reference_verification.subprocess.run", return_value=result) as run:
+                self.assertEqual(legacy_generation_id(path), "uuid-73")
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0], command)
+            self.assertIn("$.NSReadOnlyPersistentStoreOption", run.call_args.kwargs["input"])
+            self.assertTrue(run.call_args.kwargs["check"])
+
+    def test_legacy_generation_id_rejects_missing_or_unreadable_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "Pokedex.sqlite"
+            command = ["/usr/bin/osascript", "-l", "JavaScript", "-", str(path.resolve())]
+            empty = subprocess.CompletedProcess(command, 0, stdout=" \n", stderr="")
+            with patch("Scripts.pokemon_reference_verification.subprocess.run", return_value=empty):
+                with self.assertRaisesRegex(ValueError, "no NSStoreUUID generation ID"):
+                    legacy_generation_id(path)
+            failed = subprocess.CalledProcessError(1, command, stderr="store could not be opened")
+            with patch("Scripts.pokemon_reference_verification.subprocess.run", side_effect=failed):
+                with self.assertRaisesRegex(ValueError, "store could not be opened"):
+                    legacy_generation_id(path)
+
     def test_native_numeric_encoding_preserves_zero_and_optional_values(self):
         strings = {"4049000000000000": "50", "4050a66666666666": "66.59999999999999"}
         self.assertEqual([typed_scalar(v, strings) for v in (None, 0, 50.0, 66.6, "0")],
@@ -111,6 +238,41 @@ class PokemonReferenceVerificationTests(unittest.TestCase):
                 self.assertNotEqual(digest, hashlib.sha256(encode(expected)).hexdigest())
                 with self.assertRaisesRegex(ValueError, path[0]):
                     verify_typed_fixture(values, expected)
+
+    def test_coexistence_typed_readback_binding_requires_success_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            typed_error = work / "typed-error.json"
+            readback_path = work / "coexistence-typed-reads.json"
+            readback = make_coexistence_readback_fixture()
+            readback.update(locations=[{"name": "Pallet Town"}], items=[{"name": "Potion"}])
+            readback_path.write_bytes(encode(readback))
+
+            record = coexistence_typed_readback_record(work, typed_error, "legacy-sha", "native-sha")
+            self.assertEqual(record["typedReads"], readback)
+            self.assertEqual(
+                record["typedReadBinding"],
+                {
+                    "legacySHA256": "legacy-sha",
+                    "nativeSHA256": "native-sha",
+                    "valuesSHA256": hashlib.sha256(encode(readback)).hexdigest(),
+                },
+            )
+
+            incomplete = dict(readback)
+            incomplete.pop("bagDetailsForBerryItem")
+            readback_path.write_bytes(encode(incomplete))
+            with self.assertRaisesRegex(ValueError, "missing or unexpected fields"):
+                coexistence_typed_readback_record(work, typed_error, "legacy-sha", "native-sha")
+
+            readback_path.unlink()
+            with self.assertRaisesRegex(ValueError, "coexistence-typed-reads.json"):
+                coexistence_typed_readback_record(work, typed_error, "legacy-sha", "native-sha")
+
+            typed_error.write_bytes(encode({"error": "typed query failed"}))
+            self.assertIsNone(
+                coexistence_typed_readback_record(work, typed_error, "legacy-sha", "native-sha")
+            )
 
     def test_compact_typed_fixture_substitution_fails_before_comparison(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -166,6 +328,25 @@ class PokemonReferenceVerificationTests(unittest.TestCase):
             if args.output_dir.name == "rejected":
                 (work / "native-error.txt").write_text("wrong destination")
                 raise ValueError("wrong destination")
+            report["pairValidationInputs"] = {"legacy": {}, "native": {}}
+            descriptor = {
+                "format": "PokedexCatalogPair", "schemaVersion": 1,
+                "generationID": "legacy-store-generation", "inputIdentity": "reviewed-input-identity",
+                "artifacts": {
+                    "legacy": {"fileName": "Pokedex.sqlite", "format": "CoreData", "sha256": "a" * 64,
+                               "bytes": 17, "generationID": "legacy-store-generation"},
+                    "native": {"fileName": CATALOG_NAME, "format": "PokemonReference", "schemaVersion": 3,
+                               "scope": "fixture", "sha256": "b" * 64, "bytes": 9,
+                               "generationID": "legacy-store-generation"},
+                },
+            }
+            descriptor_bytes = encode(descriptor)
+            (work / PAIR_FILE_NAME).write_bytes(descriptor_bytes)
+            report["catalogPair"] = {
+                "generationID": "legacy-store-generation",
+                "inputIdentity": "reviewed-input-identity",
+                "descriptorSha256": hashlib.sha256(descriptor_bytes).hexdigest(),
+            }
             return candidate
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -176,8 +357,24 @@ class PokemonReferenceVerificationTests(unittest.TestCase):
             with patch("Scripts.pokemon_reference_verification.verify", side_effect=run_stages), redirect_stderr(io.StringIO()):
                 accepted = root / "accepted"
                 self.assertEqual(main([*flags, "--output-dir", str(accepted)]), 0)
-                self.assertEqual({p.name for p in accepted.iterdir()}, {CATALOG_NAME, "verification.json"})
-                self.assertTrue(json.loads((accepted / "verification.json").read_bytes())["passed"])
+                self.assertEqual({p.name for p in accepted.iterdir()},
+                                 {CATALOG_NAME, "verification.json", PAIR_FILE_NAME, PAIR_VALIDATION_FILE_NAME})
+                semantic_bytes = (accepted / "verification.json").read_bytes()
+                descriptor_bytes = (accepted / PAIR_FILE_NAME).read_bytes()
+                validation = json.loads((accepted / PAIR_VALIDATION_FILE_NAME).read_bytes())
+                report = json.loads(semantic_bytes)
+                self.assertEqual(set(validation), {
+                    "schemaVersion", "status", "generationID", "inputIdentity", "pairDescriptorSha256",
+                    "legacyValidationSha256", "nativeValidationSha256", "semanticReportSha256",
+                })
+                self.assertEqual(set(report["catalogPair"]), {"generationID", "inputIdentity", "descriptorSha256"})
+                self.assertEqual(report["catalogPair"]["descriptorSha256"],
+                                 hashlib.sha256(descriptor_bytes).hexdigest())
+                self.assertTrue(report["passed"])
+                self.assertEqual(validation["schemaVersion"], 1)
+                self.assertEqual(validation["status"], "passed")
+                self.assertEqual(validation["pairDescriptorSha256"], hashlib.sha256(descriptor_bytes).hexdigest())
+                self.assertEqual(validation["semanticReportSha256"], hashlib.sha256(semantic_bytes).hexdigest())
                 rejected = root / "rejected"
                 self.assertNotEqual(main([*flags, "--output-dir", str(rejected)]), 0)
                 previous = (rejected / "verification.json").read_bytes()
@@ -195,7 +392,7 @@ class PokemonReferenceVerificationTests(unittest.TestCase):
             crawler.mkdir()
             legacy = root / "legacy/Pokedex.sqlite"
             legacy.parent.mkdir()
-            legacy.write_bytes(b"stage fixture")
+            write_legacy_fixture(legacy)
             # Supply the captured crawler revision without a network checkout.
             git = root / "git"
             git.write_text('#!/bin/sh\n[ "$3" = rev-parse ] && [ "$4" = HEAD ] || exit 1\necho "$TEST_REVISION"\n')
@@ -227,6 +424,61 @@ class PokemonReferenceVerificationTests(unittest.TestCase):
                     log = output / "diagnostics/inspect-legacy-reference.log"
                     self.assertEqual(log.read_text(), f"{header}\n{detail}\n")
                     self.assertFalse((output / CATALOG_NAME).exists())
+
+
+class CatalogCoexistenceProjectionTests(unittest.TestCase):
+    def setUp(self):
+        self.definition = {
+            "datasetIndex": {"sword": 30},
+            "semanticScalarFields": COEXISTENCE_SCALAR_FIELDS,
+        }
+
+        def record(entity, key, relationships):
+            values = {field: "null" for field in COEXISTENCE_SCALAR_FIELDS[entity]}
+            if "z_game" in values:
+                values["z_game"] = "string:sword"
+            if "i_gameIndex" in values:
+                values["i_gameIndex"] = "number:30"
+            if "i_nameIndex" in values:
+                values["i_nameIndex"] = "number:0"
+            return key, values, relationships
+
+        self.rows = {
+            "StoredLocation": [record("StoredLocation", "location-key", {
+                "locationPokemon": ["encounter-key"], "z_maps": ["map-key", "map-key"],
+            })],
+            "StoredLocationMap": [record("StoredLocationMap", "map-key", {"z_location": ["location-key"]})] * 2,
+            "StoredLocationPokemon": [record("StoredLocationPokemon", "encounter-key", {
+                "z_location": ["location-key"], "z_pokemon": [],
+            })],
+            "StoredItem": [record("StoredItem", "item-key", {"bagInfo": ["bag-key"], "berryInfo": ["berry-key"]})],
+            "StoredBagItemInfo": [record("StoredBagItemInfo", "bag-key", {"z_item": ["item-key"]})],
+            "StoredBerryItemInfo": [record("StoredBerryItemInfo", "berry-key", {"z_item": ["item-key"]})],
+        }
+
+    def test_duplicate_stable_keys_keep_each_record_and_relationship_order(self):
+        expected = project_catalog_coexistence(self.definition, self.rows.__getitem__)
+        map_metrics = expected["byFamilyAndDataset"]["maps"]["sword"]
+        self.assertEqual(map_metrics["records"]["count"], 2)
+        self.assertEqual(map_metrics["relationships"]["count"], 2)
+        self.assertEqual(expected["byFamilyAndDataset"]["locations"]["sword"]["relationships"]["count"], 2)
+
+        self.rows["StoredLocationMap"].reverse()
+        self.assertEqual(project_catalog_coexistence(self.definition, self.rows.__getitem__), expected)
+        self.rows["StoredLocationMap"].pop()
+        self.assertTrue(compare_metrics(project_catalog_coexistence(self.definition, self.rows.__getitem__), expected))
+
+    def test_disappeared_coexistence_finding_fails_reconciliation(self):
+        finding = {
+            "code": "duplicate_stable_key", "entity": "StoredLocationMap", "key": "map-key",
+            "message": "Found 2 records with the same stable key", "severity": "warning",
+        }
+        expected = [dict(finding, phase="database", scope="projected", occurrences=1)]
+        definition = {"retainedSchemaV2ScalarFields": {}, "semanticScalarFields": COEXISTENCE_SCALAR_FIELDS}
+        result = reconcile(expected, [], [], definition, scoped=True, inputs=set(), prefixes=())
+        self.assertEqual(result["expectedOccurrences"], 1)
+        self.assertEqual(result["observedOccurrences"], 0)
+        self.assertEqual(result["changes"][0]["candidateOccurrences"], 0)
 
 
 class ScopedProjectionTests(unittest.TestCase):
@@ -344,7 +596,7 @@ class MoveProjectionTests(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON")
-        create_reference_database(self.db, "fixture")
+        create_reference_database(self.db, "fixture", version=3, generation_id=FIXTURE_GENERATION_ID)
         self.definition = dict(self.moves["definition"], datasetIndex={"sword": 30, "national": 37})
         self.db.executemany("INSERT INTO dataset VALUES (?,?)", self.definition["datasetIndex"].items())
 
@@ -360,6 +612,8 @@ class MoveProjectionTests(unittest.TestCase):
                 (5,'sword',58,'Ice Beam','ice-beam','Ice','special',1,100,90,10,16,0,'Ice','one',0,1,1,1,1,1,'',''),
                 (4,'national',58,'Ice Beam','ice-beam','Ice','special',1,100,90,10,16,0,'Ice','one',0,1,1,1,1,1,'','');
             INSERT INTO machine VALUES (8,'sword',2,5,5);
+            INSERT INTO item VALUES
+                (14,'national',1,'Ice Stone','ice-stone',4,'ice-stone',0,'','',NULL);
             INSERT INTO learnsetEntry VALUES (20,'national','Machine',0,7,4,8), (12,'national','Breeding',0,7,4,NULL);
             INSERT INTO learnsetFather VALUES (12,2), (12,1);
             INSERT INTO evolution VALUES
@@ -369,7 +623,7 @@ class MoveProjectionTests(unittest.TestCase):
         """)
 
     def test_schema_rejects_stale_metadata_history_foreign_keys_and_ddl_drift(self):
-        native_schema(self.db, "fixture")
+        native_schema(self.db, "fixture", FIXTURE_GENERATION_ID)
         for sql, error in (
                 ("DELETE FROM grdb_migrations WHERE identifier='native-reference-v1'", "migration"),
                 ("UPDATE catalogMetadata SET inputIdentity='substitute'", "metadata"),
@@ -379,36 +633,36 @@ class MoveProjectionTests(unittest.TestCase):
                 self.db.execute("SAVEPOINT drift")
                 self.db.execute(sql)
                 with self.assertRaisesRegex(ValueError, error):
-                    native_schema(self.db, "fixture")
+                    native_schema(self.db, "fixture", FIXTURE_GENERATION_ID)
                 self.db.execute("ROLLBACK TO drift")
                 self.db.execute("RELEASE drift")
         self.db.commit()
         self.db.execute("PRAGMA foreign_keys=OFF")
         self.db.execute("INSERT INTO learnsetFather VALUES (999,999)")
         with self.assertRaisesRegex(ValueError, "foreign-key"):
-            native_schema(self.db, "fixture")
+            native_schema(self.db, "fixture", FIXTURE_GENERATION_ID)
         old = sqlite3.connect(":memory:")
         self.addCleanup(old.close)
         create_reference_database(old, "fixture", version=1)
         with self.assertRaisesRegex(ValueError, "metadata"):
-            native_schema(old, "fixture")
+            native_schema(old, "fixture", FIXTURE_GENERATION_ID)
 
     def test_schema_rejects_reversed_migration_history(self):
         self.db.executescript("""
             DELETE FROM grdb_migrations;
-            INSERT INTO grdb_migrations VALUES ('native-reference-v2'), ('native-reference-v1');
+            INSERT INTO grdb_migrations VALUES ('native-reference-v3'), ('native-reference-v2'), ('native-reference-v1');
         """)
         with self.assertRaisesRegex(ValueError, "native migration history"):
-            native_schema(self.db, "fixture")
+            native_schema(self.db, "fixture", FIXTURE_GENERATION_ID)
 
     def test_schema_excludes_sqlite_statistics_and_detects_sqlite_named_user_index(self):
-        pristine = native_schema(self.db, "fixture")
+        pristine = native_schema(self.db, "fixture", FIXTURE_GENERATION_ID)
         self.db.execute("ANALYZE")
         self.assertIsNotNone(self.db.execute("SELECT 1 FROM sqlite_schema WHERE name='sqlite_stat1'").fetchone())
-        self.assertEqual(native_schema(self.db, "fixture"), pristine)
+        self.assertEqual(native_schema(self.db, "fixture", FIXTURE_GENERATION_ID), pristine)
         self.db.execute("CREATE INDEX sqliteReviewIndex ON move(moveIndex)")
         with self.assertRaisesRegex(ValueError, "tables, indexes or constraints"):
-            native_schema(self.db, "fixture")
+            native_schema(self.db, "fixture", FIXTURE_GENERATION_ID)
 
     def test_permuted_ids_preserve_projection_and_valid_evolution_swap_changes_only_relationships(self):
         self.seed()
@@ -571,17 +825,90 @@ class MoveProjectionTests(unittest.TestCase):
         self.assertEqual(delta["scope"], "projected")
         self.assertEqual(delta["candidateOccurrences"], delta["baselineOccurrences"] - 1)
 
+    def test_cached_native_is_freshly_projected_without_regeneration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source = root / "input" / "Pokedex.sqlite"
+            source.parent.mkdir()
+            write_legacy_fixture(source)
+            cached = root / "cache" / CATALOG_NAME
+            cached.parent.mkdir()
+            generation_id = legacy_generation_id(source)
+            with sqlite3.connect(cached) as db:
+                create_reference_database(
+                    db,
+                    self.baseline["manifest"]["inputIdentitySHA256"],
+                    version=3,
+                    generation_id=generation_id,
+                )
+            db.close()
+            cached_digest = hashlib.sha256(cached.read_bytes()).hexdigest()
+            output = root / "verification"
+            flags = [
+                "--repository-root", str(root / "repo"), "--crawlers-root", str(root / "crawlers"),
+                "--legacy-database", str(source), "--baseline-manifest", str(BASELINE),
+                "--output-dir", str(output), "--tool", "/unused", "--native-database", str(cached),
+            ]
+            stage_calls = []
+
+            def stages(_tool, stage, arguments, work):
+                stage_calls.append(stage)
+                stage_root = Path(arguments[3])
+                if stage == "inspect-legacy-reference":
+                    validation = dict(self.baseline["original"])
+                    validation.update(
+                        snapshotSchemaVersion=self.baseline["original"]["schemaVersion"],
+                        issues=[],
+                        passed=True,
+                    )
+                    (stage_root / "validation.json").write_bytes(encode(validation))
+                    (stage_root / "preflight.json").write_bytes(encode({"findings": [], "passed": True}))
+                    for entity in (*FAMILIES, *COEXISTENCE_SCALAR_FIELDS, "StoredPokemonForm"):
+                        (stage_root / (entity + ".jsonl")).touch()
+                else:
+                    self.assertEqual(stage, "verify-native-reference")
+                    native_copy = Path(arguments[-1])
+                    self.assertEqual(native_copy.name, CATALOG_NAME)
+                    self.assertNotEqual(native_copy, cached)
+                    self.assertEqual(native_copy.read_bytes(), cached.read_bytes())
+                    (stage_root / "decimal-strings.json").write_bytes(b"{}")
+                    (stage_root / "typed-reads.json").write_bytes(encode(self.baseline["typedReads"]))
+                    (stage_root / "move-typed-reads.json").write_bytes(encode(self.moves["typedReads"]))
+                    (stage_root / "coexistence-typed-reads.json").write_bytes(
+                        encode(make_coexistence_readback_fixture())
+                    )
+
+            original_metrics = {
+                key: self.baseline["manifest"][key]
+                for key in ("total", "byFamily", "byDataset", "byFamilyAndDataset")
+            }
+            with (
+                patch("Scripts.pokemon_reference_verification.check_reviewed_inputs"),
+                patch("Scripts.pokemon_reference_verification.project", return_value=original_metrics),
+                patch("Scripts.pokemon_reference_verification.run_stage", side_effect=stages),
+                redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(main(flags), 5)
+
+            report = json.loads((output / "verification.json").read_bytes())
+            self.assertFalse(report["passed"])
+            if stage_calls != ["inspect-legacy-reference", "verify-native-reference"]:
+                self.fail(f"unexpected reference stages {stage_calls}: {report.get('error')!r}")
+            self.assertEqual(hashlib.sha256(cached.read_bytes()).hexdigest(), cached_digest)
+
     def test_scoped_command_retains_both_failed_comparisons_when_writers_agree(self):
         # Empty streams agree with each other. Both must fail the genuine frozen counts.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             source = root / "input/Pokedex.sqlite"
             source.parent.mkdir()
-            source.write_bytes(b"selected legacy fixture")
+            write_legacy_fixture(source)
             output = root / "verification"
             flags = ["--repository-root", str(root / "repo"), "--crawlers-root", str(root / "crawlers"),
                      "--legacy-database", str(source), "--baseline-manifest", str(BASELINE),
                      "--output-dir", str(output), "--tool", str(root / "tool")]
+            coexistence_typed_reads = make_coexistence_readback_fixture()
+            coexistence_typed_reads.update(locations=[{"name": "Pallet Town"}], items=[{"name": "Potion"}])
 
             def stages(tool, stage, args, directory):
                 work = directory / "stages"
@@ -591,18 +918,22 @@ class MoveProjectionTests(unittest.TestCase):
                     validation.update(snapshotSchemaVersion=original["schemaVersion"], issues=[], passed=True)
                     (work / "validation.json").write_bytes(encode(validation))
                     (work / "preflight.json").write_bytes(encode({"findings": [], "passed": True}))
-                    for entity in (*FAMILIES, "StoredPokemonForm"):
+                    for entity in (*FAMILIES, *COEXISTENCE_SCALAR_FIELDS, "StoredPokemonForm"):
                         (work / (entity + ".jsonl")).touch()
                 else:
                     (work / "candidate").mkdir()
                     db = sqlite3.connect(work / "candidate" / CATALOG_NAME)
                     with db:
-                        create_reference_database(db, self.baseline["manifest"]["inputIdentitySHA256"])
+                        create_reference_database(
+                            db, self.baseline["manifest"]["inputIdentitySHA256"], version=3,
+                            generation_id="legacy-store-generation",
+                        )
                         db.executemany("INSERT INTO dataset VALUES (?,?)", self.moves["definition"]["datasetIndex"].items())
                     db.close()
                     (work / "decimal-strings.json").write_bytes(b"{}")
                     (work / "typed-reads.json").write_bytes(encode(self.baseline["typedReads"]))
                     (work / "move-typed-reads.json").write_bytes(encode(self.moves["typedReads"]))
+                    (work / "coexistence-typed-reads.json").write_bytes(encode(coexistence_typed_reads))
 
             original_metrics = {k: self.baseline["manifest"][k] for k in ("total", "byFamily", "byDataset", "byFamilyAndDataset")}
             with (patch("Scripts.pokemon_reference_verification.check_reviewed_inputs"),
@@ -611,9 +942,19 @@ class MoveProjectionTests(unittest.TestCase):
                 self.assertEqual(main(flags), 5)
             result = json.loads((output / "verification.json").read_bytes())
             self.assertFalse(result["passed"])
-            self.assertEqual(result["projectionVersion"], 2)
+            self.assertEqual(result["projectionVersion"], 1)
             self.assertEqual(result["originalProjection"]["projectionVersion"], 1)
-            self.assertEqual(result["nativeArtifactClassification"], "partialReadOnlyNonShipping")
+            self.assertEqual(result["nativeArtifactClassification"], "completeReadOnlyCoexistence")
+            coexistence = result["catalogCoexistence"]
+            self.assertEqual(coexistence["typedReads"], coexistence_typed_reads)
+            self.assertEqual(
+                coexistence["typedReadBinding"],
+                {
+                    "legacySHA256": result["legacy"]["sha256"],
+                    "nativeSHA256": result["native"]["sha256"],
+                    "valuesSHA256": hashlib.sha256(encode(coexistence_typed_reads)).hexdigest(),
+                },
+            )
             expanded = result["moveReference"]
             for side in ("legacy", "native"):
                 self.assertEqual(expanded[side]["projection"]["total"]["records"]["count"], 0)

@@ -1,5 +1,6 @@
 import Foundation
 import PokedexCore
+import SQLiteData
 
 /// Both writers use these values before legacy-only families attach their relationships.
 /// Species without a form stay available to the legacy loader until its cleanup pass.
@@ -197,6 +198,551 @@ public struct CatalogReferenceInputs {
             }
         }
         return result
+    }
+}
+
+/// Direct, reviewed inputs for locations, encounters and item details.
+public struct CatalogCoexistenceInputs {
+    public let locations: [NativeLocation]
+    public let maps: [NativeLocationMap]
+    public let encounters: [NativeLocationPokemon]
+    public let items: [NativeCatalogItem]
+    public let bagItemInfo: [NativeBagItemInfo]
+    public let berryItemInfo: [NativeBerryItemInfo]
+
+    public init(loader: Helper, reference: CatalogReferenceInputs) throws {
+        var locationRows: [NativeLocation] = []
+        var maps: [NativeLocationMap] = []
+        var encounters: [NativeLocationPokemon] = []
+        var nextLocationID = 1
+        var nextMapID = 1
+        var nextEncounterID = 1
+        var locationIDs: [LocationIdentity: Int] = [:]
+        var pokemonIDs: [Game: [String: Int]] = [:]
+        for input in reference.pokemon where !input.forms.isEmpty {
+            pokemonIDs[input.game, default: [:]][CatalogLearnsets.speciesKey(for: input.pokemon.name)] = input.pokemon.id
+        }
+        var locationLinks: [String: [String: String]] = [:]
+        for row in loader.loadTSV(from: "Research/LocationExternalLinks.tsv") {
+            guard let region = row["region"], let name = row["name"] else { continue }
+            locationLinks["\(region)-\(name)"] = row
+        }
+
+        func location(_ candidate: String, sourceRegion: String, game: Game) throws -> Int {
+            let name = Self.resolvedLocationName(candidate, game: game)
+            let region = Self.resolvedRegionName(location: name, sourceRegion: sourceRegion)
+            let key = LocationIdentity(game: game, region: region, name: name)
+            if let existing = locationIDs[key] { return existing }
+            guard let regionValue = Region(rawValue: region) else {
+                throw PipelineError.generation("Unknown region \(region) for \(name)")
+            }
+            let links = locationLinks["\(sourceRegion)-\(name)"] ?? locationLinks["\(region)-\(name)"]
+            let row = NativeLocation(
+                id: nextLocationID, dataset: game.rawValue, region: regionValue.rawValue, name: name,
+                canonicalName: name.normalizedForSearch, nameIndex: 0,
+                bulbapediaURL: Self.locationBulbapediaURL(
+                    name: name, game: game, externalURL: links?["bulbapediaURL"]
+                ),
+                pokemonDBURL: links?["pokemonDBURL"].flatMap(Helper.sanitizedURL(from:))?.absoluteString
+            )
+            nextLocationID += 1
+            locationRows.append(row)
+            locationIDs[key] = row.id
+            return row.id
+        }
+
+        func addLocationEntries(_ input: Any, sourceName: String, sourceRegion: String) throws {
+            guard let generations = input as? [String: [String: [String: [String: Any]]]] else {
+                throw PipelineError.generation("Invalid encounter location input for \(sourceName)")
+            }
+            for (generationKey, areas) in generations.sorted(by: { $0.key < $1.key }) {
+                guard let generation = Int(generationKey).flatMap(Generation.init(rawValue:)) else {
+                    throw PipelineError.generation("Unknown location generation \(generationKey)")
+                }
+                for (areaName, methods) in areas.sorted(by: { $0.key < $1.key }) {
+                    for (methodName, methodValue) in methods.sorted(by: { $0.key < $1.key }) {
+                        guard let method = CaptureMethod(rawValue: methodName),
+                              let methodInfo = methodValue as? [String: Any],
+                              let conditions = methodInfo["pokemon"] as? [String: [[String: Any]]] else {
+                            throw PipelineError.generation("Invalid encounter method \(methodName) at \(sourceName)")
+                        }
+                        for (conditionValue, rows) in conditions.sorted(by: { $0.key < $1.key }) {
+                            let condition = conditionValue.removingQuotes()
+                            for row in rows {
+                                guard let speciesName = row["name"] as? String,
+                                      let rawRarity = row["rarity"] as? String,
+                                      let rawLevels = row["levels"] as? String,
+                                      let abbreviations = row["games"] as? [String] else {
+                                    throw PipelineError.generation("Incomplete encounter row at \(sourceName)")
+                                }
+                                let games = try abbreviations.map { try Self.locationGame($0, generation: generation) }
+                                let detail = (row["description"] as? String)?.removingQuotes()
+                                let times: String?
+                                if let values = row["times_of_day"] as? [String] {
+                                    let parsed = try values.map { value -> TimeOfDay in
+                                        guard let time = TimeOfDay(rawValue: value) else {
+                                            throw PipelineError.generation("Unknown encounter time \(value)")
+                                        }
+                                        return time
+                                    }
+                                    times = parsed.map(\.rawValue).joined(separator: ",")
+                                } else {
+                                    times = nil
+                                }
+                                let rate: (type: String, value: String)
+                                if let percent = Int(rawRarity.trimmingCharacters(in: CharacterSet(charactersIn: "%"))) {
+                                    rate = (EncounterRateType.percent.rawValue, String(percent))
+                                } else if rawRarity.lowercased() == "unknown" {
+                                    rate = (EncounterRateType.unknown.rawValue, "")
+                                } else {
+                                    let rarity = EncounterRateRarity(rawValue: rawRarity.lowercased()) ?? .common
+                                    rate = (EncounterRateType.rarity.rawValue, rarity.rawValue)
+                                }
+                                let levels: (low: Int, high: Int?)
+                                if rawLevels == "—" {
+                                    levels = (0, nil)
+                                } else {
+                                    let components = rawLevels.components(separatedBy: "-")
+                                    guard let low = Int(components[0]) else {
+                                        throw PipelineError.generation("Invalid encounter levels \(rawLevels)")
+                                    }
+                                    let high = components.count == 2 ? Int(components[1]) : nil
+                                    if components.count == 2, high == nil {
+                                        throw PipelineError.generation("Invalid encounter levels \(rawLevels)")
+                                    }
+                                    levels = (low, high)
+                                }
+                                let speciesKey = CatalogLearnsets.speciesKey(for: speciesName)
+                                for game in games {
+                                    guard let pokemonID = pokemonIDs[game]?[speciesKey] else { continue }
+                                    let locationID = try location(sourceName, sourceRegion: sourceRegion, game: game)
+                                    encounters.append(NativeLocationPokemon(
+                                        id: nextEncounterID, dataset: game.rawValue, locationID: locationID,
+                                        pokemonID: pokemonID, detail: detail, area: areaName,
+                                        captureMethod: method.rawValue, encounterCondition: condition,
+                                        encounterRate: rate.value, encounterRateType: rate.type,
+                                        levelLow: levels.low, levelHigh: levels.high, timeOfDay: times
+                                    ))
+                                    nextEncounterID += 1
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let standard = try JSONSerialization.jsonObject(with: loader.loadJSONData(from: "Data/PokemonLocations.json"))
+        guard let standardRegions = standard as? [String: [String: Any]] else {
+            throw PipelineError.generation("Invalid PokemonLocations.json")
+        }
+        for (region, entries) in standardRegions.sorted(by: { $0.key < $1.key }) {
+            for (name, value) in entries.sorted(by: { $0.key < $1.key }) {
+                guard !(name == "Fortree City" && region == "hoenn") else { continue }
+                try addLocationEntries(value, sourceName: name, sourceRegion: region)
+            }
+        }
+        let manual = try JSONSerialization.jsonObject(with: loader.loadJSONData(from: "Research/ManualPokemonLocations.json"))
+        guard let manualRegions = manual as? [String: [String: Any]] else {
+            throw PipelineError.generation("Invalid ManualPokemonLocations.json")
+        }
+        for (region, entries) in manualRegions.sorted(by: { $0.key < $1.key }) {
+            for (name, value) in entries.sorted(by: { $0.key < $1.key }) {
+                try addLocationEntries(value, sourceName: name, sourceRegion: region)
+            }
+        }
+
+        // National inherits each species' encounters from its newest game with forms.
+        let nationalPokemonIDs = pokemonIDs[.national] ?? [:]
+        let speciesGroups = Dictionary(grouping: reference.pokemon, by: { CatalogLearnsets.speciesKey(for: $0.pokemon.name) })
+        for key in speciesGroups.keys.sorted() {
+            guard let candidates = speciesGroups[key],
+                  let source = Game.releasedGames.lazy.compactMap({ game in
+                      candidates.first(where: { $0.game == game && !$0.forms.isEmpty })
+                  }).first,
+                  let nationalID = nationalPokemonIDs[key] else { continue }
+            let sourceRows = encounters.filter { $0.pokemonID == source.pokemon.id }
+            for row in sourceRows {
+                guard let sourceLocation = locationRows.first(where: { $0.id == row.locationID }) else {
+                    throw PipelineError.generation("Encounter references a missing location")
+                }
+                let nationalLocationID = try location(sourceLocation.name, sourceRegion: sourceLocation.region, game: .national)
+                encounters.append(NativeLocationPokemon(
+                    id: nextEncounterID, dataset: Game.national.rawValue, locationID: nationalLocationID,
+                    pokemonID: nationalID, detail: row.detail, area: row.area, captureMethod: row.captureMethod,
+                    encounterCondition: row.encounterCondition, encounterRate: row.encounterRate,
+                    encounterRateType: row.encounterRateType, levelLow: row.levelLow, levelHigh: row.levelHigh,
+                    timeOfDay: row.timeOfDay
+                ))
+                nextEncounterID += 1
+            }
+        }
+        for game in [Game.brilliantDiamond, .shiningPearl, .national] {
+            _ = try location("Grand Underground", sourceRegion: Region.sinnoh.rawValue, game: game)
+        }
+
+        let wildDens = try JSONSerialization.jsonObject(with: loader.loadJSONData(from: "Data/PokemonWildDen.json"))
+        guard let denLocations = wildDens as? [String: [String: [String: [[String: Any]]]]] else {
+            throw PipelineError.generation("Invalid PokemonWildDen.json")
+        }
+        let starKeys = ["one", "two", "three", "four", "five"]
+        for (locationName, dens) in denLocations.sorted(by: { $0.key < $1.key }) {
+            for (denName, pools) in dens.sorted(by: { $0.key < $1.key }) {
+                for (poolName, entries) in pools.sorted(by: { $0.key < $1.key }) {
+                    for pool in entries {
+                        var games: [Game] = []
+                        if pool["sword"] as? Bool == true { games.append(.sword) }
+                        if pool["shield"] as? Bool == true { games.append(.shield) }
+                        guard let speciesName = pool["pokemon"] as? String else {
+                            throw PipelineError.generation("Wild den is missing its Pokémon name")
+                        }
+                        for game in games {
+                            guard let pokemonID = pokemonIDs[game]?[CatalogLearnsets.speciesKey(for: speciesName)] else { continue }
+                            let locationID = try location(locationName, sourceRegion: Region.galar.rawValue, game: game)
+                            for (index, key) in starKeys.enumerated() {
+                                guard let text = pool[key] as? String else {
+                                    throw PipelineError.generation("Wild den is missing its \(key)-star rate")
+                                }
+                                guard text != "0%" else { continue }
+                                guard let percent = Int(text.trimmingCharacters(in: CharacterSet(charactersIn: "%"))) else {
+                                    throw PipelineError.generation("Invalid wild den rate \(text)")
+                                }
+                                // The legacy loader leaves levelHigh unset for dens, so Core Data stores its default of 0.
+                                encounters.append(NativeLocationPokemon(
+                                    id: nextEncounterID, dataset: game.rawValue, locationID: locationID,
+                                    pokemonID: pokemonID, detail: nil, area: "Den \(denName)",
+                                    captureMethod: CaptureMethod.wildDen.rawValue, encounterCondition: poolName.removingQuotes(),
+                                    encounterRate: String(percent), encounterRateType: EncounterRateType.percent.rawValue,
+                                    levelLow: -(index + 1), levelHigh: 0, timeOfDay: nil
+                                ))
+                                nextEncounterID += 1
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        for row in loader.loadTSV(from: "Research/LocationMaps.tsv") {
+            let name = try row.required("location")
+            let sourceRegion = try row.required("region")
+            guard let game = Game(rawValue: try row.required("game")) else {
+                throw PipelineError.generation("Unknown map dataset")
+            }
+            maps.append(NativeLocationMap(
+                id: nextMapID, locationID: try location(name, sourceRegion: sourceRegion, game: game),
+                dataset: game.rawValue, areaName: try row.required("areaName"), filename: try row.required("filename")
+            ))
+            nextMapID += 1
+        }
+        var locationIndices: [Int: Int] = [:]
+        for rows in Dictionary(grouping: locationRows, by: \.dataset).values {
+            for (index, row) in rows.sorted(by: Self.locationComesBefore).enumerated() {
+                locationIndices[row.id] = index
+            }
+        }
+        self.locations = locationRows.map { row in
+            return NativeLocation(id: row.id, dataset: row.dataset, region: row.region, name: row.name,
+                                  canonicalName: row.canonicalName, nameIndex: locationIndices[row.id, default: 0],
+                                  bulbapediaURL: row.bulbapediaURL, pokemonDBURL: row.pokemonDBURL)
+        }
+        self.maps = maps
+        self.encounters = encounters
+        let itemInputs = try Self.readItems(loader)
+        self.items = itemInputs.items
+        self.bagItemInfo = itemInputs.bag
+        self.berryItemInfo = itemInputs.berries
+    }
+
+    /// Inserts each table after its referenced datasets and species are present.
+    public func insert(into db: Database) throws {
+        for start in stride(from: 0, to: locations.count, by: 100) {
+            try NativeLocation.insert { Array(locations[start..<min(start + 100, locations.count)]) }.execute(db)
+        }
+        for start in stride(from: 0, to: maps.count, by: 200) {
+            try NativeLocationMap.insert { Array(maps[start..<min(start + 200, maps.count)]) }.execute(db)
+        }
+        for start in stride(from: 0, to: encounters.count, by: 100) {
+            try NativeLocationPokemon.insert { Array(encounters[start..<min(start + 100, encounters.count)]) }.execute(db)
+        }
+        for start in stride(from: 0, to: items.count, by: 100) {
+            try NativeCatalogItem.insert { Array(items[start..<min(start + 100, items.count)]) }.execute(db)
+        }
+        for start in stride(from: 0, to: bagItemInfo.count, by: 200) {
+            try NativeBagItemInfo.insert { Array(bagItemInfo[start..<min(start + 200, bagItemInfo.count)]) }.execute(db)
+        }
+        for start in stride(from: 0, to: berryItemInfo.count, by: 200) {
+            try NativeBerryItemInfo.insert { Array(berryItemInfo[start..<min(start + 200, berryItemInfo.count)]) }.execute(db)
+        }
+    }
+
+    private static func readItems(_ loader: Helper) throws -> (items: [NativeCatalogItem], bag: [NativeBagItemInfo], berries: [NativeBerryItemInfo]) {
+        let source = try JSONDecoder().decode([BulbapediaCatalogItem].self, from: loader.loadJSONData(from: "Data/BulbapediaItems.json"))
+        let descriptions = try CatalogItemDescriptions(loader: loader)
+        let bulbapediaLinks = loader.loadExternalLinksTSV(from: "Research/ItemExternalLinksBulbapedia.tsv")
+        let pokemonDBLinks = loader.loadExternalLinksTSV(from: "Research/ItemExternalLinksPokemonDB.tsv")
+        var itemsByKey: [String: [Game: CatalogItemRecord]] = [:]
+
+        for input in source {
+            let generation = try Self.generation(input.generationIntroduced)
+            for game in Game.releasedGames {
+                let key = sanitizedItemName(input.name)
+                guard !input.name.lowercased().hasSuffix("berry"), itemsByKey[key]?[game] == nil,
+                      let itemDescription = descriptions.description(for: input.name, game: game, bulbapedia: input.descriptions) else {
+                    continue
+                }
+                let pocket = Self.itemPocket(input.pocket, game: game, itemGeneration: generation)
+                let info = input.prices?[game.rawValue]
+                guard let url = Helper.sanitizedURL(from: input.bulbapediaURL.absoluteString) else {
+                    throw PipelineError.generation("Invalid Bulbapedia item URL for \(input.name)")
+                }
+                let pokemonDBURL = pokemonDBLinks[key]?["pokemonDBURL"].flatMap(Helper.sanitizedURL(from:))?.absoluteString
+                itemsByKey[key, default: [:]][game] = CatalogItemRecord(
+                    game: game, name: input.name, generationIntroduced: generation.rawValue,
+                    imageName: input.imageName.removingDiacritics(), itemType: 0, itemDescription: itemDescription,
+                    bulbapediaURL: url.absoluteString, pokemonDBURL: pokemonDBURL,
+                    bag: NativeBagItemInfo(itemID: 0, itemDescription: itemDescription,
+                                           cost: info?.parsedCost.map(Self.legacyPrice),
+                                           sell: info?.parsedSell.map(Self.legacyPrice),
+                                           pocket: pocket?.rawValue),
+                    berry: nil
+                )
+            }
+        }
+
+        for row in loader.loadTSV(from: "Research/Berries.tsv") {
+            guard let game = Game(rawValue: try row.required("game")) else {
+                throw PipelineError.generation("Unknown berry dataset")
+            }
+            let name = try row.required("name")
+            let key = sanitizedItemName(name)
+            let text = try descriptions.pokemonDBDescription(for: name, game: game) ?? row.required("description").removingQuotes()
+            guard let bulbapedia = bulbapediaLinks[key]?["bulbapediaURL"].flatMap(Helper.sanitizedURL(from:)) else {
+                throw PipelineError.generation("Missing Bulbapedia berry link for \(name)")
+            }
+            let pokemonDBURL = pokemonDBLinks[key]?["pokemonDBURL"].flatMap(Helper.sanitizedURL(from:))?.absoluteString
+        func taste(_ key: String) throws -> Int {
+            guard let value = row.optional(key) else { return -1 }
+            guard let result = Int(value) else { throw PipelineError.generation("Invalid berry taste \(key) for \(name)") }
+                return result
+            }
+        let firmness = try Self.firmness(row.required("firmness"), itemName: name)
+        // The legacy loader leaves berry size at the Core Data model's 0.0 default.
+            let berry = NativeBerryItemInfo(
+                itemID: 0, itemDescription: text, firmness: firmness,
+                spicy: try taste("spicy"), dry: try taste("dry"), sweet: try taste("sweet"),
+            bitter: try taste("bitter"), sour: try taste("sour"), sizeInCm: 0
+            )
+            itemsByKey[key, default: [:]][game] = CatalogItemRecord(
+                game: game, name: name, generationIntroduced: try row.integer("generation"),
+                imageName: name.lowercased().replacingOccurrences(of: " ", with: "-").removingDiacritics(),
+                itemType: 1, itemDescription: text, bulbapediaURL: bulbapedia.absoluteString,
+                pokemonDBURL: pokemonDBURL, bag: nil, berry: berry
+            )
+        }
+
+        for key in itemsByKey.keys.sorted() {
+            guard let rows = itemsByKey[key],
+                  let source = Game.releasedGames.lazy.compactMap({ rows[$0] }).first else { continue }
+            itemsByKey[key, default: [:]][.national] = source.copy(for: .national)
+        }
+        for key in itemsByKey.keys.sorted() where itemsByKey[key]?[.scarlet] == nil {
+            guard let national = itemsByKey[key]?[.national] else { continue }
+            itemsByKey[key, default: [:]][.scarlet] = national.copy(for: .scarlet)
+            itemsByKey[key, default: [:]][.violet] = national.copy(for: .violet)
+        }
+
+        var items: [NativeCatalogItem] = []
+        var bag: [NativeBagItemInfo] = []
+        var berries: [NativeBerryItemInfo] = []
+        var nextID = 1
+        for (nameIndex, key) in itemsByKey.keys.sorted().enumerated() {
+            for game in Game.allDatasets {
+                guard let row = itemsByKey[key]?[game] else { continue }
+                let item = NativeCatalogItem(
+                    id: nextID, dataset: game.rawValue, nameIndex: nameIndex, name: row.name,
+                    canonicalName: row.name.normalizedForSearch, generationIntroduced: row.generationIntroduced,
+                    imageName: row.imageName, itemType: row.itemType, itemDescription: row.itemDescription,
+                    bulbapediaURL: row.bulbapediaURL, pokemonDBURL: row.pokemonDBURL
+                )
+                items.append(item)
+                if let detail = row.bag {
+                    bag.append(NativeBagItemInfo(itemID: item.id, itemDescription: detail.itemDescription,
+                                                 cost: detail.cost, sell: detail.sell, pocket: detail.pocket))
+                }
+                if let detail = row.berry {
+                    berries.append(NativeBerryItemInfo(
+                        itemID: item.id, itemDescription: detail.itemDescription, firmness: detail.firmness,
+                        spicy: detail.spicy, dry: detail.dry, sweet: detail.sweet, bitter: detail.bitter,
+                        sour: detail.sour, sizeInCm: detail.sizeInCm
+                    ))
+                }
+                nextID += 1
+            }
+        }
+        return (items, bag, berries)
+    }
+
+    static func generation(_ value: String) throws -> Generation {
+        guard let rawValue = Int(value), let generation = Generation(rawValue: rawValue) else {
+            throw PipelineError.generation("Unknown item generation \(value)")
+        }
+        return generation
+    }
+
+    static func firmness(_ value: String, itemName: String) throws -> String? {
+        guard !value.isEmpty else { return nil }
+        guard BerryFirmness(rawValue: value) != nil else {
+            throw PipelineError.generation("Unknown berry firmness \(value) for \(itemName)")
+        }
+        return value
+    }
+
+    /// Uses the same pocket keys as the legacy loader's item data.
+    static func itemPocket(_ pockets: [String: Pocket], game: Game, itemGeneration: Generation) -> Pocket? {
+        guard itemGeneration != .i else { return .items }
+        if let gamePocket = pockets[game.rawValue] { return gamePocket }
+        guard let generation = game.metadata?.generation else { return nil }
+        return pockets[generationDictionaryKey(generation)]
+    }
+
+    /// Names the generation-wide pocket entries used in the reviewed item JSON.
+    private static func generationDictionaryKey(_ generation: Generation) -> String {
+        switch generation {
+        case .i: return "Generation I"
+        case .ii: return "Generation II"
+        case .iii: return "Generation III"
+        case .iv: return "Generation IV"
+        case .v: return "Generation V"
+        case .vi: return "Generation VI"
+        case .vii: return "Generation VII"
+        case .viii: return "Generation VIII"
+        case .ix: return "Generation IX"
+        case .all: return "National"
+        }
+    }
+
+    /// Matches the legacy model's optional 16-bit price columns.
+    static func legacyPrice(_ value: Int) -> Int {
+        Int(Int16(truncatingIfNeeded: value))
+    }
+
+    /// Orders equal location names by the legacy `Region` enum order.
+    static func locationComesBefore(_ lhs: NativeLocation, _ rhs: NativeLocation) -> Bool {
+        if lhs.name == rhs.name {
+            return Region(rawValue: lhs.region)! < Region(rawValue: rhs.region)!
+        }
+        return lhs.name < rhs.name
+    }
+
+    /// Restores the URL assigned to Grand Underground rows by the legacy loader.
+    static func locationBulbapediaURL(name: String, game: Game, externalURL: String?) -> String? {
+        if name == "Grand Underground", [.brilliantDiamond, .shiningPearl, .national].contains(game) {
+            return "https://bulbapedia.bulbagarden.net/wiki/Grand_Underground"
+        }
+        return externalURL.flatMap(Helper.sanitizedURL(from:))?.absoluteString
+    }
+
+    private static func locationGame(_ abbreviation: String, generation: Generation) throws -> Game {
+        let game: Game?
+        switch generation {
+        case .i: game = ["R": .red, "B": .blue, "Y": .yellow][abbreviation]
+        case .ii: game = ["G": .gold, "S": .silver, "C": .crystal][abbreviation]
+        case .iii: game = ["R": .ruby, "S": .sapphire, "E": .emerald, "FR": .fireRed, "LG": .leafGreen][abbreviation]
+        case .iv: game = ["D": .diamond, "P": .pearl, "Pt": .platinum, "HG": .heartGold, "SS": .soulSilver][abbreviation]
+        case .v: game = ["B": .black, "W": .white, "B2": .black2, "W2": .white2][abbreviation]
+        case .vi: game = ["X": .x, "Y": .y, "OR": .omegaRuby, "AS": .alphaSapphire][abbreviation]
+        case .vii: game = ["S": .sun, "M": .moon, "US": .ultraSun, "UM": .ultraMoon, "LGP": .letsGoPikachu, "LGE": .letsGoEevee][abbreviation]
+        case .viii: game = ["Sw": .sword, "Sh": .shield, "BD": .brilliantDiamond, "SP": .shiningPearl, "LA": .legendsArceus][abbreviation]
+        case .ix: game = ["S": .scarlet, "V": .violet][abbreviation]
+        case .all: game = .national
+        }
+        guard let game else { throw PipelineError.generation("Unknown \(generation) location game abbreviation \(abbreviation)") }
+        return game
+    }
+
+    private static func resolvedLocationName(_ name: String, game: Game) -> String {
+        guard name == "Team Magma/Aqua Hideout" else { return name }
+        if game == .ruby || game == .emerald || game == .omegaRuby { return "Team Magma Hideout" }
+        if game == .sapphire || game == .alphaSapphire { return "Team Aqua Hideout" }
+        return name
+    }
+
+    private static func resolvedRegionName(location: String, sourceRegion: String) -> String {
+        let sevii = Set([
+            "One Island", "Two Island", "Three Island", "Four Island", "Five Island", "Six Island", "Seven Island",
+            "Treasure Beach", "Kindle Road", "Cape Brink", "Bond Bridge", "Three Isle Port", "Three Isle Path",
+            "Resort Gorgeous", "Water Labyrinth", "Five Isle Meadow", "Memorial Pillar", "Outcast Island",
+            "Green Path", "Water Path", "Ruin Valley", "Trainer Tower", "Canyon Entrance", "Sevault Canyon",
+            "Tanoby Ruins", "Mt. Ember", "Berry Forest", "Icefall Cave", "Rocket Warehouse", "Lost Cave",
+            "Altering Cave", "Pattern Bush", "Dotted Hole", "Tanoby Key", "Tanoby Chambers", "Navel Rock", "Birth Island"
+        ])
+        if ["kanto", "hoenn"].contains(sourceRegion.lowercased()), sevii.contains(location) {
+            return Region.seviiIslands.rawValue
+        }
+        return sourceRegion
+    }
+}
+
+private struct LocationIdentity: Hashable {
+    let game: Game
+    let region: String
+    let name: String
+}
+
+private struct BulbapediaCatalogItem: Decodable {
+    struct Price: Decodable {
+        let cost: String
+        let sell: String
+        var parsedCost: Int? { Int(cost) }
+        var parsedSell: Int? { Int(sell) }
+    }
+
+    let bulbapediaURL: URL
+    let descriptions: [String: String]
+    let generationIntroduced: String
+    let imageName: String
+    let name: String
+    let pocket: [String: Pocket]
+    let prices: [String: Price]?
+}
+
+private struct CatalogItemRecord {
+    let game: Game
+    let name: String
+    let generationIntroduced: Int
+    let imageName: String
+    let itemType: Int
+    let itemDescription: String
+    let bulbapediaURL: String
+    let pokemonDBURL: String?
+    let bag: NativeBagItemInfo?
+    let berry: NativeBerryItemInfo?
+
+    func copy(for game: Game) -> CatalogItemRecord {
+        let copiedBag: NativeBagItemInfo?
+        if let bag {
+            copiedBag = NativeBagItemInfo(
+                itemID: 0, itemDescription: bag.itemDescription,
+                cost: bag.cost, sell: bag.sell, pocket: bag.pocket
+            )
+        } else {
+            copiedBag = nil
+        }
+        let copiedBerry: NativeBerryItemInfo?
+        if let berry {
+            copiedBerry = NativeBerryItemInfo(
+                itemID: 0, itemDescription: berry.itemDescription, firmness: berry.firmness,
+                spicy: berry.spicy, dry: berry.dry, sweet: berry.sweet, bitter: berry.bitter,
+                sour: berry.sour, sizeInCm: 0
+            )
+        } else {
+            copiedBerry = nil
+        }
+        return CatalogItemRecord(game: game, name: name, generationIntroduced: generationIntroduced,
+                          imageName: imageName, itemType: itemType, itemDescription: itemDescription,
+                          bulbapediaURL: bulbapediaURL, pokemonDBURL: pokemonDBURL,
+                          bag: copiedBag, berry: copiedBerry)
     }
 }
 

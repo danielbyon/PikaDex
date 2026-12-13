@@ -6,6 +6,7 @@
 //
 
 import CoreData
+import SQLiteData
 import XCTest
 
 @testable import PokedexCore
@@ -76,6 +77,12 @@ final class PersistenceBootstrapTests: XCTestCase {
     func testInMemoryStoresAreReadyAndPreserveContextConfiguration() throws {
         let stores = try PersistenceBootstrap.makeInMemoryForTesting()
 
+        let metadata = try stores.nativeCatalog.read { db in
+            try NativeCatalogMetadata.fetchAll(db)
+        }
+        XCTAssertEqual(metadata.count, 1)
+        XCTAssertEqual(metadata.first?.scope, NativeCatalogSchema.scope)
+
         for container in [stores.pokedexContainer, stores.userDataContainer] {
             XCTAssertEqual(container.persistentStoreCoordinator.persistentStores.count, 1)
             XCTAssertEqual(container.persistentStoreDescriptions.count, 1)
@@ -111,6 +118,11 @@ final class PersistenceBootstrapTests: XCTestCase {
     func testInMemoryStoresAreIsolatedBetweenBootstraps() throws {
         let first = try PersistenceBootstrap.makeInMemoryForTesting()
         let second = try PersistenceBootstrap.makeInMemoryForTesting()
+        let firstCatalog = try XCTUnwrap(first.nativeCatalog as? DatabaseQueue)
+        let secondCatalog = try XCTUnwrap(second.nativeCatalog as? DatabaseQueue)
+        try firstCatalog.write { db in
+            try db.execute(sql: "UPDATE catalogMetadata SET generationID = 'changed-in-first-store'")
+        }
         let caughtPokemon = try JSONDecoder().decode(
             CaughtPokemon.self,
             from: Data(#"{"pokemonName":"Bulbasaur","formName":"Bulbasaur","index":1,"game":"national"}"#.utf8)
@@ -125,6 +137,11 @@ final class PersistenceBootstrapTests: XCTestCase {
         XCTAssertTrue(
             try second.userData.fetch(CaughtPokemon.self, filter: .init(game: .national)).isEmpty
         )
+        let secondGeneration = try second.nativeCatalog.read { db in
+            try String.fetchOne(db, sql: "SELECT generationID FROM catalogMetadata")
+        }
+        XCTAssertEqual(secondGeneration, "isolated-test-generation")
+        XCTAssertFalse(firstCatalog === secondCatalog)
     }
 
     @MainActor
@@ -277,7 +294,36 @@ final class PersistenceBootstrapTests: XCTestCase {
     func testGeneratedCatalogResolvesFromPokedexCoreAndOpens() throws {
         let databaseURL = try XCTUnwrap(Bundle.pokedexCore.url(forResource: "Pokedex", withExtension: "sqlite"))
         XCTAssertTrue(FileManager.default.fileExists(atPath: databaseURL.path))
-        _ = try PersistenceBootstrap.makeBundledCatalogForTesting()
+        let stores = try PersistenceBootstrap.makeBundledCatalogForTesting()
+        let nativeCount = try stores.nativeCatalog.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM pokemon") ?? 0
+        }
+        XCTAssertGreaterThan(nativeCount, 0)
+    }
+
+    func testMissingNativePairFailsBeforeWritableUserDataStoreOpens() throws {
+        let directory = try makeTemporaryDirectory()
+        let userDataURL = directory.appendingPathComponent("UserData.sqlite")
+        let bundleResolver = PersistenceBootstrap.ResourceResolver.bundle(.pokedexCore)
+        let configuration = PersistenceBootstrap.Configuration(
+            resolver: .init(
+                modelURL: bundleResolver.modelURL,
+                resourceURL: { name, extensionName in
+                    if name == "CatalogPair" && extensionName == "json" { return nil }
+                    return bundleResolver.resourceURL(name, extensionName)
+                }
+            ),
+            pokedexStore: .bundledCatalog,
+            userDataStore: .sqlite(userDataURL),
+            validatesBundledCatalog: true
+        )
+
+        assertBootstrapError(try PersistenceBootstrap.make(configuration: configuration)) {
+            XCTAssertEqual($0.stage, .locatingStore)
+            XCTAssertEqual($0.resourceName, "CatalogPair.json")
+            XCTAssertEqual($0.recoveryContext, .verifyBundledResources)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: userDataURL.path))
     }
 
     func testStandaloneGeneratedCatalogOpensReadOnlyWithoutSidecars() throws {
@@ -286,10 +332,18 @@ final class PersistenceBootstrapTests: XCTestCase {
         guard let bundledDatabaseURL = resolver.resourceURL("Pokedex", "sqlite") else {
             return XCTFail("The test bundle must contain Pokedex.sqlite")
         }
+        guard let bundledNativeURL = resolver.resourceURL("PokemonReference", "sqlite"),
+              let bundledPairURL = resolver.resourceURL("CatalogPair", "json") else {
+            return XCTFail("The test bundle must contain a complete catalog pair")
+        }
         let copiedDatabaseURL = directory.appendingPathComponent("Pokedex.sqlite")
+        let copiedNativeURL = directory.appendingPathComponent("PokemonReference.sqlite")
+        let copiedPairURL = directory.appendingPathComponent("CatalogPair.json")
 
         // Generated catalogs are checkpointed into DELETE mode, so they are self-contained without WAL/SHM files.
         try FileManager.default.copyItem(at: bundledDatabaseURL, to: copiedDatabaseURL)
+        try FileManager.default.copyItem(at: bundledNativeURL, to: copiedNativeURL)
+        try FileManager.default.copyItem(at: bundledPairURL, to: copiedPairURL)
         XCTAssertTrue(FileManager.default.fileExists(atPath: copiedDatabaseURL.path))
         for suffix in ["-wal", "-shm"] {
             XCTAssertFalse(FileManager.default.fileExists(atPath: copiedDatabaseURL.path + suffix))
@@ -298,8 +352,17 @@ final class PersistenceBootstrapTests: XCTestCase {
         let configuration = PersistenceBootstrap.Configuration(
             resolver: .init(
                 modelURL: resolver.modelURL,
-                resourceURL: { _, extensionName in
-                    extensionName == "sqlite" ? copiedDatabaseURL : nil
+                resourceURL: { name, extensionName in
+                    switch (name, extensionName) {
+                    case ("Pokedex", "sqlite"):
+                        return copiedDatabaseURL
+                    case ("PokemonReference", "sqlite"):
+                        return copiedNativeURL
+                    case ("CatalogPair", "json"):
+                        return copiedPairURL
+                    default:
+                        return resolver.resourceURL(name, extensionName)
+                    }
                 }
             ),
             pokedexStore: .bundledCatalog,

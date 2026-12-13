@@ -3,13 +3,19 @@
 import base64
 import hashlib
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
 
-from Scripts.pokemon_reference_projection import SLOTS, STATS, encode, put_unique, typed_scalar
+from Scripts.pokemon_reference_projection import (
+    COEXISTENCE_SCALAR_FIELDS, SLOTS, STATS, encode, put_unique, typed_scalar,
+)
 
 
 def canonical_key(entity, *fields):
-    return entity + ":" + ".".join(base64.b64encode(typed_scalar(f).encode()).decode() for f in fields)
+    return stable_key(entity, [typed_scalar(field) for field in fields])
+
+
+def stable_key(entity, components):
+    return entity + ":" + ".".join(base64.b64encode(value.encode()).decode() for value in components)
 
 
 class NativeRows:
@@ -20,6 +26,7 @@ class NativeRows:
         self.db.row_factory = sqlite3.Row
         self.definition = definition
         self.decimal_strings = decimal_strings
+        self._coexistence_cache = None
         self.games = dict(db.execute("SELECT game, databaseIndex FROM dataset"))
         if self.games != definition["datasetIndex"]:
             raise ValueError("native dataset identities or database indices differ from the frozen projection")
@@ -62,7 +69,190 @@ class NativeRows:
             return self.stats()
         if entity == "StoredPokedexNumbers":
             return self.numbers()
+        if entity in COEXISTENCE_SCALAR_FIELDS:
+            return self.coexistence_records(entity)
         raise ValueError(f"unknown reference entity {entity}")
+
+    def coexistence_records(self, entity):
+        rows = self._coexistence_rows()
+        try:
+            return iter(rows[entity])
+        except KeyError as error:
+            raise ValueError(f"unknown coexistence entity {entity}") from error
+
+    def _coexistence_rows(self):
+        if self._coexistence_cache is not None:
+            return self._coexistence_cache
+
+        locations = {row["id"]: dict(row) for row in self.db.execute("SELECT * FROM location")}
+        maps = [dict(row) for row in self.db.execute("SELECT * FROM locationMap")]
+        encounters = [dict(row) for row in self.db.execute("SELECT * FROM locationPokemon")]
+        items = {row["id"]: dict(row) for row in self.db.execute("SELECT * FROM item")}
+        bags = [dict(row) for row in self.db.execute("SELECT * FROM bagItemInfo")]
+        berries = [dict(row) for row in self.db.execute("SELECT * FROM berryItemInfo")]
+
+        location_keys = {
+            ident: canonical_key("StoredLocation", row["dataset"], row["region"], row["name"])
+            for ident, row in locations.items()
+        }
+        item_keys = {
+            ident: canonical_key("StoredItem", row["dataset"], row["name"])
+            for ident, row in items.items()
+        }
+        pokemon_keys = {
+            ident: canonical_key("StoredPokemon", game, species)
+            for ident, (game, species) in self.species.items()
+        }
+        forms = {}
+        for row in self.db.execute("""
+            SELECT f.id, f.ordinal, f.name, p.dataset, p.speciesIndex
+            FROM pokemonForm AS f JOIN pokemon AS p ON p.id = f.pokemonID
+        """):
+            forms[row["id"]] = canonical_key(
+                "StoredPokemonForm", row["dataset"], row["speciesIndex"], row["ordinal"], row["name"]
+            )
+
+        location_keys_by_id = {ident: key for ident, key in location_keys.items()}
+        map_keys = {}
+        maps_by_location = defaultdict(list)
+        for row in maps:
+            location_key = location_keys_by_id[row["locationID"]]
+            key = stable_key("StoredLocationMap", [
+                location_key, typed_scalar(row["areaName"]), typed_scalar(row["filename"]),
+            ])
+            map_keys[row["id"]] = key
+            maps_by_location[row["locationID"]].append(key)
+
+        encounters_by_location = defaultdict(list)
+        encounter_keys = {}
+        for row in encounters:
+            location_key = location_keys_by_id[row["locationID"]]
+            pokemon_key = pokemon_keys.get(row["pokemonID"], "")
+            components = [
+                typed_scalar(row["dataset"]), location_key, pokemon_key, typed_scalar(row["detail"]),
+                typed_scalar(row["area"]), typed_scalar(row["captureMethod"]),
+                typed_scalar(row["encounterCondition"]), typed_scalar(row["encounterRate"]),
+                typed_scalar(row["encounterRateType"]), typed_scalar(row["levelLow"]),
+                typed_scalar(row["levelHigh"]), typed_scalar(row["timeOfDay"]),
+            ]
+            key = stable_key("StoredLocationPokemon", components)
+            encounter_keys[row["id"]] = key
+            encounters_by_location[row["locationID"]].append(key)
+
+        bag_keys = {}
+        bags_by_item = defaultdict(list)
+        for row in bags:
+            item_key = item_keys[row["itemID"]]
+            key = stable_key("StoredBagItemInfo", [item_key])
+            bag_keys[row["itemID"]] = key
+            bags_by_item[row["itemID"]].append(key)
+
+        berry_keys = {}
+        berries_by_item = defaultdict(list)
+        for row in berries:
+            item_key = item_keys[row["itemID"]]
+            key = stable_key("StoredBerryItemInfo", [item_key])
+            berry_keys[row["itemID"]] = key
+            berries_by_item[row["itemID"]].append(key)
+
+        def record(entity, key, values, relationships):
+            if set(values) != set(COEXISTENCE_SCALAR_FIELDS[entity]):
+                raise ValueError(f"native {entity} scalar schema does not match the catalog projection")
+            if set(relationships) != {
+                "StoredLocation": {"locationPokemon", "z_maps"},
+                "StoredLocationMap": {"z_location"},
+                "StoredLocationPokemon": {"z_location", "z_pokemon"},
+                "StoredItem": {"bagInfo", "berryInfo"},
+                "StoredBagItemInfo": {"z_item"},
+                "StoredBerryItemInfo": {"z_item"},
+            }[entity]:
+                raise ValueError(f"native {entity} relationship schema does not match the catalog projection")
+            return key, values, relationships
+
+        result = {entity: [] for entity in COEXISTENCE_SCALAR_FIELDS}
+        for ident, row in locations.items():
+            key = location_keys[ident]
+            values = {
+                "i_nameIndex": typed_scalar(row["nameIndex"]),
+                "z_bulbapediaURL": typed_scalar(row["bulbapediaURL"]),
+                "z_canonicalName": typed_scalar(row["canonicalName"]),
+                "z_game": typed_scalar(row["dataset"]), "z_name": typed_scalar(row["name"]),
+                "z_pokemonDBURL": typed_scalar(row["pokemonDBURL"]), "z_region": typed_scalar(row["region"]),
+            }
+            relationships = {
+                "locationPokemon": sorted(encounters_by_location[ident]),
+                "z_maps": sorted(maps_by_location[ident]),
+            }
+            result["StoredLocation"].append(record("StoredLocation", key, values, relationships))
+
+        for row in maps:
+            location_key = location_keys_by_id[row["locationID"]]
+            result["StoredLocationMap"].append(record(
+                "StoredLocationMap", map_keys[row["id"]],
+                {"z_areaName": typed_scalar(row["areaName"]), "z_filename": typed_scalar(row["filename"])},
+                {"z_location": [location_key]},
+            ))
+
+        for row in encounters:
+            location_key = location_keys_by_id[row["locationID"]]
+            pokemon_key = pokemon_keys.get(row["pokemonID"])
+            values = {
+                "detail": typed_scalar(row["detail"]), "z_area": typed_scalar(row["area"]),
+                "z_captureMethod": typed_scalar(row["captureMethod"]),
+                "z_encounterCondition": typed_scalar(row["encounterCondition"]),
+                "z_encounterRate": typed_scalar(row["encounterRate"]),
+                "z_encounterRateType": typed_scalar(row["encounterRateType"]),
+                "z_game": typed_scalar(row["dataset"]), "z_levelHigh": typed_scalar(row["levelHigh"]),
+                "z_levelLow": typed_scalar(row["levelLow"]), "z_timeOfDay": typed_scalar(row["timeOfDay"]),
+            }
+            relationships = {"z_location": [location_key], "z_pokemon": [pokemon_key] if pokemon_key else []}
+            result["StoredLocationPokemon"].append(
+                record("StoredLocationPokemon", encounter_keys[row["id"]], values, relationships)
+            )
+
+        for ident, row in items.items():
+            key = item_keys[ident]
+            dataset = row["dataset"]
+            values = {
+                "i_gameIndex": typed_scalar(self.games[dataset]), "i_nameIndex": typed_scalar(row["nameIndex"]),
+                "z_bulbapediaURL": typed_scalar(row["bulbapediaURL"]),
+                "z_canonicalName": typed_scalar(row["canonicalName"]), "z_game": typed_scalar(dataset),
+                "z_generationIntroduced": typed_scalar(row["generationIntroduced"]),
+                "z_imageName": typed_scalar(row["imageName"]),
+                "z_itemDescription": typed_scalar(row["itemDescription"]),
+                "z_itemType": typed_scalar(row["itemType"]), "z_name": typed_scalar(row["name"]),
+                "z_pokemonDBURL": typed_scalar(row["pokemonDBURL"]),
+            }
+            relationships = {
+                "bagInfo": sorted(bags_by_item[ident]), "berryInfo": sorted(berries_by_item[ident]),
+            }
+            result["StoredItem"].append(record("StoredItem", key, values, relationships))
+
+        for row in bags:
+            item_key = item_keys[row["itemID"]]
+            values = {
+                "cost": typed_scalar(row["cost"]), "sell": typed_scalar(row["sell"]),
+                "z_itemDescription": typed_scalar(row["itemDescription"]), "z_pocket": typed_scalar(row["pocket"]),
+            }
+            result["StoredBagItemInfo"].append(
+                record("StoredBagItemInfo", bag_keys[row["itemID"]], values, {"z_item": [item_key]})
+            )
+
+        for row in berries:
+            item_key = item_keys[row["itemID"]]
+            values = {
+                "bitter": typed_scalar(row["bitter"]), "dry": typed_scalar(row["dry"]),
+                "sizeInCm": typed_scalar(row["sizeInCm"], self.decimal_strings),
+                "sour": typed_scalar(row["sour"]), "spicy": typed_scalar(row["spicy"]),
+                "sweet": typed_scalar(row["sweet"]), "z_firmness": typed_scalar(row["firmness"]),
+                "z_itemDescription": typed_scalar(row["itemDescription"]),
+            }
+            result["StoredBerryItemInfo"].append(
+                record("StoredBerryItemInfo", berry_keys[row["itemID"]], values, {"z_item": [item_key]})
+            )
+
+        self._coexistence_cache = result
+        return result
 
     def abilities(self):
         for row in self.db.execute("SELECT * FROM ability"):
@@ -108,8 +298,8 @@ class NativeRows:
         """Report native equivalents of the scoped legacy dataset and required-edge checks."""
         issues = []
 
-        def issue(code, entity, key, message):
-            issues.append({"code": code, "entity": entity, "key": key, "message": message, "severity": "error"})
+        def issue(code, entity, key, message, severity="error"):
+            issues.append({"code": code, "entity": entity, "key": key, "message": message, "severity": severity})
 
         required_games = set(self.definition["datasetIndex"])
         pokemon_games = {p[0] for p in self.species.values()}
@@ -127,22 +317,33 @@ class NativeRows:
                 issue("broken_relationship", "StoredPokemonForm",
                       canonical_key("StoredPokemonForm", game, species, row["ordinal"], row["name"]),
                       f"Required relationship z_{missing} is empty")
+        for entity in ("StoredLocationMap", "StoredLocationPokemon"):
+            counts = Counter(key for key, _, _ in self.coexistence_records(entity))
+            for key, count in sorted(counts.items()):
+                if count > 1:
+                    issue("duplicate_stable_key", entity, key,
+                          f"Found {count} records with the same stable key", severity="warning")
         return issues
 
 
-SCOPE = "dataset,pokemon,formsAndStats,pokedexNumbers,abilities,moves,machines,learnsets,evolutions"
-# SHA-256 of the ordered sqlite_schema tuples produced by both reviewed migrations.
-SCHEMA_SHA256 = "eefd9ae52422201b6588f98f925d3c979da534c87c6d10c2ca2b250d0f174a82"
+SCOPE = "dataset,pokemon,formsAndStats,pokedexNumbers,abilities,moves,machines,learnsets,evolutions,locations,maps,encounters,items,bagItems,berryDetails"
+# SHA-256 of the ordered sqlite_schema tuples in the checked v3 migration fixture.
+SCHEMA_SHA256 = "e83cff2eb3b5233c36053be6d7244cbf003e4449e6173109d707e62b6dd3cb2f"
 
 
-def native_schema(db, expected_identity):
-    metadata = [tuple(row) for row in db.execute("SELECT format, version, scope, inputIdentity FROM catalogMetadata")]
-    expected = ("PokemonReference", 2, SCOPE, expected_identity)
+def native_schema(db, expected_identity, expected_generation_id):
+    columns = {row[1] for row in db.execute("PRAGMA table_info(catalogMetadata)")}
+    if "generationID" not in columns:
+        raise ValueError("native metadata is missing the paired generation ID")
+    metadata = [tuple(row) for row in db.execute(
+        "SELECT format, version, scope, inputIdentity, generationID FROM catalogMetadata"
+    )]
+    expected = ("PokemonReference", 3, SCOPE, expected_identity, expected_generation_id)
     if metadata != [expected]:
-        raise ValueError("native metadata has the wrong format, version, projection scope or input identity")
+        raise ValueError("native metadata has the wrong format, version, scope or pair identity")
     migrations = [r[0] for r in db.execute("SELECT identifier FROM grdb_migrations ORDER BY rowid")]
-    if migrations != ["native-reference-v1", "native-reference-v2"]:
-        raise ValueError("native migration history differs from the two reference migrations")
+    if migrations != ["native-reference-v1", "native-reference-v2", "native-reference-v3"]:
+        raise ValueError("native migration history differs from the three reference migrations")
     if [tuple(r) for r in db.execute("PRAGMA integrity_check")] != [("ok",)]:
         raise ValueError("native SQLite integrity check failed")
     broken = db.execute("PRAGMA foreign_key_check").fetchone()

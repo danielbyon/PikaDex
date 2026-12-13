@@ -86,6 +86,56 @@ public struct CanonicalDatabaseSnapshot: Codable, Equatable, Sendable {
             return (entity.name, digest)
         })
     }
+
+    /// Writes the snapshot records used by the independent legacy projections.
+    public func exportReferenceRows(to directory: URL) throws {
+        let relationships: [String: Set<String>] = [
+            "StoredAbility": [],
+            "StoredPokemon": ["z_forms", "z_pokedexNumbers"],
+            "StoredPokemonForm": ["z_pokemon", "z_baseStats", "z_evYield", "z_primaryAbility", "z_secondaryAbility", "z_hiddenAbility",
+                                  "z_learnsetEntries", "z_evolutions"],
+            "StoredStats": [],
+            "StoredPokedexNumbers": ["z_pokemon"],
+            "StoredMove": [],
+            "StoredMachine": ["z_move"],
+            "StoredLearnsetEntry": ["z_form", "z_move", "z_machine", "z_fathers"],
+            "StoredEvolution": ["z_from", "z_to", "move", "pokemon", "ability", "item"],
+            "StoredLocation": ["locationPokemon", "z_maps"],
+            "StoredLocationMap": ["z_location"],
+            "StoredLocationPokemon": ["z_location", "z_pokemon"],
+            "StoredItem": ["bagInfo", "berryInfo"],
+            "StoredBagItemInfo": ["z_item"],
+            "StoredBerryItemInfo": ["z_item"]
+        ]
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        for entity in entities {
+            guard let edges = relationships[entity.name] else { continue }
+            let file = directory.appendingPathComponent(entity.name + ".jsonl")
+            try Data().write(to: file, options: .withoutOverwriting)
+            let handle = try FileHandle(forWritingTo: file)
+            do {
+                var buffer = Data()
+                for row in entity.records {
+                    let scoped = CanonicalDatabaseSnapshot.Record(
+                        key: row.key, attributes: row.attributes,
+                        relationships: row.relationships.filter { edges.contains($0.name) }
+                    )
+                    buffer.append(try encoder.encode(scoped))
+                    buffer.append(0x0A)
+                    if buffer.count >= 512 * 1024 {
+                        try handle.write(contentsOf: buffer)
+                        buffer.removeAll(keepingCapacity: true)
+                    }
+                }
+                try handle.write(contentsOf: buffer)
+                try handle.close()
+            } catch {
+                try? handle.close()
+                throw error
+            }
+        }
+    }
 }
 
 public enum ValidationSeverity: String, Codable, Equatable, Sendable, Comparable {
