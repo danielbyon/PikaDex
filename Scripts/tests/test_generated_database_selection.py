@@ -1,8 +1,10 @@
 import hashlib
 import json
 import os
+import shlex
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -166,6 +168,8 @@ class GeneratedDatabaseSelectionTests(unittest.TestCase):
         expected_legacy_hash=None,
         expected_descriptor_hash=None,
         path_overrides=None,
+        replace_source_directory_after_validation=None,
+        mutate_file_after_validation=None,
         unset=(),
     ):
         environment = os.environ.copy()
@@ -201,6 +205,43 @@ class GeneratedDatabaseSelectionTests(unittest.TestCase):
             environment["PIKADEX_SKIP_GENERATED_DATABASE_CHECK"] = "YES"
         else:
             environment.pop("PIKADEX_SKIP_GENERATED_DATABASE_CHECK", None)
+        if (
+            replace_source_directory_after_validation is not None
+            or mutate_file_after_validation is not None
+        ):
+            hook_directory = self.root / "python-hook"
+            hook_directory.mkdir()
+            replacement_marker = self.root / "pair-directory-replaced"
+            hook = hook_directory / "python3"
+            mutation = ""
+            if replace_source_directory_after_validation is not None:
+                source_directory = Path(replace_source_directory_after_validation)
+                replacement_directory = self.root / "replacement-pair-directory"
+                backup_directory = self.root / "previous-pair-directory"
+                mutation = (
+                    f"    /bin/cp -R {shlex.quote(str(source_directory))} "
+                    f"{shlex.quote(str(replacement_directory))} || exit \"$?\"\n"
+                    f"    /bin/mv {shlex.quote(str(source_directory))} "
+                    f"{shlex.quote(str(backup_directory))} || exit \"$?\"\n"
+                    f"    /bin/mv {shlex.quote(str(replacement_directory))} "
+                    f"{shlex.quote(str(source_directory))} || exit \"$?\"\n"
+                )
+            else:
+                selected_file = Path(mutate_file_after_validation)
+                mutation = f"    printf '\\n' >> {shlex.quote(str(selected_file))} || exit \"$?\"\n"
+            hook.write_text(
+                "#!/bin/sh\n"
+                f"{shlex.quote(sys.executable)} \"$@\"\n"
+                "status=$?\n"
+                "if [ \"${status}\" -eq 0 ] && [ \"$#\" -ge 9 ] && "
+                f"[ ! -e {shlex.quote(str(replacement_marker))} ]; then\n"
+                + mutation
+                + f"    /usr/bin/touch {shlex.quote(str(replacement_marker))}\n"
+                + "fi\n"
+                + "exit \"${status}\"\n"
+            )
+            hook.chmod(0o755)
+            environment["PATH"] = str(hook_directory) + os.pathsep + environment.get("PATH", "")
         return subprocess.run(
             ["/bin/sh", str(SCRIPT)],
             env=environment,
@@ -446,6 +487,65 @@ class GeneratedDatabaseSelectionTests(unittest.TestCase):
 
         self.assertNotEqual(result.returncode, 0)
         self.assert_no_packaged_pair()
+
+    def test_source_directory_replacement_after_validation_is_rejected(self):
+        candidate = self.root / "candidate/Pokedex.sqlite"
+        self.make_legacy_store(candidate)
+        pair_directory = self.root / "candidate/pair"
+        pair = self.make_pair(candidate, pair_directory)
+        self.seed_packaged_pair()
+
+        result = self.run_copy_phase(
+            pair,
+            replace_source_directory_after_validation=pair_directory,
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pair descriptor source directory changed after validation", result.stderr)
+        self.assert_no_packaged_pair()
+        self.assertTrue(pair["descriptor"].is_file())
+
+    def test_descriptor_change_after_validation_is_rejected_without_directory_replacement(self):
+        candidate = self.root / "candidate/Pokedex.sqlite"
+        self.make_legacy_store(candidate)
+        pair_directory = self.root / "candidate/pair"
+        pair = self.make_pair(candidate, pair_directory)
+        self.seed_packaged_pair()
+        source_directory_identity = (pair_directory.stat().st_dev, pair_directory.stat().st_ino)
+
+        result = self.run_copy_phase(
+            pair,
+            mutate_file_after_validation=pair["descriptor"],
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("CatalogPair.json changed after pair validation", result.stderr)
+        self.assert_no_packaged_pair()
+        self.assertEqual(
+            (pair_directory.stat().st_dev, pair_directory.stat().st_ino),
+            source_directory_identity,
+        )
+
+    def test_catalog_change_after_validation_is_rejected_without_directory_replacement(self):
+        candidate = self.root / "candidate/Pokedex.sqlite"
+        self.make_legacy_store(candidate)
+        pair_directory = self.root / "candidate/pair"
+        pair = self.make_pair(candidate, pair_directory)
+        self.seed_packaged_pair()
+        source_directory_identity = (pair_directory.stat().st_dev, pair_directory.stat().st_ino)
+
+        result = self.run_copy_phase(
+            pair,
+            mutate_file_after_validation=pair["native"],
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("PokemonReference.sqlite changed after pair validation", result.stderr)
+        self.assert_no_packaged_pair()
+        self.assertEqual(
+            (pair_directory.stat().st_dev, pair_directory.stat().st_ino),
+            source_directory_identity,
+        )
 
     def test_native_artifact_must_keep_its_expected_name_and_format(self):
         candidate = self.root / "candidate/Pokedex.sqlite"

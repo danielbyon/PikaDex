@@ -169,6 +169,21 @@ sha256_file() {
     printf '%s' "${digest%% *}"
 }
 
+source_parent_directory() {
+    case "$1" in
+        */*) parent_directory="${1%/*}" ;;
+        *) parent_directory="." ;;
+    esac
+    if [ -z "${parent_directory}" ]; then
+        parent_directory=/
+    fi
+    printf '%s' "${parent_directory}"
+}
+
+source_directory_identity() {
+    /usr/bin/stat -f '%d:%i' "$1" 2>/dev/null
+}
+
 validate_pair() {
     legacy_path="$1"
     native_path="$2"
@@ -326,6 +341,16 @@ if [ ! -f "${PAIR_DESCRIPTOR}" ] || [ -L "${PAIR_DESCRIPTOR}" ] || [ ! -s "${PAI
     fail_build_phase 1 "Catalog pair descriptor is missing, empty, or not a regular file: ${PAIR_DESCRIPTOR}"
 fi
 
+selected_legacy_source_directory=$(source_parent_directory "${LEGACY_DATABASE}")
+selected_native_source_directory=$(source_parent_directory "${NATIVE_DATABASE}")
+selected_pair_source_directory=$(source_parent_directory "${PAIR_DESCRIPTOR}")
+selected_legacy_source_identity=$(source_directory_identity "${selected_legacy_source_directory}") || \
+    fail_build_phase 1 "Could not identify the selected legacy catalog source directory."
+selected_native_source_identity=$(source_directory_identity "${selected_native_source_directory}") || \
+    fail_build_phase 1 "Could not identify the selected native catalog source directory."
+selected_pair_source_identity=$(source_directory_identity "${selected_pair_source_directory}") || \
+    fail_build_phase 1 "Could not identify the selected pair descriptor source directory."
+
 if [ "${EXPLICIT_PAIR}" = YES ]; then
     for digest in "${EXPECTED_LEGACY_SHA256}" "${EXPECTED_NATIVE_SHA256}" "${EXPECTED_PAIR_SHA256}"; do
         if [ "${#digest}" -ne 64 ]; then
@@ -399,6 +424,33 @@ function run(argv) {
 JXA
 then
     fail_build_phase 1 "Selected Pokedex.sqlite lacks the complete legacy Core Data catalog metadata."
+fi
+
+recheck_source_directory() {
+    source_recheck_directory="$1"
+    source_recheck_expected_identity="$2"
+    source_recheck_label="$3"
+    source_recheck_current_identity=$(source_directory_identity "${source_recheck_directory}") || \
+        fail_build_phase 1 "The selected ${source_recheck_label} source directory is no longer available."
+    if [ "${source_recheck_current_identity}" != "${source_recheck_expected_identity}" ]; then
+        fail_build_phase 1 "The selected ${source_recheck_label} source directory changed after validation."
+    fi
+}
+
+recheck_source_directory "${selected_pair_source_directory}" "${selected_pair_source_identity}" "pair descriptor"
+recheck_source_directory "${selected_legacy_source_directory}" "${selected_legacy_source_identity}" "legacy catalog"
+recheck_source_directory "${selected_native_source_directory}" "${selected_native_source_identity}" "native catalog"
+rechecked_legacy_digest=$(sha256_file "${LEGACY_DATABASE}" "the rechecked legacy catalog")
+if [ "${rechecked_legacy_digest}" != "${selected_legacy_digest}" ]; then
+    fail_build_phase 1 "Pokedex.sqlite changed after pair validation."
+fi
+rechecked_native_digest=$(sha256_file "${NATIVE_DATABASE}" "the rechecked native catalog")
+if [ "${rechecked_native_digest}" != "${selected_native_digest}" ]; then
+    fail_build_phase 1 "PokemonReference.sqlite changed after pair validation."
+fi
+rechecked_pair_digest=$(sha256_file "${PAIR_DESCRIPTOR}" "the rechecked catalog pair descriptor")
+if [ "${rechecked_pair_digest}" != "${selected_pair_digest}" ]; then
+    fail_build_phase 1 "CatalogPair.json changed after pair validation."
 fi
 
 if resource_directory_is_safe && mkdir -p "${RESOURCE_DIRECTORY}" && resource_directory_is_safe; then

@@ -381,6 +381,10 @@ public enum NativeCatalogSchema {
     }
 }
 
+/// Describes a rejected catalog separately from a failure to access its files.
+///
+/// File-system failures are available through `underlyingError` as their original POSIX error.
+/// User-facing descriptions stay independent of filesystem paths.
 public enum NativeCatalogError: Error, LocalizedError {
     case validation(String)
     case inputIdentityMismatch(expected: String, observed: String)

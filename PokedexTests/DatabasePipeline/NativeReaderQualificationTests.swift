@@ -226,6 +226,50 @@ final class NativeReaderQualificationTests: XCTestCase {
         }
     }
 
+    func testNativeReaderPreservesPOSIXOpenFailuresWithoutExposingPaths() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let missingDirectory = root.appendingPathComponent("missing", isDirectory: true)
+        XCTAssertThrowsError(try NativeCatalogReader.openPair(at: missingDirectory)) { error in
+            self.assertPOSIXFailure(error, code: ENOENT, root: root)
+        }
+
+        let legacyURL = root.appendingPathComponent("Pokedex.sqlite")
+        let nativeURL = root.appendingPathComponent("PokemonReference.sqlite")
+        let descriptorURL = root.appendingPathComponent("CatalogPair.json")
+        try Data().write(to: descriptorURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: descriptorURL.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: descriptorURL.path)
+        }
+
+        XCTAssertThrowsError(try NativeCatalogReader.openPair(
+            legacyURL: legacyURL, nativeURL: nativeURL, descriptorURL: descriptorURL
+        )) { error in
+            self.assertPOSIXFailure(error, code: EACCES, root: root)
+        }
+    }
+
+    private func assertPOSIXFailure(
+        _ error: Error,
+        code: Int32,
+        root: URL,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        guard let nativeError = error as? NativeCatalogError,
+              case let .openFailed(underlying) = nativeError else {
+            return XCTFail("Expected a structured POSIX open error, got \(error)", file: file, line: line)
+        }
+        let posixError = underlying as NSError
+        XCTAssertEqual(posixError.domain, NSPOSIXErrorDomain, file: file, line: line)
+        XCTAssertEqual(posixError.code, Int(code), file: file, line: line)
+        XCTAssertEqual(nativeError.errorDescription, "Cannot open native catalog.", file: file, line: line)
+        XCTAssertFalse(nativeError.localizedDescription.contains(root.path), file: file, line: line)
+    }
+
     func testPopulatedV1MustBeRegenerated() throws {
         try withCatalogURL { url in
             let writer = try DatabaseQueue(path: url.path)

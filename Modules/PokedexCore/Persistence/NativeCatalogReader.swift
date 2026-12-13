@@ -99,8 +99,10 @@ public enum NativeCatalogReader {
     public static func openPair(at directory: URL) throws -> any DatabaseReader {
         do {
             var directoryInfo = stat()
-            guard lstat(directory.path, &directoryInfo) == 0,
-                  (directoryInfo.st_mode & S_IFMT) == S_IFDIR else {
+            guard lstat(directory.path, &directoryInfo) == 0 else {
+                throw posixFailure(errno)
+            }
+            guard (directoryInfo.st_mode & S_IFMT) == S_IFDIR else {
                 throw NativeCatalogError.validation("Catalog pair path is not a regular directory")
             }
             let expectedNames = Set([pairFileName, legacyFileName, nativeFileName])
@@ -244,7 +246,10 @@ public enum NativeCatalogReader {
         let descriptor = try openRegularFile(url)
         defer { _ = Darwin.close(descriptor) }
         var info = stat()
-        guard fstat(descriptor, &info) == 0, info.st_size >= 0, info.st_size <= Int64(maximumBytes) else {
+        guard fstat(descriptor, &info) == 0 else {
+            throw posixFailure(errno)
+        }
+        guard info.st_size >= 0, info.st_size <= Int64(maximumBytes) else {
             throw NativeCatalogError.validation("Catalog pair manifest is too large or unreadable")
         }
         var data = Data()
@@ -255,8 +260,9 @@ public enum NativeCatalogReader {
                 Darwin.read(descriptor, bytes.baseAddress!, bytes.count)
             }
             if count < 0 {
-                if errno == EINTR { continue }
-                throw NativeCatalogError.validation("Could not read catalog pair manifest")
+                let errorNumber = errno
+                if errorNumber == EINTR { continue }
+                throw posixFailure(errorNumber)
             }
             if count == 0 { break }
             data.append(contentsOf: buffer.prefix(count))
@@ -265,7 +271,10 @@ public enum NativeCatalogReader {
             }
         }
         var after = stat()
-        guard fstat(descriptor, &after) == 0, sameFile(info, after), Int64(data.count) == info.st_size else {
+        guard fstat(descriptor, &after) == 0 else {
+            throw posixFailure(errno)
+        }
+        guard sameFile(info, after), Int64(data.count) == info.st_size else {
             throw NativeCatalogError.validation("Catalog pair manifest changed while it was read")
         }
         return data
@@ -274,8 +283,12 @@ public enum NativeCatalogReader {
     private static func requireNoSQLiteSidecars(for url: URL) throws {
         for suffix in ["-wal", "-shm", "-journal"] {
             var information = stat()
-            if lstat(url.path + suffix, &information) == 0 || errno != ENOENT {
+            if lstat(url.path + suffix, &information) == 0 {
                 throw NativeCatalogError.validation("SQLite sidecar exists beside catalog pair artifact: \(url.lastPathComponent)\(suffix)")
+            }
+            let errorNumber = errno
+            guard errorNumber == ENOENT else {
+                throw posixFailure(errorNumber)
             }
         }
     }
@@ -290,7 +303,10 @@ public enum NativeCatalogReader {
         let descriptor = try openRegularFile(url)
         defer { _ = Darwin.close(descriptor) }
         var before = stat()
-        guard fstat(descriptor, &before) == 0, before.st_size > 0 else {
+        guard fstat(descriptor, &before) == 0 else {
+            throw posixFailure(errno)
+        }
+        guard before.st_size > 0 else {
             throw NativeCatalogError.validation("Catalog pair artifact is empty or unreadable: \(url.lastPathComponent)")
         }
         var hasher = SHA256()
@@ -299,14 +315,18 @@ public enum NativeCatalogReader {
         while true {
             let count = Darwin.read(descriptor, buffer, 256 * 1024)
             if count < 0 {
-                if errno == EINTR { continue }
-                throw NativeCatalogError.validation("Could not hash catalog pair artifact: \(url.lastPathComponent)")
+                let errorNumber = errno
+                if errorNumber == EINTR { continue }
+                throw posixFailure(errorNumber)
             }
             if count == 0 { break }
             hasher.update(data: Data(bytes: buffer, count: count))
         }
         var after = stat()
-        guard fstat(descriptor, &after) == 0, sameFile(before, after) else {
+        guard fstat(descriptor, &after) == 0 else {
+            throw posixFailure(errno)
+        }
+        guard sameFile(before, after) else {
             throw NativeCatalogError.validation("Catalog pair artifact changed while hashing: \(url.lastPathComponent)")
         }
         let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
@@ -318,26 +338,38 @@ public enum NativeCatalogReader {
         defer { _ = Darwin.close(descriptor) }
         var information = stat()
         guard fstat(descriptor, &information) == 0 else {
-            throw NativeCatalogError.validation("Could not inspect catalog pair artifact: \(url.lastPathComponent)")
+            throw posixFailure(errno)
         }
         return information
     }
 
     private static func openRegularFile(_ url: URL) throws -> Int32 {
         var info = stat()
-        guard lstat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
+        guard lstat(url.path, &info) == 0 else {
+            throw posixFailure(errno)
+        }
+        guard (info.st_mode & S_IFMT) == S_IFREG else {
             throw NativeCatalogError.validation("Catalog pair artifact is not a safe regular file: \(url.lastPathComponent)")
         }
         let descriptor = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard descriptor >= 0 else {
-            throw NativeCatalogError.validation("Could not open catalog pair artifact: \(url.lastPathComponent)")
+            throw posixFailure(errno)
         }
         var opened = stat()
-        guard fstat(descriptor, &opened) == 0, sameFile(info, opened) else {
+        guard fstat(descriptor, &opened) == 0 else {
+            let error = posixFailure(errno)
+            _ = Darwin.close(descriptor)
+            throw error
+        }
+        guard sameFile(info, opened) else {
             _ = Darwin.close(descriptor)
             throw NativeCatalogError.validation("Catalog pair artifact changed before it was opened")
         }
         return descriptor
+    }
+
+    private static func posixFailure(_ errorNumber: Int32) -> NativeCatalogError {
+        .openFailed(underlying: NSError(domain: NSPOSIXErrorDomain, code: Int(errorNumber)))
     }
 
     private static func sameFile(_ lhs: stat, _ rhs: stat) -> Bool {
