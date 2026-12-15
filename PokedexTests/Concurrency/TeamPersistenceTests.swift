@@ -1,7 +1,8 @@
 import Combine
+import CoreData
 import Dependencies
 import Foundation
-import PokedexCore
+@testable import PokedexCore
 import QuartzCore
 import SwiftUI
 import UIKit
@@ -10,6 +11,168 @@ import XCTest
 
 @MainActor
 final class TeamPersistenceTests: XCTestCase {
+
+    func testStorageFailurePreservesCommittedTeamsOnReopening() async throws {
+        let suiteName = "PikaDex.StorageFailure." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let team = Team(name: "Committed")
+        let storage = AppGroupTeamStorage(suiteName: suiteName)
+        storage.saveTeams([team], forGame: .sword)
+        let store = DefaultTeamStore(storage: storage, notificationCenter: NotificationCenter())
+        let probe = TerminationProbe()
+        let coordinator = StorageFailureCoordinator(terminate: probe.record)
+        coordinator.block(teamStore: store)
+        store.removeTeam(team, forGame: .sword)
+        store.saveTeam(Team(name: "Rejected"), forGame: .sword)
+        coordinator.acknowledge()
+        await fulfillment(of: [probe.called], timeout: 2)
+        XCTAssertEqual(probe.outcomes, [.noPendingWork])
+        XCTAssertEqual(store[.sword], [team])
+        let reopened = DefaultTeamStore(storage: AppGroupTeamStorage(suiteName: suiteName))
+        XCTAssertEqual(reopened[.sword], [team])
+    }
+
+    func testWrappedStorageFailureClassification() {
+        let inner = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))
+        let error = PersistenceBootstrapError(
+            stage: .validatingNativeCatalog,
+            modelName: "PokemonReference",
+            recoveryContext: .preserveStoreForDiagnosis,
+            underlyingError: NativeCatalogError.openFailed(underlying: inner)
+        )
+        XCTAssertTrue(isInsufficientStorage(error))
+        XCTAssertTrue(isInsufficientStorage(NSError(
+            domain: NSCocoaErrorDomain, code: 1,
+            userInfo: [NSMultipleUnderlyingErrorsKey: [CocoaError(.fileReadNoPermission) as NSError, inner]]
+        )))
+        XCTAssertFalse(isInsufficientStorage(NSError(domain: NSPOSIXErrorDomain, code: Int(EIO))))
+        XCTAssertFalse(isInsufficientStorage(NSError(domain: NSSQLiteErrorDomain, code: 11)))
+    }
+
+    func testStorageClassificationRequiresStructuredEvidence() {
+        let full = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))
+        XCTAssertTrue(isInsufficientStorage(NativeCatalogError.openFailed(underlying: full)))
+        XCTAssertTrue(isInsufficientStorage(CocoaError(.fileWriteOutOfSpace)))
+        XCTAssertTrue(isInsufficientStorage(NSError(domain: NSSQLiteErrorDomain, code: 13 | (1 << 8))))
+        XCTAssertTrue(isInsufficientStorage(NSError(domain: NSCocoaErrorDomain, code: 1,
+                                                    userInfo: [NSUnderlyingErrorKey: full])))
+        XCTAssertFalse(isInsufficientStorage(NSError(domain: NSSQLiteErrorDomain, code: 10 | (19 << 8))))
+        XCTAssertFalse(isInsufficientStorage(CocoaError(.fileReadNoPermission)))
+        XCTAssertFalse(isInsufficientStorage(NativeCatalogError.validation("SQLITE_FULL: no space left")))
+    }
+
+    func testStorageFailureWithoutWriterTerminatesOnlyAfterAcknowledgment() {
+        let probe = TerminationProbe()
+        let coordinator = StorageFailureCoordinator(schedule: { _ in XCTFail("No writer to settle") },
+                                                    terminate: probe.record)
+        coordinator.block(teamStore: nil)
+        XCTAssertEqual(coordinator.phase, .blocked)
+        XCTAssertEqual(probe.outcomes, [])
+        coordinator.acknowledge()
+        coordinator.acknowledge()
+        XCTAssertEqual(probe.outcomes, [.noWriter])
+    }
+
+    func testSettlementWithoutAPendingEditDoesNotWrite() async {
+        let probe = TerminationProbe()
+        let storage = RecordingTeamStorage()
+        let coordinator = StorageFailureCoordinator(terminate: probe.record)
+        coordinator.block(teamStore: DefaultTeamStore(storage: storage))
+        coordinator.acknowledge()
+        await fulfillment(of: [probe.called], timeout: 2)
+        XCTAssertEqual(storage.saveCount, 0)
+        XCTAssertEqual(probe.outcomes, [.noPendingWork])
+    }
+
+    func testSettlementConsumesOnlyLatestPendingSnapshot() async {
+        let probe = TerminationProbe()
+        var expire: (@Sendable () -> Void)?
+        let coordinator = StorageFailureCoordinator(schedule: { expire = $0 }, terminate: probe.record)
+        let storage = RecordingTeamStorage()
+        let store = DefaultTeamStore(storage: storage, debounceInterval: 3600)
+        let team = Team(name: "Latest")
+        store.setTeams([Team(name: "Superseded")], forGame: .sword)
+        store.setTeams([team], forGame: .sword)
+        coordinator.block(teamStore: store)
+        store.setTeams([], forGame: .sword)
+        flushPendingTeamWrites(for: .background, teamStore: store)
+        XCTAssertEqual(store[.sword], [team])
+        XCTAssertEqual(storage.saveCount, 0)
+        coordinator.acknowledge()
+        await fulfillment(of: [probe.called], timeout: 2)
+        expire?()
+        XCTAssertEqual(probe.outcomes, [.storageReturned])
+        XCTAssertEqual(storage.saveCount, 1)
+        XCTAssertEqual(storage.savedTeams(for: .sword), [team])
+    }
+
+    func testTerminalDeadlineDoesNotJoinBlockedWriter() async throws {
+        try await checkBlockedWriter(useProductionClock: false)
+    }
+
+    func testProductionDeadlineIsIndependentOfBlockedWriter() async throws {
+        try await checkBlockedWriter(useProductionClock: true)
+    }
+
+    private func checkBlockedWriter(useProductionClock: Bool) async throws {
+        let probe = TerminationProbe()
+        var expire: (@Sendable () -> Void)?
+        let coordinator = useProductionClock
+            ? StorageFailureCoordinator(terminate: probe.record)
+            : StorageFailureCoordinator(schedule: { expire = $0 }, terminate: probe.record)
+        let storage = BlockedTeamStorage()
+        let store = DefaultTeamStore(storage: storage, notificationCenter: NotificationCenter(),
+                                     debounceInterval: 0)
+        let defaults = IsolatedUserDefaults()
+        let purchases = PurchasedProductStateTestHarness()
+        defer { defaults.cleanUp(); purchases.cleanUp() }
+        let settings = AppSettings(userDefaults: defaults.defaults)
+        settings.currentGame = .sword
+        let stores = try PersistenceBootstrap.makeBundledCatalogForTesting()
+        let scope = AppDependencyScope(storeClientReference: StoreClientReference(TestStoreClient()))
+        let mounted = expectation(description: "Interactive content appeared")
+        let removed = expectation(description: "Interactive content disappeared")
+        let blocked = expectation(description: "Blocking surface appeared")
+        let settled = expectation(description: "Writer finished its disposition attempt")
+        settled.assertForOverFulfill = true
+        coordinator.didAttemptSettlement = { settled.fulfill() }
+        let content = scope.rootView(appSettings: settings, purchasedProductState: purchases.state,
+                                     teamStore: store, persistenceStores: stores) {
+            ContentView(isTestProfileActive: true)
+                .onAppear { mounted.fulfill() }
+                .onDisappear { removed.fulfill() }
+        }
+        let root = MountedStorageFailure(coordinator: coordinator, content: content, blocked: blocked)
+        let host = try HostedContentView(rootView: root, size: CGSize(width: 390, height: 844))
+        defer { host.remove() }
+        await fulfillment(of: [mounted], timeout: 2)
+        let team = Team(name: "In flight")
+        store.setTeams([team], forGame: .sword)
+        await fulfillment(of: [storage.entered], timeout: 2)
+        coordinator.block(teamStore: store)
+        store.setTeams([], forGame: .sword)
+        flushPendingTeamWrites(for: .background, teamStore: store)
+        XCTAssertEqual(store[.sword], [team])
+        await fulfillment(of: [removed, blocked], timeout: 2)
+        XCTAssertEqual(coordinator.phase, .blocked)
+        XCTAssertFalse(storage.returned)
+        XCTAssertTrue(probe.outcomes.isEmpty)
+        // The isolated UI journey taps Quit PikaDex. Here the same action races a blocked writer.
+        coordinator.acknowledge()
+        coordinator.acknowledge()
+        expire?()
+        await fulfillment(of: [probe.called], timeout: 4)
+        XCTAssertEqual(probe.outcomes, [.deadline])
+        XCTAssertEqual(storage.returned, false)
+        XCTAssertEqual(storage.count, 1)
+        storage.release.signal()
+        await fulfillment(of: [storage.finished, settled], timeout: 2)
+        coordinator.acknowledge()
+        expire?()
+        XCTAssertEqual(probe.outcomes, [.deadline])
+        XCTAssertEqual(storage.count, 1)
+    }
 
     func testAutomaticTeamEditsPreserveLatestTeamAndMemberValues() async throws {
         let fixture = makeSavedTeam()
@@ -318,5 +481,56 @@ private struct TeamPersistenceLifecycleView: View {
             .onChange(of: driver.phase, initial: true) { _, _ in
                 acknowledgePhase()
             }
+    }
+}
+
+/// Mount both production branches so disappearance is observed independently of store retention.
+@MainActor
+private struct MountedStorageFailure<Content: View>: View {
+    let coordinator: StorageFailureCoordinator
+    let content: Content
+    let blocked: XCTestExpectation
+
+    var body: some View {
+        if coordinator.phase == .normal {
+            content
+        } else {
+            StorageFailureView(coordinator: coordinator)
+                .onAppear { blocked.fulfill() }
+        }
+    }
+}
+
+private final class TerminationProbe: @unchecked Sendable {
+    let called = XCTestExpectation(description: "Termination requested")
+    private let lock = NSLock()
+    private var recorded: [StorageDisposition.Outcome] = []
+    var outcomes: [StorageDisposition.Outcome] { lock.withLock { recorded } }
+
+    func record(_ outcome: StorageDisposition.Outcome) {
+        lock.withLock { recorded.append(outcome) }
+        called.fulfill()
+    }
+}
+
+private final class BlockedTeamStorage: TeamStorage, @unchecked Sendable {
+    let entered = XCTestExpectation(description: "Storage call entered")
+    let finished = XCTestExpectation(description: "Storage call returned")
+    let release = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var calls = 0
+    private var didReturn = false
+    var count: Int { lock.withLock { calls } }
+    var returned: Bool { lock.withLock { didReturn } }
+
+    func loadTeams(forGame game: Game) -> [Team]? { nil }
+
+    func saveTeams(_ teams: [Team], forGame game: Game) {
+        let first = lock.withLock { calls += 1; return calls == 1 }
+        guard first else { return }
+        entered.fulfill()
+        release.wait()
+        lock.withLock { didReturn = true }
+        finished.fulfill()
     }
 }

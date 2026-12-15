@@ -3,7 +3,7 @@ import SQLiteData
 
 /// Reads from the caller's catalog connection. Each operation materializes its
 /// values inside one read transaction, including optional roles and dex numbers.
-public struct PokemonReferenceQueries {
+public struct PokemonReferenceQueries: Sendable {
     /// A Pokémon row returned by a typed catalog query.
     public struct PokemonRow: Codable, Equatable, Sendable {
         public let game: String
@@ -170,6 +170,63 @@ public struct PokemonReferenceQueries {
                           sprite: PokemonImageNameFormatter.menuSpriteName(forPokemonName: pokemon.name, formName: form.name,
                                                                            index: pokemon.speciesIndex),
                           numbers: Self.numbers(db, pokemonID: pokemon.id))
+            }
+        }
+    }
+
+    /// A single form in a particular game. The National number can legitimately be zero.
+    public struct TypeMatch: Hashable, Sendable {
+        public let game: Game
+        public let speciesIndex, ordinal, number: Int
+        public let pokemonName, formName: String
+        public let primary, secondary: PokemonType
+
+        public var sprite: String {
+            PokemonImageNameFormatter.menuSpriteName(
+                forPokemonName: pokemonName, formName: formName, index: speciesIndex
+            )
+        }
+
+        public init(game: Game, speciesIndex: Int, ordinal: Int, number: Int,
+                    pokemonName: String, formName: String, primary: PokemonType, secondary: PokemonType) {
+            self.game = game
+            self.speciesIndex = speciesIndex
+            self.ordinal = ordinal
+            self.number = number
+            self.pokemonName = pokemonName
+            self.formName = formName
+            self.primary = primary
+            self.secondary = secondary
+        }
+    }
+
+    /// Keep the left join so a missing National number fails the read instead of hiding a form.
+    public func matchingForms(game: Game, primary: PokemonType, secondary: PokemonType) async throws -> [TypeMatch] {
+        try await reader.read { db in
+            let rows = try NativePokemonForm
+                .join(NativePokemon.all) { $0.pokemonID.eq($1.id) }
+                .leftJoin(NativePokedexNumber.all) { _, species, dex in
+                    species.id.eq(dex.pokemonID) && dex.dexKind.eq("national")
+                }
+                .where { form, species, _ in
+                    species.dataset.eq(game.rawValue)
+                        && form.primaryType.eq(primary.rawValue)
+                        && form.secondaryType.eq(secondary.rawValue)
+                }
+                .order { form, species, _ in (species.speciesIndex, form.ordinal) }
+                .select { form, species, dex in
+                    (species.speciesIndex, form.ordinal, dex.number, species.name, form.name,
+                     form.primaryType, form.secondaryType)
+                }
+                .fetchAll(db)
+            return try rows.map { index, ordinal, number, name, form, first, second in
+                guard let number, number >= 0, !name.isEmpty, !form.isEmpty,
+                      let first = PokemonType(rawValue: first), let second,
+                      let second = PokemonType(rawValue: second) else {
+                    throw NativeCatalogError.validation("Incomplete form or National number for \(name) in \(game.rawValue).")
+                }
+                return TypeMatch(game: game, speciesIndex: index, ordinal: ordinal, number: number,
+                                 pokemonName: name, formName: form, primary: first, secondary: second)
             }
         }
     }

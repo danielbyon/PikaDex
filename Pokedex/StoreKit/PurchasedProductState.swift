@@ -62,7 +62,7 @@ final class PurchasedProductState: ObservableObject {
 
     // MARK: Properties
 
-    @AppGroupStorage(key: purchasedKey, defaultValue: PokepediaProduct.defaultPurchaseValue)
+    @AppGroupStorage
     var purchaseState: Int64 {
         willSet {
             objectWillChange.send()

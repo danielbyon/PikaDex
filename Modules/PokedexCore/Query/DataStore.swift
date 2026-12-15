@@ -137,6 +137,30 @@ public final class DataStore: NSObject, ObservableObject, @unchecked Sendable {
         }
     }
 
+    /// Resolve the form in this store by name and game. Native IDs are local to the other catalog.
+    @MainActor public func resolveDetailForm(for row: PokemonReferenceQueries.TypeMatch) throws -> PokemonDetailForm? {
+        let context = try contextResult.get()
+        return try performSynchronously(on: context) {
+            let species = PokemonDetailFilter(name: row.pokemonName, game: row.game).makeFetchRequest()
+            // The normal detail lookup takes the first hit, which would hide an ambiguous match.
+            species.fetchLimit = 2
+            let matches = try context.fetch(species)
+            guard matches.count == 1, let pokemon = matches.first else { return nil }
+
+            let request = PokemonDetailFormFilter(
+                pokemonName: row.pokemonName, formName: row.formName, game: row.game
+            ).makeFetchRequest()
+            request.fetchLimit = 2
+            let forms = try context.fetch(request)
+            guard forms.count == 1, let stored = forms.first, stored.z_pokemon === pokemon else { return nil }
+            let form = PokemonDetailForm(result: stored)
+            guard form.game == row.game, form.name == row.formName, form.pokemonName == row.pokemonName else {
+                return nil
+            }
+            return form
+        }
+    }
+
     public func save<T: Persistable>(_ object: T) throws {
         let viewContext = try contextResult.get()
         try performSynchronously(on: viewContext) {

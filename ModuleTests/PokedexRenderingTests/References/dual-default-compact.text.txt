@@ -1,0 +1,25 @@
+- First Type, Fire. Button.
+- Second Type, Flying. Button.
+- Normal: 1x
+- Fighting: ½x
+- Flying: 1x
+- Poison: 1x
+- Ground: 0x
+- Rock: 4x
+- Bug: ¼x
+- Ghost: 1x
+- Steel: ½x
+- Fire: ½x
+- Water: 2x
+- Grass: ¼x
+- Electric: 2x
+- Psychic: 1x
+- Ice: 1x
+- Dragon: 1x
+- Dark: 1x
+- Fairy: ½x
+- 006, Charizard, Fire, Flying. Button.
+- Type Effectiveness. Heading.
+- Pokémon. Heading.
+- Home. Button.
+- Dual Type Checker. Heading.

@@ -1,113 +1,82 @@
-//
-//  DualTypeChecker.swift
-//  
-//
-//  Created by Daniel Byon on 10/22/22.
-//
-
 import PokedexUI
+import PokedexFeatures
 import SwiftUI
 
-public struct DualTypeChecker: View {
-
+/// Preserve the feature store across layout changes and detail navigation.
+struct DualTypeChecker: View {
     let game: Game
+    let stores: PersistenceStores
+    #if DEBUG && targetEnvironment(simulator)
+    private var continuity: ContentViewContinuityProbe?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
+    @StateObject private var session: DualTypeSession
 
-    @Query private var pokemonForms: QueryResults<PokemonDetailForm>
-    @State private var firstType: PokemonType = .fire
-    @State private var secondType: PokemonType = .flying
-    var continuity: ContentViewContinuityProbe? = nil
+    init(game: Game, stores: PersistenceStores, navigation: NavigationStore) {
+        self.game = game
+        self.stores = stores
+        _session = StateObject(wrappedValue: DualTypeSession(game: game, stores: stores) { row, catalog in
+            guard let form = try? catalog.resolveDetailForm(for: row) else { return false }
+            navigation.path.append(Route.content(.pokemonDetailForm(form, pokedex: .national)))
+            return true
+        })
+    }
 
-    private var types: [PokemonType] { PokemonType.allCases.sorted() }
-
-    public var body: some View {
-        Form {
-            Section {
-                TypeSelector(title: "First Type", selectedType: $firstType)
-                    .accessibilityIdentifier("dual-type.first")
-                TypeSelector(title: "Second Type", selectedType: $secondType)
-                    .accessibilityIdentifier("dual-type.second")
+    var body: some View {
+        DualTypeCheckerView(session: session)
+            #if DEBUG && targetEnvironment(simulator)
+            .onAppear {
+                reportContinuity()
+                continuity?.onDualTypeActionsReady?(DualTypeContinuityActions(
+                    setFirstType: { session.firstType.wrappedValue = $0 },
+                    setSecondType: { session.secondType.wrappedValue = $0 }
+                ))
             }
+            #endif
+            .onChange(of: ObjectIdentifier(stores)) { _, _ in session.replaceStores(stores) }
+            .onChange(of: game) { _, value in session.updateGame(value) }
+            #if DEBUG && targetEnvironment(simulator)
+            .onChange(of: continuity == nil ? nil : session.store.loaded) { _, _ in reportContinuity() }
+            .onChange(of: session.selection) { _, _ in reportContinuity() }
+            .onChange(of: horizontalSizeClass) { _, _ in reportContinuity() }
+            #endif
+    }
 
-            Section {
-                PokemonTypeEffectiveness(
-                    primaryType: firstType,
-                    secondaryType: secondType,
-                    kind: .defense,
-                    game: game
-                )
-            } header: {
-                SectionHeader("Type Effectiveness")
-            }
-
-            Section {
-                DualTypePokemonForms(
-                    firstType: firstType,
-                    secondType: secondType,
-                    game: game,
-                    pokemonForms: pokemonForms
-                )
-            } header: {
-                SectionHeader("Pokemon")
-            }
-        }
-        .navigationTitle("Dual Type Checker")
-        .toolbar {
-            ToolbarItemGroup(placement: .navigationBarLeading) {
-                HomeButton()
-            }
-        }
-        .onAppear {
-            $pokemonForms.wrappedValue = .init(
-                firstType: firstType,
-                secondType: secondType,
-                game: game
-            )
-            reportContinuity()
-            continuity?.onDualTypeActionsReady?(
-                DualTypeContinuityActions(
-                    setFirstType: { firstType = $0 },
-                    setSecondType: { secondType = $0 }
-                )
-            )
-        }
-        .onChange(of: firstType) { _, newType in
-            updateFilter(forType: newType)
-            reportContinuity()
-        }
-        .onChange(of: secondType) { _, newType in
-            updateFilter(forType: newType)
-            reportContinuity()
-        }
-        .onChange(of: horizontalSizeClass) { _, _ in
-            reportContinuity()
-        }
+    #if DEBUG && targetEnvironment(simulator)
+    /// Attach the mounted test's callbacks before SwiftUI installs the session.
+    func observingContinuity(_ probe: ContentViewContinuityProbe?) -> Self {
+        var view = self
+        view.continuity = probe
+        return view
     }
 
     private func reportContinuity() {
-        continuity?.onDualTypeSnapshot?(
-            DualTypeContinuitySnapshot(
-                generation: continuity?.transitionGeneration() ?? 0,
-                horizontalSizeClass: horizontalSizeClass,
-                firstType: firstType,
-                secondType: secondType
-            )
-        )
+        continuity?.onDualTypeSnapshot?(DualTypeContinuitySnapshot(
+            generation: continuity?.transitionGeneration() ?? 0,
+            horizontalSizeClass: horizontalSizeClass,
+            storeID: ObjectIdentifier(session.store),
+            game: session.selection.game,
+            loadedGame: session.store.loaded?.game,
+            rows: session.store.rows,
+            canNavigate: session.store.canNavigate,
+            destinationFailed: session.store.destinationFailed,
+            firstType: session.selection.primary,
+            secondType: session.selection.secondary
+        ))
     }
-
-    private func updateFilter(forType type: PokemonType) {
-        $pokemonForms.wrappedValue = .init(
-            firstType: firstType,
-            secondType: secondType,
-            game: game
-        )
-    }
-
+    #endif
 }
 
+#if DEBUG && targetEnvironment(simulator)
 struct DualTypeContinuitySnapshot {
     let generation: Int
     let horizontalSizeClass: UserInterfaceSizeClass?
+    let storeID: ObjectIdentifier
+    let game: Game
+    let loadedGame: Game?
+    let rows: [PokemonReferenceQueries.TypeMatch]
+    let canNavigate: Bool
+    let destinationFailed: Bool
     let firstType: PokemonType
     let secondType: PokemonType
 }
@@ -116,9 +85,4 @@ struct DualTypeContinuityActions {
     let setFirstType: (PokemonType) -> Void
     let setSecondType: (PokemonType) -> Void
 }
-
-struct DualTypeChecker_Previews: PreviewProvider {
-    static var previews: some View {
-        DualTypeChecker(game: .sword)
-    }
-}
+#endif

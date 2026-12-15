@@ -1,0 +1,3 @@
+- 423, Gastrodon, West Sea Form, Water, Ground. Button.
+- 423, Gastrodon, East Sea Form, Water, Ground. Button.
+- Pokémon. Heading.

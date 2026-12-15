@@ -1,0 +1,106 @@
+{
+  "testNodes": [
+    {
+      "children": [
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "duration": "0.0042s",
+                  "durationInSeconds": 0.004204988479614258,
+                  "name": "test_Alpha()",
+                  "nodeIdentifier": "PreviewTests/test_Alpha()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/Synthetic/SyntheticTests/PreviewTests/test_Alpha",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                },
+                {
+                  "duration": "0.00071s",
+                  "durationInSeconds": 0.0007079839706420898,
+                  "name": "test_Beta()",
+                  "nodeIdentifier": "PreviewTests/test_Beta()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/Synthetic/SyntheticTests/PreviewTests/test_Beta",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                }
+              ],
+              "name": "PreviewTests",
+              "nodeIdentifierURL": "test://com.apple.xcode/Synthetic/SyntheticTests/PreviewTests",
+              "nodeType": "Test Suite",
+              "result": "Passed"
+            },
+            {
+              "children": [
+                {
+                  "children": [
+                    {
+                      "children": [
+                        {
+                          "duration": "0.000029s",
+                          "durationInSeconds": 2.8848648071289062e-05,
+                          "name": "1",
+                          "nodeIdentifierURL": "test://com.apple.xcode/Synthetic/SyntheticTests/FeatureTests/Cases/values(_:)?args=6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b",
+                          "nodeType": "Arguments",
+                          "result": "Passed"
+                        },
+                        {
+                          "duration": "0.000015s",
+                          "durationInSeconds": 1.5020370483398438e-05,
+                          "name": "2",
+                          "nodeIdentifierURL": "test://com.apple.xcode/Synthetic/SyntheticTests/FeatureTests/Cases/values(_:)?args=d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35",
+                          "nodeType": "Arguments",
+                          "result": "Passed"
+                        }
+                      ],
+                      "duration": "0.000022s",
+                      "durationInSeconds": 2.193450927734375e-05,
+                      "name": "values(_:)",
+                      "nodeIdentifier": "FeatureTests/Cases/values(_:)",
+                      "nodeIdentifierURL": "test://com.apple.xcode/Synthetic/SyntheticTests/FeatureTests/Cases/values(_:)",
+                      "nodeType": "Test Case",
+                      "result": "Passed"
+                    },
+                    {
+                      "duration": "0.000014s",
+                      "durationInSeconds": 1.4066696166992188e-05,
+                      "name": "defaults()",
+                      "nodeIdentifier": "FeatureTests/Cases/defaults()",
+                      "nodeIdentifierURL": "test://com.apple.xcode/Synthetic/SyntheticTests/FeatureTests/Cases/defaults()",
+                      "nodeType": "Test Case",
+                      "result": "Passed"
+                    }
+                  ],
+                  "name": "Cases",
+                  "nodeIdentifierURL": "test://com.apple.xcode/Synthetic/SyntheticTests/FeatureTests/Cases",
+                  "nodeType": "Test Suite",
+                  "result": "Passed"
+                },
+                {
+                  "duration": "0.000049s",
+                  "durationInSeconds": 4.9114227294921875e-05,
+                  "name": "defaults()",
+                  "nodeIdentifier": "FeatureTests/defaults()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/Synthetic/SyntheticTests/FeatureTests/defaults()",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                }
+              ],
+              "name": "FeatureTests",
+              "nodeIdentifierURL": "test://com.apple.xcode/Synthetic/SyntheticTests/FeatureTests",
+              "nodeType": "Test Suite",
+              "result": "Passed"
+            }
+          ],
+          "name": "SyntheticTests",
+          "nodeIdentifierURL": "test://com.apple.xcode/Synthetic/SyntheticTests",
+          "nodeType": "Unit test bundle",
+          "result": "Passed"
+        }
+      ],
+      "name": "Synthetic",
+      "nodeType": "Test Plan",
+      "result": "Passed"
+    }
+  ]
+}

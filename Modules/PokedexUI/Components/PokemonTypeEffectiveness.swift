@@ -5,7 +5,7 @@
 //  Created by Daniel Byon on 9/28/22.
 //
 
-import PokedexUI
+import PokedexCore
 import SwiftUI
 
 public struct PokemonTypeEffectiveness: View {

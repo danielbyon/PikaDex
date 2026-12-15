@@ -208,6 +208,16 @@ class SimulatorFailureCaptureTests(unittest.TestCase):
             self.assertEqual(run.call_count, 2)
             self.assertEqual(json.loads(manifest_file.read_text()), manifest)
 
+            # Modules failures must never borrow a journey simulator's identity.
+            manifest["firstFailure"]["gate"] = "execute_Modules"
+            with self.assertRaises(ValueError):
+                capture._verified_simulator(root, None, manifest, manifest["gates"][gate])
+            manifest["modulesSimulatorOwnership"] = dict(manifest["uiSimulatorOwnership"],
+                                                         path="inventory/modules-simulator-ownership.json")
+            (evidence / "inventory/modules-simulator-ownership.json").write_text(json.dumps(ownership))
+            observed = capture._verified_simulator(root, None, manifest, manifest["gates"][gate])
+            self.assertEqual(observed["device"], device)
+            manifest["firstFailure"]["gate"] = gate
             # A mismatched checkout cannot launch the log query or replace evidence.
             with (patch.dict(capture.os.environ, environment),
                   patch.object(capture, "capture_tail") as run):

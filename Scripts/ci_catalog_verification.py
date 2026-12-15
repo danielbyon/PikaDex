@@ -347,6 +347,9 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             "initialWorkspaceLock": self.initial_workspace_lock,
             "simulatorDestination": self.simulator_destination,
             "simulatorInfo": self.simulator_info,
+            "modulesSimulatorDestination": self.modules_simulator_destination,
+            "modulesSimulatorInfo": self.modules_simulator_info,
+            "modulesSimulatorOwnerToken": self.modules_simulator_owner_token,
             "uiSimulatorDestination": self.ui_simulator_destination,
             "uiSimulatorInfo": self.ui_simulator_info,
             "uiSimulatorOwnerToken": self.ui_simulator_owner_token,
@@ -469,6 +472,11 @@ class CICatalogVerificationRunner(release.VerificationRunner):
         self.initial_workspace_lock = state["initialWorkspaceLock"]
         self.simulator_destination = state["simulatorDestination"]
         self.simulator_info = state["simulatorInfo"]
+        self.modules_simulator_destination = state.get("modulesSimulatorDestination", "")
+        self.modules_simulator_info = state.get("modulesSimulatorInfo", {})
+        self.modules_simulator_owner_token = state.get("modulesSimulatorOwnerToken")
+        if self.modules_simulator_owner_token is None:
+            self.modules_simulator_owner_token = (self.manifest.get("modulesSimulatorOwnership") or {}).get("ownerToken")
         ui_destination = state.get("uiSimulatorDestination", "")
         ui_info = state.get("uiSimulatorInfo", {})
         self.ui_simulator_owner_token = state.get("uiSimulatorOwnerToken")
@@ -691,6 +699,7 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                     pass
         self.suite_records = self.manifest.get("suites", {})
         self.first_failure = self.manifest.get("firstFailure")
+        self.modules_simulator_owner_token = (self.manifest.get("modulesSimulatorOwnership") or {}).get("ownerToken")
         ownership = self.manifest.get("uiSimulatorOwnership")
         if isinstance(ownership, dict):
             self.ui_simulator_owner_token = ownership.get("ownerToken")
@@ -1570,13 +1579,7 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             if self.first_failure:
                 return 0
             actions = [("stage_handoff_validation", self._validate_stage_handoff), ("pokedex_build", self._app_build)]
-            for suite in self.configuration["suites"]:
-                if suite.get("disposableSimulator") is True:
-                    actions.append(("disposable_simulator_provision", self._provision_disposable_ui_simulator))
-                actions.append((f"enumerate_{suite['name']}", lambda log, suite=suite: self._enumerate_suite(suite, log)))
-                if suite["platform"] == "macos":
-                    actions.append((f"build_for_testing_{suite['name']}", lambda log, suite=suite: self._build_for_testing(suite, log)))
-                actions.append((f"execute_{suite['name']}", lambda log, suite=suite: self._execute_suite(suite, log)))
+            actions.extend(self._suite_plan())
             for name, action in actions:
                 if not self._gate(name, action):
                     break
@@ -1673,13 +1676,25 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                     "message": f"Could not record cache action outcomes: {error}",
                 }
         for name, action in (
+            ("modules_simulator_cleanup", self._cleanup_modules),
             ("disposable_simulator_cleanup", self._cleanup_disposable_ui_simulator),
             ("source_database_integrity", self._source_database_integrity),
             ("evidence_completeness", self._evidence_completeness),
         ):
-            if name in self.gates:
-                self._gate(name, action)
-                self._save_stage_state()
+            if name not in self.gates:
+                continue
+            if name == "modules_simulator_cleanup":
+                previous = self.gates[name]
+                if previous["status"] == "passed":
+                    continue
+                if previous["status"] == "failed":
+                    if previous.get("failureKind") != "runner_interrupted":
+                        continue
+                    # Retain the interrupted attempt and first failure while finishing deletion.
+                    self.gates[name] = {"status": "not_run", "failureKind": None, "exitCode": None,
+                                        "interruptedAttempt": dict(previous)}
+            self._gate(name, action)
+            self._save_stage_state()
         self._release_failure_reserve()
         self.manifest["finishedAt"] = release.utc_now()
         self.manifest["runState"] = "failed" if self.first_failure else "passed"

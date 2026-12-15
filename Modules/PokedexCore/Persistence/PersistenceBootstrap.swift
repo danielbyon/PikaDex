@@ -8,6 +8,7 @@
 import CoreData
 import Foundation
 import SQLiteData
+import GRDB
 
 /// The loaded read-only catalogs and writable user-data store used by PikaDex features.
 ///
@@ -131,6 +132,41 @@ public struct PersistenceBootstrapError: Error, LocalizedError, CustomStringConv
         self.recoveryContext = recoveryContext
         self.underlyingError = underlyingError
     }
+}
+
+/// Classify only structured evidence of a full volume. An I/O error alone
+/// cannot distinguish exhausted space from permissions or a damaged file.
+public func isInsufficientStorage(_ error: any Error) -> Bool {
+    var pending = [error]
+    var visited: [NSError] = []
+    for _ in 0..<32 {
+        guard let current = pending.popLast() else { break }
+        if let database = current as? DatabaseError, database.resultCode == .SQLITE_FULL {
+            return true
+        }
+        if let cause = (current as? PersistenceBootstrapError)?.underlyingError
+            ?? (current as? NativeCatalogError)?.underlyingError {
+            pending.append(cause)
+            continue
+        }
+        let ns = current as NSError
+        guard !visited.contains(where: { $0 === ns }) else { continue }
+        visited.append(ns)
+        switch (ns.domain, ns.code) {
+        case (NSPOSIXErrorDomain, Int(ENOSPC)), (NSCocoaErrorDomain, CocoaError.fileWriteOutOfSpace.rawValue):
+            return true
+        case (NSSQLiteErrorDomain, let code) where code >= 0 && code & 0xff == Int(ResultCode.SQLITE_FULL.rawValue):
+            return true
+        default:
+            if let causes = ns.userInfo[NSMultipleUnderlyingErrorsKey] as? [any Error] {
+                pending.append(contentsOf: causes.prefix(32))
+            }
+            if let cause = ns.userInfo[NSUnderlyingErrorKey] as? any Error {
+                pending.append(cause)
+            }
+        }
+    }
+    return false
 }
 
 /// Owns deterministic construction of the PikaDex Core Data stores.

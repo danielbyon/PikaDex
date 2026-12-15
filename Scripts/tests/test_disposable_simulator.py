@@ -135,7 +135,7 @@ class DisposableSimulatorLifecycleTests(unittest.TestCase):
         self.simulator_state["calls"].append(args)
         if args[:1] == ["create"] and (
             len(args) != 4
-            or not args[1].startswith("PikaDex Test Disposable ")
+            or not args[1].startswith(("PikaDex Test Disposable ", "PikaDex Modules Disposable "))
             or args[2] != DEVICE_TYPE
             or args[3] != RUNTIME
         ):
@@ -200,6 +200,91 @@ class DisposableSimulatorLifecycleTests(unittest.TestCase):
     def _provision(self):
         with patch.object(verification.subprocess, "run", side_effect=self._fake_simulator_command):
             self.runner._provision_disposable_ui_simulator(self.log)
+
+
+    def _modules(self):
+        self.runner.configuration = verification._load_config()
+        self.runner.modules_simulator_owner_token = None
+        self.runner.modules_simulator_info = {}
+        self.runner.modules_simulator_destination = ""
+        self.runner.gates["modules_simulator_provision"] = {"status": "running"}
+        return self.runner._modules_suite()
+
+    def test_modules_uses_separate_owner_and_no_profile(self):
+        suite = self._modules()
+        runner = self.runner
+        with patch("subprocess.run", side_effect=self._fake_simulator_command):
+            runner._provision_modules(self.log)
+            self.assertEqual(runner._modules_destination(suite, self.log),
+                             f"platform=iOS Simulator,id={DISPOSABLE_IDENTIFIER}")
+            self.assertFalse(runner.ui_simulator_owner_path.exists())
+            self.assertFalse(self.simulator_state["launchEnvironment"])
+            self.assertEqual(runner.ui_simulator_destination, "")
+            self.assertEqual(runner._ownership_path(True).name, "modules-simulator-ownership.json")
+            runner.modules_simulator_destination = runner.simulator_destination
+            with self.assertRaises(verification.VerificationError):
+                runner._modules_destination(suite, self.log)
+            runner._cleanup_modules(self.log)
+            self.assertEqual(runner._read_ui_simulator_ownership(modules=True)["state"], "deleted")
+            with self.assertRaises(verification.VerificationError):
+                runner._modules_destination(suite, self.log)
+
+    def test_modules_refuses_invalid_mapping_and_device(self):
+        suite = self._modules()
+        with self.assertRaises(verification.VerificationError):
+            self.runner._modules_destination(suite, self.log)
+        suite["additionalTargets"][1]["targetIdentifier"] = "wrong"
+        with self.assertRaises(verification.VerificationError):
+            self.runner._provision_modules(self.log)
+        self._modules()
+        self.runner.simulator_info["runtime"] = "other"
+        with self.assertRaises(verification.VerificationError):
+            self.runner._provision_modules(self.log)
+
+    def test_modules_refuses_peer_collision_and_stale_ownership(self):
+        self._modules()
+        runner = self.runner
+        with patch("subprocess.run", side_effect=self._fake_simulator_command):
+            runner._provision_modules(self.log)
+            runner.manifest["uiSimulatorOwnership"] = {"deviceIdentifier": DISPOSABLE_IDENTIFIER}
+            with self.assertRaises(verification.VerificationError):
+                runner._cleanup_modules(self.log)
+            runner.manifest.pop("uiSimulatorOwnership")
+            runner.modules_simulator_owner_token = "invalid"
+            with self.assertRaises(verification.VerificationError):
+                runner._cleanup_modules(self.log)
+            self.assertFalse(any(a[0] == "delete" for a in self.simulator_state["calls"]))
+
+    def test_modules_recovers_interrupted_boot_from_manifest(self):
+        self._modules()
+        runner = self.runner
+
+        def interrupt(command, **kwargs):
+            if command[2] == "bootstatus":
+                raise KeyboardInterrupt()
+            return self._fake_simulator_command(command, **kwargs)
+
+        with patch("subprocess.run", side_effect=interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                runner._provision_modules(self.log)
+            runner.modules_simulator_info = {}
+            runner.modules_simulator_destination = ""
+            runner.modules_simulator_owner_token = runner.manifest["modulesSimulatorOwnership"]["ownerToken"]
+            runner._cleanup_modules(self.log)
+            self.assertIsNone(self.simulator_state["device"])
+
+    def test_modules_gate_order_matches_shared_execution_plan(self):
+        self._modules()
+        runner = self.runner
+        names = runner._planned_gate_names()
+        self.assertEqual(len(names), len(set(names)))
+        plan = [name for name, _ in runner._suite_plan()]
+        self.assertEqual(plan[:4], ["modules_simulator_provision", "enumerate_Modules",
+                                   "execute_Modules", "modules_simulator_cleanup"])
+        self.assertEqual(set(plan), {n for n in names if n.startswith(("enumerate_", "execute_",
+                         "modules_simulator_", "build_for_testing_")) or n == "disposable_simulator_provision"})
+        self.assertEqual(plan.count("disposable_simulator_provision"), 1)
+
 
     def test_destination_discovery_records_nonzero_exit_without_adding_timeout(self):
         gate = "stage_handoff_validation"

@@ -13,21 +13,114 @@ import StoreKit
 import SwiftUI
 import UIKit
 
+/// The deadline and writer completion race without either waiting for the main actor.
+final class StorageDisposition: @unchecked Sendable {
+    enum Outcome: Sendable { case noWriter, noPendingWork, storageReturned, deadline }
+    private let lock = NSLock()
+    private var winner: Outcome?
+    private let terminate: @Sendable (Outcome) -> Void
+
+    init(terminate: @escaping @Sendable (Outcome) -> Void) {
+        self.terminate = terminate
+    }
+
+    func finish(_ outcome: Outcome) {
+        let first = lock.withLock {
+            guard winner == nil else { return false }
+            winner = outcome
+            return true
+        }
+        if first { terminate(outcome) }
+    }
+}
+
+/// A blocked app cannot resume editing, even if SwiftUI recreates its scenes.
+@MainActor @Observable
+final class StorageFailureCoordinator {
+    enum Phase { case normal, blocked, settling }
+    private(set) var phase = Phase.normal
+    #if DEBUG && targetEnvironment(simulator)
+    /// Observes the writer after it has competed with the deadline, including when it lost.
+    var didAttemptSettlement: (@Sendable () -> Void)?
+    #endif
+    private var retainedStore: DefaultTeamStore?
+    private let disposition: StorageDisposition
+    private let schedule: (@escaping @Sendable () -> Void) -> Void
+    private static let deadlineQueue = DispatchQueue(label: "com.danielbyon.pokedex.storage-deadline")
+
+    init(
+        schedule: ((@escaping @Sendable () -> Void) -> Void)? = nil,
+        terminate: @escaping @Sendable (StorageDisposition.Outcome) -> Void
+    ) {
+        self.schedule = schedule ?? { action in
+            Self.deadlineQueue.asyncAfter(deadline: .now() + .seconds(2), execute: action)
+        }
+        disposition = StorageDisposition(terminate: terminate)
+    }
+
+    func block(teamStore: DefaultTeamStore?) {
+        guard phase == .normal else { return }
+        teamStore?.closeMutationAdmission()
+        retainedStore = teamStore
+        phase = .blocked
+    }
+
+    func acknowledge() {
+        guard phase == .blocked else { return }
+        phase = .settling
+        guard let retainedStore else {
+            disposition.finish(.noWriter)
+            return
+        }
+        schedule { [disposition] in disposition.finish(.deadline) }
+        #if DEBUG && targetEnvironment(simulator)
+        let didAttemptSettlement = self.didAttemptSettlement
+        #endif
+        retainedStore.settleAfterAcknowledgment { [disposition] attempted in
+            disposition.finish(attempted ? .storageReturned : .noPendingWork)
+            #if DEBUG && targetEnvironment(simulator)
+            didAttemptSettlement?()
+            #endif
+        }
+    }
+}
+
+struct StorageFailureView: View {
+    let coordinator: StorageFailureCoordinator
+
+    var body: some View {
+        Text("Storage is full")
+            .accessibilityIdentifier(coordinator.phase == .blocked ? "storage.blocked" : "storage.acknowledged")
+            .alert("Storage is full", isPresented: Binding(
+                get: { coordinator.phase == .blocked },
+                set: { _ in }
+            )) {
+                Button("Quit PikaDex") { coordinator.acknowledge() }
+            } message: {
+                Text("PikaDex cannot open or save its data. Free up storage, then reopen the app. Pending edits may not be saved.")
+            }
+    }
+}
+
 @main
 struct PokedexApp: App {
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var isShowingUpdateMessage = false
-    /// These app-owned models are created once by SwiftUI and injected by identity
-    /// into every dependency scope constructed for the root hierarchy.
-    @StateObject private var appSettings: AppSettings
-    @StateObject private var purchasedProductState: PurchasedProductState
     @UIApplicationDelegateAdaptor var appDelegate: AppDelegate
     private let appLaunchProfile: AppLaunchProfile
-    private let persistenceStores: PersistenceStores
-    private let teamStore: DefaultTeamStore
-    private let appDependencyScope: AppDependencyScope
-    private let storeClientRequestLifetime: StoreClientRequestLifetime
+    private let failure: StorageFailureCoordinator
+    private let session: Session?
+
+    /// Create services only after every required store has opened successfully.
+    @MainActor private struct Session {
+        let appSettings: AppSettings
+        let purchasedProductState: PurchasedProductState
+        let persistenceStores: PersistenceStores
+        let teamStore: DefaultTeamStore
+        let appDependencyScope: AppDependencyScope
+        let storeClientRequestLifetime: StoreClientRequestLifetime
+    }
 
     init() {
         let appGroupDefaults = UserDefaults.appGroup
@@ -53,29 +146,46 @@ struct PokedexApp: App {
         }
         self.appLaunchProfile = appLaunchProfile
 
-        let appSettings = AppSettings(userDefaults: appGroupDefaults)
-        let purchasedProductState = appLaunchProfile.isIsolatedForTesting
-            ? PurchasedProductState.makeIsolatedForTesting(appGroupDefaults: appGroupDefaults)
-            : PurchasedProductState.applicationDefault()
-        _appSettings = StateObject(wrappedValue: appSettings)
-        _purchasedProductState = StateObject(wrappedValue: purchasedProductState)
-
+        let isolated = appLaunchProfile.isIsolatedForTesting
+        let failure = StorageFailureCoordinator { _ in
+            #if DEBUG && targetEnvironment(simulator)
+            if isolated { return }
+            #endif
+            Darwin._exit(EXIT_FAILURE)
+        }
+        self.failure = failure
         do {
+            #if DEBUG && targetEnvironment(simulator)
+            if isolated && ProcessInfo.processInfo.environment["PIKADEX_TEST_STORAGE_FULL"] == "1" {
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+            #endif
             let persistenceStores = try appLaunchProfile.isIsolatedForTesting
                 ? PersistenceBootstrap.makeBundledCatalogForTesting(
                     userDataDirectoryURL: testProfileDataDirectory
                 )
                 : PersistenceBootstrap.production()
-            self.persistenceStores = persistenceStores
-            teamStore = DefaultTeamStore(storage: DependencyValues().teamStorage)
+            let teamStore = DefaultTeamStore(storage: DependencyValues().teamStorage)
             let storeClient = appLaunchProfile.isIsolatedForTesting
                 ? StoreClient.makeIsolatedForTesting(productIdentifiers: PokepediaProduct.allProducts)
                 : StoreClient(productIdentifiers: PokepediaProduct.allProducts)
-            appDependencyScope = AppDependencyScope(
-                storeClientReference: StoreClientReference(storeClient)
+            session = Session(
+                appSettings: AppSettings(userDefaults: appGroupDefaults),
+                purchasedProductState: isolated
+                    ? PurchasedProductState.makeIsolatedForTesting(appGroupDefaults: appGroupDefaults)
+                    : PurchasedProductState.applicationDefault(),
+                persistenceStores: persistenceStores,
+                teamStore: teamStore,
+                appDependencyScope: AppDependencyScope(storeClientReference: StoreClientReference(storeClient)),
+                storeClientRequestLifetime: StoreClientRequestLifetime(coordinator: storeClient.coordinator)
             )
-            storeClientRequestLifetime = StoreClientRequestLifetime(coordinator: storeClient.coordinator)
         } catch {
+            if isInsufficientStorage(error) {
+                session = nil
+                failure.block(teamStore: nil)
+                appDelegate.recordsAppLaunchForReview = false
+                return
+            }
             let message = [
                 (error as? LocalizedError)?.errorDescription
                     ?? "PikaDex could not initialize its data stores.",
@@ -110,28 +220,30 @@ struct PokedexApp: App {
 
     var body: some Scene {
         WindowGroup {
-            // Re-entering this closure during root-view recreation reuses the
-            // StateObject-backed instances instead of constructing new defaults.
-            appDependencyScope.rootView(
-                appSettings: appSettings,
-                purchasedProductState: purchasedProductState,
-                teamStore: teamStore,
-                persistenceStores: persistenceStores
-            ) {
-                ContentView(isTestProfileActive: appLaunchProfile.isIsolatedForTesting)
-                    .colorSchemeModifier()
-                    .sheet(isPresented: $isShowingUpdateMessage) {
-                        hasDisplayedUpdateMessage = true
-                    } content: {
-                        UpdateMessageView()
-                            .colorSchemeModifier()
-                    }
-                    .onAppear {
-                        if !appLaunchProfile.isIsolatedForTesting && !hasDisplayedUpdateMessage {
-                            isShowingUpdateMessage = true
+            if let session, failure.phase == .normal {
+                session.appDependencyScope.rootView(
+                    appSettings: session.appSettings,
+                    purchasedProductState: session.purchasedProductState,
+                    teamStore: session.teamStore,
+                    persistenceStores: session.persistenceStores
+                ) {
+                    ContentView(isTestProfileActive: appLaunchProfile.isIsolatedForTesting)
+                        .colorSchemeModifier()
+                        .sheet(isPresented: $isShowingUpdateMessage) {
+                            hasDisplayedUpdateMessage = true
+                        } content: {
+                            UpdateMessageView()
+                                .colorSchemeModifier()
                         }
-                    }
-                    .flushTeamWritesOnBackground(scenePhase: scenePhase, teamStore: teamStore)
+                        .onAppear {
+                            if !appLaunchProfile.isIsolatedForTesting && !hasDisplayedUpdateMessage {
+                                isShowingUpdateMessage = true
+                            }
+                        }
+                        .flushTeamWritesOnBackground(scenePhase: scenePhase, teamStore: session.teamStore)
+                }
+            } else {
+                StorageFailureView(coordinator: failure)
             }
         }
     }
@@ -257,7 +369,7 @@ struct AppDependencyScope {
 class AppDelegate: UIResponder, UIApplicationDelegate {
 
     let widgetAdapter = WidgetAdapter()
-    var recordsAppLaunchForReview = true
+    var recordsAppLaunchForReview = false
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         if recordsAppLaunchForReview {
@@ -299,7 +411,7 @@ struct PreviewDependencyRoot<Content: View>: View {
             purchasedProductState: dependencies.purchasedProductState,
             storeClientReference: dependencies.storeClient,
             teamStore: dependencies.teamStore,
-            persistenceStores: nil
+            persistenceStores: dependencies.stores
         )
         return context.withValues {
             content(context)
@@ -309,11 +421,31 @@ struct PreviewDependencyRoot<Content: View>: View {
 }
 
 @MainActor
-private final class PreviewDependencies: ObservableObject {
-    let appSettings = AppSettings()
-    let purchasedProductState = PurchasedProductState()
+final class PreviewDependencies: ObservableObject {
+    let appSettings: AppSettings
+    let purchasedProductState: PurchasedProductState
     let storeClient = StoreClientReference(PreviewStoreClient())
-    let teamStore = DefaultTeamStore(storage: VolatileTeamStorage())
+    let teamStore = DefaultTeamStore(storage: VolatileTeamStorage(), notificationCenter: NotificationCenter())
+    let stores: PersistenceStores
+    private let suite = "PikaDex.Preview." + UUID().uuidString
+
+    init() {
+        guard let defaults = UserDefaults(suiteName: suite),
+              let stores = try? PersistenceBootstrap.makeInMemoryForTesting() else {
+            preconditionFailure("Could not create isolated preview stores")
+        }
+        self.stores = stores
+        appSettings = AppSettings(userDefaults: defaults)
+        appSettings.currentGame = .sword
+        appSettings.shouldUseMetersForHeight = true
+        appSettings.shouldUseKilogramsForWeight = true
+        purchasedProductState = .makeIsolatedForTesting(appGroupDefaults: defaults)
+        purchasedProductState.purchaseState = PokepediaProduct.defaultPurchaseValue
+    }
+
+    deinit {
+        UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+    }
 }
 
 private final class PreviewStoreClient: StoreClientProtocol {

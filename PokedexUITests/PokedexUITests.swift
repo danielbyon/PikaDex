@@ -7,6 +7,24 @@ final class PokedexUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testStorageFullRequiresAcknowledgment() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment = try applicationEnvironment(includeInitializationToken: true)
+        app.launchEnvironment["PIKADEX_TEST_STORAGE_FULL"] = "1"
+        app.launch()
+        let alert = app.alerts["Storage is full"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(alert.staticTexts["PikaDex cannot open or save its data. Free up storage, then reopen the app. Pending edits may not be saved."].exists)
+        XCTAssertFalse(app.buttons["Choose Game"].exists)
+        alert.buttons["Quit PikaDex"].tap()
+        XCTAssertTrue(app.staticTexts["storage.acknowledged"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["Choose Game"].exists)
+        app.terminate()
+        app.launchEnvironment = try applicationEnvironment(includeInitializationToken: false)
+        app.launch()
+        assertTestProfileActive(in: app)
+    }
+
     func testHomeAndGameSelectionShowSupportedSections() throws {
         let app = try launchPokedex()
         let initialGame = homeGameHeader(in: app)
@@ -202,6 +220,25 @@ final class PokedexUITests: XCTestCase {
         let combinedEffectiveness = app.staticTexts["4x"].firstMatch
         XCTAssertTrue(combinedEffectiveness.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.staticTexts["GRASS"].waitForExistence(timeout: 10), app.debugDescription)
+    }
+
+    func testDualTypeOpensWestSeaFormAndReturnsHome() throws {
+        let app = try launchPokedex()
+        openHomeSection("Dual Type Checker", in: app)
+        selectType("Water", pickerIdentifier: "dual-type.first", in: app)
+        selectType("Ground", pickerIdentifier: "dual-type.second", in: app)
+        let west = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@",
+                                                   "Gastrodon", "West Sea Form")).firstMatch
+        bringIntoView(west, in: app)
+        west.tap()
+        XCTAssertTrue(app.navigationBars["Gastrodon"].waitForExistence(timeout: 10), app.debugDescription)
+        let displayed = app.staticTexts["West Sea Form"].firstMatch
+        bringIntoView(displayed, in: app)
+        XCTAssertTrue(displayed.isHittable, app.debugDescription)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.navigationBars["Dual Type Checker"].waitForExistence(timeout: 10), app.debugDescription)
+        bringIntoView(west, in: app)
+        returnHome(in: app)
     }
 
     func testBattleAssistantSelectionShowsMoveGuidance() throws {

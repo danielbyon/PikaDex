@@ -189,12 +189,127 @@ def normalize_test_identifier(identifier: str) -> str:
     return f"{parts[-2].split('.')[-1]}/{method}"
 
 
-def extract_enumerated_tests(document: object) -> list[str]:
+def _swift_testing_cases(code: str) -> dict[str, list[str]]:
+    """Accept named struct suites and finite integer arguments seen in Xcode 27.2."""
+    cases = {}
+    stack = []
+    tokens = re.compile(
+        r"@Suite\s+struct\s+(?P<suite>\w+)\s*\{"
+        r"|@Test(?:\(arguments:\s*\[(?P<args>\d+(?:,\s*\d+)*)\]\))?\s+"
+        r"func\s+(?P<method>\w+)\((?P<parameter>_ \w+: Int)?\)"
+        r"|@(?:Suite|Test)\b|[{}]"
+    )
+    for token in tokens.finditer(code):
+        if token['suite']:
+            stack.append(token['suite'])
+        elif token['method']:
+            if not stack or None in stack or bool(token['args']) != bool(token['parameter']):
+                raise VerificationError("Unsupported Swift Testing declaration")
+            arguments = [item.strip() for item in token['args'].split(",")] if token['args'] else []
+            key = "/".join(stack + [token['method'] + ("(_:)" if arguments else "")])
+            if key in cases or len(set(arguments)) != len(arguments):
+                raise VerificationError(f"Duplicate Swift Testing case or argument in {key}")
+            cases[key] = arguments
+        elif token[0] == "{":
+            stack.append(None)
+        elif token[0] == "}":
+            if stack:
+                stack.pop()
+        else:
+            raise VerificationError(f"Unsupported Swift Testing syntax at {token.start()}")
+    return cases
+
+
+def _check_compiled_hierarchy(document: dict, targets: list[dict], *, results: bool) -> list[dict]:
+    """Match the Xcode tree to its target and validate arguments below each counted test."""
+    owned = {target["targetName"]: target for target in targets}
+    cases = []
+    bundles = []
+    def result_url(target, *parts):
+        project = target.get("projectName", PROJECT_PATH.stem)
+        return "/".join(("test://com.apple.xcode", project, target["targetName"], *parts))
+
+    def walk(node, target=None, suites=()):
+        if not isinstance(node, dict):
+            raise VerificationError("Invalid Xcode hierarchy")
+        kind = node.get("nodeType" if results else "kind")
+        name = node.get("name")
+        if not isinstance(name, str) or not name:
+            raise VerificationError("Unnamed Xcode node")
+        if kind in ("target", "Unit test bundle", "UI test bundle"):
+            if target or name not in owned:
+                raise VerificationError(f"Unexpected test target {name}")
+            target = owned[name]
+            bundles.append(name)
+        elif kind in ("class", "suite", "Test Suite"):
+            suites += (name,)
+        elif kind in ("test", "Test Case"):
+            if not target or not suites:
+                raise VerificationError("Missing Xcode target or suite")
+            if name.endswith(")()"):
+                raise VerificationError(f"Repeated test signature in {name}")
+            key = "/".join((*suites, name.removesuffix("()")))
+            identifiers = (key,) if key.endswith(")") else (key, key + "()")
+            if key not in target["sourceTests"] + target["conditionalSourceTestCandidates"]:
+                raise VerificationError(f"Unexpected test in {target['targetName']}: {key}")
+            for field in ("nodeIdentifier", "testIdentifier", "identifier"):
+                if field in node and node[field] not in identifiers:
+                    raise VerificationError(f"Inconsistent explicit identity for {key}")
+            record = {"identifier": key, "target": target["targetName"]}
+            if results:
+                record["result"] = node.get("result")
+                url = node.get("nodeIdentifierURL")
+                if url not in tuple(result_url(target, value) for value in identifiers):
+                    raise VerificationError(f"Inconsistent result URL for {key}")
+                arguments = target.get("testArguments", {}).get(key, [])
+                children = node.get("children", [])
+                if not isinstance(children, list):
+                    raise VerificationError("Invalid argument list")
+                observed = []
+                for child in children:
+                    if not isinstance(child, dict) or child.get("nodeType") != "Arguments":
+                        raise VerificationError(f"Unexpected result child of {key}")
+                    value = child.get("name")
+                    if not isinstance(value, str) or child.get("result") != "Passed" or child.get("children"):
+                        raise VerificationError(f"Invalid argument result for {key}")
+                    if child.get("nodeIdentifierURL") != url + "?args=" + hashlib.sha256(value.encode()).hexdigest():
+                        raise VerificationError(f"Wrong argument identity for {key}")
+                    observed.append(value)
+                if sorted(observed) != sorted(arguments):
+                    raise VerificationError(f"Argument inventory mismatch for {key}")
+                if arguments:
+                    record["arguments"] = children
+            elif node.get("children"):
+                raise VerificationError("Unexpected children of enumerated declaration")
+            cases.append(record)
+            return
+        elif kind not in ("plan", "Test Plan") or target:
+            raise VerificationError(f"Unsupported Xcode container {kind}")
+        if results and "nodeIdentifierURL" in node and (
+                not target or node["nodeIdentifierURL"] != result_url(target, *suites)):
+            raise VerificationError(f"Inconsistent container URL for {name}")
+        children = node.get("children")
+        if not isinstance(children, list) or not children:
+            raise VerificationError("Missing Xcode children")
+        for child in children:
+            walk(child, target, suites)
+    roots = document.get("testNodes" if results else "values")
+    if document.get("errors") or not isinstance(roots, list) or len(roots) != 1:
+        raise VerificationError("Invalid Xcode test plan")
+    walk(roots[0])
+    if sorted(bundles) != sorted(owned) or not cases:
+        raise VerificationError("Wrong Xcode bundle inventory")
+    return cases
+
+
+def extract_enumerated_tests(document: object, targets: list[dict] | None = None) -> list[str]:
     """Read Xcode's compiled cases and reject malformed explicit identities.
 
     A suite/name hierarchy supplies an identity only when Xcode omits all
     identity fields. A present field must contain a nonempty string.
     """
+    if targets and any("testArguments" in target for target in targets):
+        return [case["identifier"] for case in _check_compiled_hierarchy(document, targets, results=False)]
     if isinstance(document, dict) and document.get("errors"):
         raise VerificationError(f"Xcode compiled test enumeration reported errors: {document['errors']}")
     found: list[str] = []
@@ -355,7 +470,8 @@ def _source_test_declarations_from_code(code: str) -> list[str]:
                     depth -= 1
             if depth == 0:
                 declarations.append(f"{class_name}/{method.group(1)}")
-    return sorted(set(declarations))
+    declarations.extend(_swift_testing_cases(code))
+    return sorted(declarations)
 
 
 def _without_conditional_compilation(code: str) -> str:
@@ -388,7 +504,10 @@ def source_test_expectations(source: str) -> tuple[list[str], list[str]]:
     """Separate unconditional tests from conditional source candidates."""
     code = _mask_non_code(source)
     all_declarations = set(_source_test_declarations_from_code(code))
-    required = set(_source_test_declarations_from_code(_without_conditional_compilation(code)))
+    unconditional = _source_test_declarations_from_code(_without_conditional_compilation(code))
+    if len(set(unconditional)) != len(unconditional):
+        raise VerificationError("Duplicate unconditional test declaration")
+    required = set(unconditional)
     return sorted(required), sorted(all_declarations - required)
 
 
@@ -600,6 +719,7 @@ def _validate_xcresult_evidence(
     tests_document: object | None,
     summary_document: object | None,
     expected: list[str],
+    targets: list[dict] | None = None,
 ) -> dict:
     issues = []
     parse_issues = []
@@ -608,7 +728,10 @@ def _validate_xcresult_evidence(
         issues.append("The xcresult test tree export is unavailable.")
     else:
         try:
-            cases = _result_nodes(tests_document)
+            if targets and any("testArguments" in target for target in targets):
+                cases = _check_compiled_hierarchy(tests_document, targets, results=True)
+            else:
+                cases = _result_nodes(tests_document)
         except VerificationError as error:
             parse_issues.append(f"xcresult tests: {error}")
             issues.append("The xcresult test tree is not structurally valid.")
@@ -987,7 +1110,9 @@ def _target_source_inventory(root: Path, descriptor: dict, objects: dict, file_p
         )
     source_tests: list[str] = []
     conditional_source_tests: list[str] = []
+    arguments = {}
     for relative_path in sorted(expected_sources):
+        arguments.update(_swift_testing_cases(_mask_non_code((root / relative_path).read_text(encoding="utf-8"))))
         required, conditional = source_test_expectations(
             (root / relative_path).read_text(encoding="utf-8")
         )
@@ -995,11 +1120,14 @@ def _target_source_inventory(root: Path, descriptor: dict, objects: dict, file_p
         conditional_source_tests.extend(conditional)
     if not source_tests and not conditional_source_tests:
         raise VerificationError(f"No XCTest-style test declarations were found for {descriptor['targetName']}")
-    required = sorted({normalize_test_identifier(test) for test in source_tests})
-    conditional = sorted({normalize_test_identifier(test) for test in conditional_source_tests} - set(required))
+    if len(set(source_tests)) != len(source_tests):
+        raise VerificationError("Duplicate source test identity")
+    required = sorted(source_tests)
+    conditional = sorted(set(conditional_source_tests) - set(required))
     return {
         "targetName": descriptor["targetName"],
         "targetIdentifier": descriptor["targetIdentifier"],
+        **({"testArguments": arguments} if arguments else {}),
         "sourceFiles": sorted(expected_sources),
         "sourceTests": required,
         "conditionalSourceTestCandidates": conditional,
@@ -1092,6 +1220,9 @@ class VerificationRunner:
         self.ui_simulator_info: dict = {}
         self.ui_simulator_owner_token: str | None = None
         self.ui_simulator_owner_path = self.evidence / "inventory" / "ui-simulator-ownership.json"
+        self.modules_simulator_owner_token = None
+        self.modules_simulator_info = {}
+        self.modules_simulator_destination = ""
         self.configuration_error = None
         try:
             self.configuration = _load_config()
@@ -1112,6 +1243,39 @@ class VerificationRunner:
     def _requires_disposable_ui_simulator(self) -> bool:
         return any(suite.get("disposableSimulator") is True for suite in self.configuration["suites"])
 
+    def _modules_suite(self):
+        suites = [s for s in self.configuration["suites"] if s["name"] == "Modules"]
+        if len(suites) != 1:
+            raise VerificationError("Expected one Modules suite")
+        suite, = suites
+        targets = [(t["targetName"], t["targetIdentifier"]) for t in [suite, *suite.get("additionalTargets", [])]]
+        if (suite["scheme"] != "Modules" or suite["platform"] != "ios-simulator"
+                or suite.get("disposableSimulator") or targets != [
+                    ("PokedexCoreTests", "65401F4A2978EA91005BF4DC"),
+                    ("PokedexFeaturesTests", "F59000000000000000000024"),
+                    ("PokedexRenderingTests", "C5900000000000000000000E"),
+                    ("PokedexUIComponentTests", "F90000000000000000000001"),
+                    ("DesignSystemTests", "F80000000000000000000001")]):
+            raise VerificationError("Unexpected Modules mapping")
+        return suite
+
+    def _modules_destination(self, suite, log):
+        record = self._read_ui_simulator_ownership(modules=True)
+        identifier = record.get("deviceIdentifier")
+        if (suite != self._modules_suite() or record["state"] != "booted"
+                or self.modules_simulator_info != record["device"]
+                or self.modules_simulator_destination != f"platform=iOS Simulator,id={identifier}"):
+            raise VerificationError("Missing or stale Modules destination")
+        self._verify_owned_simulator_identity(record, self._simulator_inventory(log), require_booted=True)
+        return self.modules_simulator_destination
+
+    def _provision_modules(self, log):
+        self._modules_suite()
+        self._provision_disposable_ui_simulator(log, modules=True)
+
+    def _cleanup_modules(self, log):
+        self._cleanup_disposable_ui_simulator(log, modules=True)
+
     def _planned_gate_names(self) -> list[str]:
         names = [
             "preflight",
@@ -1127,10 +1291,14 @@ class VerificationRunner:
             names.append("disposable_simulator_provision")
         for suite in self.configuration["suites"]:
             key = suite["name"]
+            if key == "Modules":
+                names.append("modules_simulator_provision")
             names.append(f"enumerate_{key}")
             if suite["platform"] == "macos":
                 names.append(f"build_for_testing_{key}")
             names.append(f"execute_{key}")
+            if key == "Modules":
+                names.append("modules_simulator_cleanup")
         if self._requires_disposable_ui_simulator():
             names.append("disposable_simulator_cleanup")
         names.extend(["source_database_integrity", "evidence_completeness"])
@@ -1571,9 +1739,11 @@ class VerificationRunner:
     def _record_gate_simulator(self, gate: str, record: dict) -> None:
         """Keep failure-time identity separate from the ownership record cleanup updates."""
         try:
-            if gate in {"disposable_simulator_provision", "disposable_simulator_cleanup",
+            modules = gate in {"modules_simulator_provision", "modules_simulator_cleanup",
+                               "enumerate_Modules", "execute_Modules"}
+            if modules or gate in {"disposable_simulator_provision", "disposable_simulator_cleanup",
                         "enumerate_UserJourneyUITests", "execute_UserJourneyUITests"}:
-                ownership = self._read_ui_simulator_ownership()
+                ownership = self._read_ui_simulator_ownership(modules=modules)
                 device = ownership.get("device", {})
                 identifier = ownership.get("deviceIdentifier")
                 record["simulatorObservation"] = {
@@ -1661,22 +1831,44 @@ class VerificationRunner:
             )
         return result.stdout
 
-    def _write_ui_simulator_ownership(self, record: dict) -> None:
-        parent = self.ui_simulator_owner_path.parent
-        if parent.is_symlink() or self.ui_simulator_owner_path.is_symlink():
+    def _ownership_path(self, modules):
+        if modules:
+            return self.evidence / "inventory" / "modules-simulator-ownership.json"
+        return self.ui_simulator_owner_path
+
+    def _check_separation(self, record, modules):
+        peer = self.manifest.get("uiSimulatorOwnership" if modules else "modulesSimulatorOwnership") or {}
+        identifier = record.get("deviceIdentifier")
+        device = record["device"]
+        if modules and identifier and any(entry["identifier"].lower() == identifier.lower()
+                                          for entry in record["preexistingDevices"]):
+            raise VerificationError("Modules simulator predates the run")
+        if modules and (not device["name"].startswith("PikaDex Modules Disposable ")
+                        or device["runtime"] != "com.apple.CoreSimulator.SimRuntime.iOS-27-0"
+                        or device["deviceTypeIdentifier"] != "com.apple.CoreSimulator.SimDeviceType.iPhone-17"):
+            raise VerificationError("Wrong Modules ownership context")
+        if (not record.get("ownerToken") or record["ownerToken"] == peer.get("ownerToken")
+                or identifier != device.get("identifier")
+                or identifier and identifier in (peer.get("deviceIdentifier"), self.simulator_info.get("identifier"),
+                                                   record["templateSimulator"]["identifier"])):
+            raise VerificationError("Overlapping simulator ownership")
+
+    def _write_ui_simulator_ownership(self, record: dict, *, modules=False) -> None:
+        parent = self._ownership_path(modules).parent
+        if parent.is_symlink() or self._ownership_path(modules).is_symlink():
             raise VerificationError("Disposable simulator ownership evidence cannot use symbolic links")
         parent.mkdir(parents=True, exist_ok=True)
-        atomic_json(self.ui_simulator_owner_path, record)
-        self.manifest["uiSimulatorOwnership"] = {
-            "path": str(self.ui_simulator_owner_path.relative_to(self.evidence)),
+        atomic_json(self._ownership_path(modules), record)
+        self.manifest[("modulesSimulatorOwnership" if modules else "uiSimulatorOwnership")] = {
+            "path": str(self._ownership_path(modules).relative_to(self.evidence)),
             "ownerToken": record.get("ownerToken"),
             "state": record.get("state"),
             "deviceIdentifier": record.get("deviceIdentifier"),
         }
         self._write_manifest()
 
-    def _read_ui_simulator_ownership(self) -> dict:
-        path = self.ui_simulator_owner_path
+    def _read_ui_simulator_ownership(self, *, modules=False) -> dict:
+        path = self._ownership_path(modules)
         if path.is_symlink() or path.parent.is_symlink():
             raise VerificationError("Disposable simulator ownership evidence is a symbolic link")
         try:
@@ -1685,20 +1877,21 @@ class VerificationRunner:
             raise VerificationError(f"Disposable simulator ownership evidence is unreadable: {error}") from error
         if not isinstance(record, dict) or record.get("schemaVersion") != 2:
             raise VerificationError("Disposable simulator ownership evidence has an invalid schema")
-        manifest_record = self.manifest.get("uiSimulatorOwnership")
+        manifest_record = self.manifest.get(("modulesSimulatorOwnership" if modules else "uiSimulatorOwnership"))
         if (
             not isinstance(manifest_record, dict)
             or manifest_record.get("path") != str(path.relative_to(self.evidence))
             or manifest_record.get("ownerToken") != record.get("ownerToken")
             or manifest_record.get("state") != record.get("state")
             or manifest_record.get("deviceIdentifier") != record.get("deviceIdentifier")
-            or self.ui_simulator_owner_token != record.get("ownerToken")
+            or (self.modules_simulator_owner_token if modules else self.ui_simulator_owner_token) != record.get("ownerToken")
             or record.get("verificationRoot") != str(self.root)
         ):
             raise VerificationError("Disposable simulator ownership evidence does not match this verifier run")
         workflow_identity = getattr(self, "_workflow_identity", None)
         if callable(workflow_identity) and record.get("workflowIdentity") != workflow_identity():
             raise VerificationError("Disposable simulator ownership evidence belongs to another workflow attempt")
+        self._check_separation(record, modules)
         return record
 
     def _simulator_inventory(self, log: Path) -> dict:
@@ -1761,7 +1954,7 @@ class VerificationRunner:
                 )
         return identities
 
-    def _recover_disposable_ui_simulator_creation(self, record: dict, log: Path) -> str:
+    def _recover_disposable_ui_simulator_creation(self, record: dict, log: Path, *, modules=False) -> str:
         device_record = record.get("device")
         baseline = record.get("preexistingDevices")
         if not isinstance(device_record, dict) or not isinstance(baseline, list):
@@ -1824,9 +2017,15 @@ class VerificationRunner:
         record["device"]["identifier"] = candidate["identifier"]
         record["state"] = "created"
         record["recoveredAt"] = utc_now()
-        self.ui_simulator_info = dict(record["device"])
-        self.ui_simulator_destination = f"platform=iOS Simulator,id={candidate['identifier']}"
-        self._write_ui_simulator_ownership(record)
+        self._check_separation(record, modules)
+        destination = f"platform=iOS Simulator,id={candidate['identifier']}"
+        if modules:
+            self.modules_simulator_info = dict(record["device"])
+            self.modules_simulator_destination = destination
+        else:
+            self.ui_simulator_info = dict(record["device"])
+            self.ui_simulator_destination = destination
+        self._write_ui_simulator_ownership(record, modules=modules)
         return candidate["identifier"]
 
     def _verify_owned_simulator_identity(self, record: dict, inventory: dict, require_booted: bool) -> dict:
@@ -1852,10 +2051,10 @@ class VerificationRunner:
             raise GateFailure("Disposable simulator is not booted", 2, "infrastructure_unavailable")
         return device
 
-    def _provision_disposable_ui_simulator(self, log: Path) -> None:
-        if not self._requires_disposable_ui_simulator():
+    def _provision_disposable_ui_simulator(self, log: Path, *, modules=False) -> None:
+        if not modules and not self._requires_disposable_ui_simulator():
             return
-        if self.ui_simulator_owner_path.exists() or self.ui_simulator_owner_path.is_symlink():
+        if self._ownership_path(modules).exists() or self._ownership_path(modules).is_symlink():
             raise GateFailure("Disposable simulator ownership evidence already exists", 2, "simulator_identity")
         template = self.simulator_info
         if not all(isinstance(template.get(key), str) and template[key] for key in (
@@ -1863,13 +2062,20 @@ class VerificationRunner:
         )):
             raise GateFailure("Resolved catalog simulator is missing the runtime or device type", 2, "simulator_identity")
 
-        name = f"PikaDex Test Disposable {uuid.uuid4()}"
+        if modules and (template["runtime"] != "com.apple.CoreSimulator.SimRuntime.iOS-27-0"
+                        or template["deviceTypeIdentifier"] != "com.apple.CoreSimulator.SimDeviceType.iPhone-17"):
+            raise VerificationError("Unapproved Modules simulator")
+        prefix = "PikaDex Modules Disposable" if modules else "PikaDex Test Disposable"
+        name = f"{prefix} {uuid.uuid4()}"
         preexisting_devices = self._simulator_inventory_identities(self._simulator_inventory(log))
         if any(identity["name"] == name for identity in preexisting_devices):
             raise GateFailure("Disposable simulator name already exists before creation", 2, "simulator_identity")
 
         owner_token = str(uuid.uuid4())
-        self.ui_simulator_owner_token = owner_token
+        if modules:
+            self.modules_simulator_owner_token = owner_token
+        else:
+            self.ui_simulator_owner_token = owner_token
         workflow_identity = getattr(self, "_workflow_identity", None)
         record = {
             "schemaVersion": 2,
@@ -1889,7 +2095,7 @@ class VerificationRunner:
             "state": "creating",
             "createdAt": utc_now(),
         }
-        self._write_ui_simulator_ownership(record)
+        self._write_ui_simulator_ownership(record, modules=modules)
 
         try:
             output = self._run_simulator_command(
@@ -1904,13 +2110,13 @@ class VerificationRunner:
                 reported_identifier = str(uuid.UUID(identifiers[0]))
             except ValueError as error:
                 raise GateFailure("Simulator creation returned an invalid device identifier", 2, "simulator_identity") from error
-            identifier = self._recover_disposable_ui_simulator_creation(record, log)
+            identifier = self._recover_disposable_ui_simulator_creation(record, log, modules=modules)
             if str(uuid.UUID(identifier)) != reported_identifier:
                 raise GateFailure("Simulator creation output does not match the created device identity", 2, "simulator_identity")
         except GateFailure as creation_error:
             if record.get("state") == "creating":
                 try:
-                    self._recover_disposable_ui_simulator_creation(record, log)
+                    self._recover_disposable_ui_simulator_creation(record, log, modules=modules)
                 except GateFailure as recovery_error:
                     raise GateFailure(
                         f"{creation_error}; simulator ownership recovery failed: {recovery_error}",
@@ -1922,6 +2128,10 @@ class VerificationRunner:
         self._run_simulator_command(["boot", identifier], log)
         self._run_simulator_command(["bootstatus", identifier, "-b"], log, timeout=600)
         self._verify_owned_simulator_identity(record, self._simulator_inventory(log), require_booted=True)
+        if modules:
+            record["state"] = "booted"
+            self._write_ui_simulator_ownership(record, modules=True)
+            return
         # CoreSimulator inventory verifies this device; launchd does not retain SIMULATOR_UDID.
         for key, value in (
             ("PIKADEX_TEST_PROFILE", "isolated"),
@@ -1934,14 +2144,14 @@ class VerificationRunner:
             if observed != value:
                 raise GateFailure(f"Simulator did not retain {key}", 2, "simulator_identity")
         record["state"] = "booted"
-        self._write_ui_simulator_ownership(record)
+        self._write_ui_simulator_ownership(record, modules=modules)
 
-    def _cleanup_disposable_ui_simulator(self, log: Path) -> None:
-        if not self._requires_disposable_ui_simulator():
+    def _cleanup_disposable_ui_simulator(self, log: Path, *, modules=False) -> None:
+        if not modules and not self._requires_disposable_ui_simulator():
             return
-        owner_path = self.ui_simulator_owner_path
-        ownership_pointer = self.manifest.get("uiSimulatorOwnership")
-        provision_status = self.gates.get("disposable_simulator_provision", {}).get("status")
+        owner_path = self._ownership_path(modules)
+        ownership_pointer = self.manifest.get(("modulesSimulatorOwnership" if modules else "uiSimulatorOwnership"))
+        provision_status = self.gates.get("modules_simulator_provision" if modules else "disposable_simulator_provision", {}).get("status")
         if not owner_path.exists() and not owner_path.is_symlink():
             if provision_status in {"running", "passed"} or ownership_pointer is not None:
                 raise GateFailure(
@@ -1951,7 +2161,7 @@ class VerificationRunner:
                 )
             return
 
-        record = self._read_ui_simulator_ownership()
+        record = self._read_ui_simulator_ownership(modules=modules)
         state = record.get("state")
         if state not in {"creating", "created", "booted", "deleting", "deleted"}:
             raise GateFailure(
@@ -1960,7 +2170,7 @@ class VerificationRunner:
                 "simulator_ownership_invalid",
             )
         if state == "creating":
-            self._recover_disposable_ui_simulator_creation(record, log)
+            self._recover_disposable_ui_simulator_creation(record, log, modules=modules)
             state = record.get("state")
         if not record.get("deviceIdentifier"):
             raise GateFailure(
@@ -1984,19 +2194,19 @@ class VerificationRunner:
         if not matches and state == "deleting":
             record["state"] = "deleted"
             record["deletedAt"] = utc_now()
-            self._write_ui_simulator_ownership(record)
+            self._write_ui_simulator_ownership(record, modules=modules)
             return
         self._verify_owned_simulator_identity(record, inventory, require_booted=False)
         record["state"] = "deleting"
         record["deleteStartedAt"] = utc_now()
-        self._write_ui_simulator_ownership(record)
+        self._write_ui_simulator_ownership(record, modules=modules)
         self._run_simulator_command(["delete", identifier], log, timeout=300)
         remaining = self._devices_with_identifier(self._simulator_inventory(log), identifier)
         if remaining:
             raise GateFailure("Disposable simulator remains after deletion; retained ownership proof is preserved", 2, "simulator_cleanup")
         record["state"] = "deleted"
         record["deletedAt"] = utc_now()
-        self._write_ui_simulator_ownership(record)
+        self._write_ui_simulator_ownership(record, modules=modules)
 
     def _provision_crawler(self, log: Path) -> None:
         pin = json.loads(CRAWLER_PIN.read_text(encoding="utf-8"))
@@ -2698,6 +2908,10 @@ class VerificationRunner:
     def _xcode_build_args(self, scheme: str, destination: str, action: str) -> list[str]:
         candidate_hash = self.provenance.get("candidateDatabase", {}).get("sha256")
         pair = self._reference_artifacts()["pair"]
+        locale = []
+        if scheme == "Modules" and action == "test":
+            from Scripts.Previews.render import TEST_LOCALE
+            locale = TEST_LOCALE
         return [
             "/usr/bin/xcodebuild",
             action,
@@ -2707,6 +2921,7 @@ class VerificationRunner:
             scheme,
             "-destination",
             destination,
+            *locale,
             *XCODE_OFFLINE_FLAGS,
             *self.macro_validation_flags,
             "-derivedDataPath",
@@ -2867,7 +3082,10 @@ class VerificationRunner:
     def _enumerate_suite(self, suite: dict, log: Path) -> None:
         name = suite["name"]
         if suite["platform"] == "ios-simulator":
-            if suite.get("disposableSimulator") is True:
+            if name == "Modules":
+                destination = self._modules_destination(suite, log)
+                simulator = self.modules_simulator_info
+            elif suite.get("disposableSimulator") is True:
                 destination = self.ui_simulator_destination
                 simulator = self.ui_simulator_info
                 if not destination or not simulator:
@@ -2894,12 +3112,22 @@ class VerificationRunner:
             "-test-enumeration-output-path",
             str(output_path),
         ]
-        self._require_process(args, log)
+        if name == "Modules":
+            from Scripts.Previews import render
+            device = self.modules_simulator_info["identifier"]
+            context = render.prepare_modules(self.derived_data, self.evidence, device)
+            self.suite_records[name]["generation"] = context
+            self._write_manifest()
+            self._modules_destination(suite, log)
+            self._require_process(args, log, render.verification_environment(context))
+            render.check_modules(context, self.derived_data, self.evidence, device)
+        else:
+            self._require_process(args, log)
         try:
             raw = json.loads(output_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
             raise GateFailure(f"Xcode did not produce valid compiled test enumeration JSON for {name}: {error}", 2)
-        executable = extract_enumerated_tests(raw)
+        executable = extract_enumerated_tests(raw, self.suite_records[name].get("targets"))
         declared = self.suite_records[name]["sourceTests"]
         reconciliation = reconcile_source_and_enumeration(
             declared,
@@ -2927,6 +3155,8 @@ class VerificationRunner:
             "compiledExecutableTests": sorted(executable),
             "sourceReconciliation": reconciliation,
         }
+        if name == "Modules":
+            inventory["generation"] = context
         atomic_json(self.evidence / "inventory" / f"{name}.json", inventory)
         self.suite_records[name].update(inventory)
         if not reconciliation["passed"]:
@@ -2984,6 +3214,8 @@ class VerificationRunner:
                 if suite.get("disposableSimulator") is True
                 else self.simulator_destination
             )
+            if name == "Modules":
+                destination = self._modules_destination(suite, log)
             if not destination:
                 raise GateFailure("Required iOS simulator destination is unavailable", 2, "simulator_identity")
             result_bundle = self.evidence / "results" / f"{name}.xcresult"
@@ -2998,6 +3230,15 @@ class VerificationRunner:
             inventory["executionStarted"] = True
             self._write_manifest()
             test_environment = None
+            if name == "Modules":
+                from Scripts.Previews import render
+                token = inventory["generation"]["run"]
+                if str(uuid.UUID(token)) != token:
+                    raise VerificationError("Invalid Modules generation run")
+                context, test_environment = render.verification_context(
+                    inventory["generation"], self.derived_data, self.evidence, self.modules_simulator_info["identifier"])
+                inventory["rendering"] = context
+                self._write_manifest()
             if suite.get("disposableSimulator") is True:
                 test_environment = self._disposable_ui_test_environment()
             code = self._run_process(args, log, env=test_environment)
@@ -3005,7 +3246,7 @@ class VerificationRunner:
             bundle_available = result_bundle.is_dir()
             tests_json = self._export_xcresult(result_bundle, "tests", name, log)
             summary_json = self._export_xcresult(result_bundle, "summary", name, log)
-            xcresult = _validate_xcresult_evidence(tests_json, summary_json, expected)
+            xcresult = _validate_xcresult_evidence(tests_json, summary_json, expected, inventory.get("targets"))
             xcresult_fields, _ = _xcresult_record_state(xcresult, bundle_available)
             parse_issues = xcresult["parseIssues"]
             fallback_notes = []
@@ -3066,6 +3307,17 @@ class VerificationRunner:
                     code or 1,
                     issue_kind,
                 )
+            if name == "Modules":
+                self._modules_destination(suite, log)
+                devices = tests_json.get("devices", [])
+                if (len(devices) != 1 or devices[0].get("deviceId") != context["device"]
+                        or devices[0].get("osBuildNumber") != "24A434"):
+                    raise VerificationError("Unexpected Modules execution device")
+                render.check_modules(inventory["generation"], self.derived_data, self.evidence, context["device"])
+                run = render.BUILD / "rendering" / context["run"]
+                context["artifacts"] = render.reconcile_outputs(run, context)
+                shutil.copytree(run / "outputs", self.evidence / "results" / "rendering")
+                self._write_manifest()
             if suite.get("disposableSimulator") is True:
                 self._verify_installed_ui_catalog(log)
         else:
@@ -3237,6 +3489,7 @@ class VerificationRunner:
                 tests_document,
                 summary_document,
                 self.suite_records.get(name, {}).get("compiledExecutableTests", []),
+                self.suite_records.get(name, {}).get("targets"),
             )
             _, record_issues = _xcresult_record_state(
                 xcresult,
@@ -3253,6 +3506,29 @@ class VerificationRunner:
     def _evidence_completeness(self, log: Path) -> None:
         missing = []
         invalid = []
+        for modules, gate in ((True, "modules"), (False, "disposable")):
+            if self.gates.get(gate + "_simulator_provision", {}).get("status") == "passed":
+                record = self._read_ui_simulator_ownership(modules=modules)
+                if record["state"] != "deleted" or self.gates[gate + "_simulator_cleanup"]["status"] != "passed":
+                    invalid.append(gate + " simulator cleanup")
+        if ("modules_simulator_provision" in self.gates
+                and self.gates.get("execute_Modules", {}).get("status") == "passed"):
+            context = self.suite_records["Modules"].get("rendering", {})
+            generation = self.suite_records["Modules"].get("generation")
+            proof = self.evidence / "inventory/modules-generation.json"
+            try:
+                if (not generation or proof.is_symlink() or json.loads(proof.read_bytes()) != generation
+                        or any(context.get(key) != value for key, value in generation.items())):
+                    invalid.append("Modules generation evidence")
+            except (OSError, ValueError):
+                invalid.append("Modules generation evidence")
+            artifacts = context.get("artifacts", {})
+            folder = self.evidence / "results" / "rendering"
+            if (not artifacts or context.get("mode") != "verify" or not folder.is_dir() or folder.is_symlink()
+                    or {f.name for f in folder.iterdir()} != set(artifacts)
+                    or any((folder / name).is_symlink() or sha256_file(folder / name) != digest
+                           for name, digest in artifacts.items())):
+                invalid.append("Modules comparison evidence")
         for required in ("manifest.json", "provenance.json"):
             if not (self.evidence / required).is_file():
                 missing.append(required)
@@ -3366,13 +3642,21 @@ class VerificationRunner:
             ("candidate_database_binding", self._verify_candidate_binding),
             ("pokedex_build", self._app_build),
         ]
+        return plan + self._suite_plan()
+
+    def _suite_plan(self):
+        plan = []
         for suite in self.configuration["suites"]:
+            if suite["name"] == "Modules":
+                plan.append(("modules_simulator_provision", self._provision_modules))
             if suite.get("disposableSimulator") is True:
                 plan.append(("disposable_simulator_provision", self._provision_disposable_ui_simulator))
             plan.append((f"enumerate_{suite['name']}", lambda log, suite=suite: self._enumerate_suite(suite, log)))
             if suite["platform"] == "macos":
                 plan.append((f"build_for_testing_{suite['name']}", lambda log, suite=suite: self._build_for_testing(suite, log)))
             plan.append((f"execute_{suite['name']}", lambda log, suite=suite: self._execute_suite(suite, log)))
+            if suite["name"] == "Modules":
+                plan.append(("modules_simulator_cleanup", self._cleanup_modules))
         return plan
 
     def run(self) -> int:
@@ -3473,6 +3757,8 @@ class VerificationRunner:
                         "failureKind": "runner_error",
                         "message": f"{type(error).__name__}: {error}",
                     }
+        if self.gates.get("modules_simulator_cleanup", {}).get("status") == "not_run":
+            self._gate("modules_simulator_cleanup", self._cleanup_modules)
         if "disposable_simulator_cleanup" in self.gates:
             self._gate("disposable_simulator_cleanup", self._cleanup_disposable_ui_simulator)
         # Integrity and evidence finalization run even after a gate failure.

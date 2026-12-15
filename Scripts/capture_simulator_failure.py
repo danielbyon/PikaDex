@@ -22,7 +22,8 @@ MIB = 1024 * 1024
 DIAGNOSTICS = "hosted-simulator-diagnostics"
 ROOT_MARKER = b"PikaDex A2 verification runner owns this directory.\n"
 SUITES = ("Modules", "PokedexTests", "PokedexConcurrencyTests", "UserJourneyUITests")
-SIMULATOR_GATES = {"disposable_simulator_provision", "disposable_simulator_cleanup"} | {
+MODULES_GATES = {"modules_simulator_provision", "modules_simulator_cleanup", "execute_Modules", "enumerate_Modules"}
+SIMULATOR_GATES = MODULES_GATES | {"disposable_simulator_provision", "disposable_simulator_cleanup"} | {
     f"{action}_{suite}" for action in ("enumerate", "execute") for suite in SUITES
 }
 PROCESS_PATTERN = re.compile(r"simctl|simulator|launchd_sim|xctest|testmanagerd|xcodebuild|pikadex|pokedex|modules", re.I)
@@ -265,19 +266,21 @@ def _verified_simulator(root, evidence, manifest, gate_record):
     identifier = str(uuid.UUID(device["identifier"]))
     if not all(isinstance(device.get(key), str) and device[key] for key in ("name", "runtime", "deviceTypeIdentifier")):
         raise ValueError("Incomplete simulator identity")
-    if observation.get("kind") == "base":
+    modules = manifest["firstFailure"]["gate"] in MODULES_GATES
+    if observation.get("kind") == "base" and not modules:
         expected = _read_json(evidence, "stage-handoff.json").get("simulator")
         if device != expected:
             raise ValueError("Base simulator does not match the stage handoff")
         return observation
     if observation.get("kind") != "disposable":
         raise ValueError("Invalid simulator observation")
-    summary = manifest.get("uiSimulatorOwnership") or {}
-    if summary.get("path") != "inventory/ui-simulator-ownership.json":
+    summary = manifest.get("modulesSimulatorOwnership" if modules else "uiSimulatorOwnership") or {}
+    filename = "modules-simulator-ownership.json" if modules else "ui-simulator-ownership.json"
+    if summary.get("path") != "inventory/" + filename:
         raise ValueError("Missing ownership evidence")
     inventory = _open_directory_chain(root, ("evidence", "inventory"))
     try:
-        ownership = _read_json(inventory, "ui-simulator-ownership.json")
+        ownership = _read_json(inventory, filename)
     finally:
         os.close(inventory)
     if (ownership.get("workflowIdentity") != manifest["workflowIdentity"]
@@ -380,11 +383,12 @@ def collect(mode, root, head, tree):
                 return
             gate, record, start, end, anchor = selection
             identity = _validate_identity(evidence, manifest, status, head, tree)
+            cleanup_gate = "modules_simulator_cleanup" if gate in MODULES_GATES else "disposable_simulator_cleanup"
             report.update(
                 workflow=identity, checkout={"head": head, "tree": tree},
                 firstFailure={key: manifest["firstFailure"][key] for key in ("gate", "exitCode", "failureKind")},
                 startedAt=start.isoformat(), finishedAt=end.isoformat(), anchor=anchor,
-                cleanup=manifest["gates"].get("disposable_simulator_cleanup"),
+                cleanup=manifest["gates"].get(cleanup_gate),
             )
             # Avoid duplicating command metadata and arbitrary failure message in the sidecar.
             if report["cleanup"] is not None:
@@ -392,7 +396,7 @@ def collect(mode, root, head, tree):
                     key: report["cleanup"].get(key)
                     for key in ("status", "exitCode", "failureKind", "startedAt", "finishedAt")
                 }
-            if mode == "snapshot" and gate == "disposable_simulator_cleanup":
+            if mode == "snapshot" and gate == cleanup_gate:
                 report["outcome"] = "not_applicable"
                 return
             try:
@@ -413,7 +417,7 @@ def collect(mode, root, head, tree):
                 return
 
             report["preCleanupSnapshot"] = "unavailable"
-            if gate == "disposable_simulator_cleanup":
+            if gate == cleanup_gate:
                 report["preCleanupSnapshot"] = "not_applicable"
             else:
                 try:

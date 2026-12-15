@@ -1,0 +1,7 @@
+import XCTest
+
+final class ScenariosTests: XCTestCase {
+{% for p in argument.previewsMacrosDict %}    @MainActor func test_{{ p.componentTestName }}_Preview() throws {
+        try compare("{{ p.displayName }}")
+    }
+{% endfor %}}

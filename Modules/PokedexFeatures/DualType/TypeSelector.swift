@@ -8,7 +8,7 @@
 import PokedexUI
 import SwiftUI
 
-struct TypeSelector: View {
+public struct TypeSelector: View {
 
     let title: String
 
@@ -16,7 +16,12 @@ struct TypeSelector: View {
 
     private var types: [PokemonType] { PokemonType.allCases.sorted() }
 
-    var body: some View {
+    public init(title: String, selectedType: Binding<PokemonType>) {
+        self.title = title
+        _selectedType = selectedType
+    }
+
+    public var body: some View {
         Picker(selection: $selectedType, label: Text(title).monospacedBody()) {
             ForEach(types) { type in
                 Text(type.rawValue)

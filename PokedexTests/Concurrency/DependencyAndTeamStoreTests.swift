@@ -1,4 +1,5 @@
 import Combine
+import CoreData
 import Foundation
 import Dependencies
 @testable import PokedexCore
@@ -12,6 +13,22 @@ import XCTest
 
 @MainActor
 final class DependencyAndTeamStoreTests: XCTestCase {
+
+    func testPreviewRootsKeepSettingsPurchasesAndCatalogsSeparate() throws {
+        let first = PreviewDependencies()
+        let second = PreviewDependencies()
+        first.appSettings.currentGame = .red
+        first.appSettings.shouldUseMetersForHeight = false
+        first.purchasedProductState.purchaseState = -1
+        first.teamStore[.sword] = [Team(name: "Preview")]
+        XCTAssertEqual(second.appSettings.currentGame, .sword)
+        XCTAssertTrue(second.appSettings.shouldUseMetersForHeight)
+        XCTAssertEqual(second.purchasedProductState.purchaseState, PokepediaProduct.defaultPurchaseValue)
+        XCTAssertEqual(second.teamStore[.sword], [])
+        XCTAssertFalse(first.stores.pokedex === second.stores.pokedex)
+        XCTAssertFalse(first.stores.nativeCatalog === second.stores.nativeCatalog)
+        XCTAssertFalse(first.stores.userData === second.stores.userData)
+    }
 
     func testAppDependencyScopeReusesExactInstancesAcrossRepeatedCompositions() throws {
         let settings = AppSettings()
@@ -2027,6 +2044,36 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         )
     }
 
+    func testDetailBridgeRejectsMissingAndAmbiguousDestinations() throws {
+        let stores = try PersistenceBootstrap.makeInMemoryForTesting()
+        let context = stores.pokedexContainer.viewContext
+        let row = PokemonReferenceQueries.TypeMatch(
+            game: .sword, speciesIndex: 423, ordinal: 0, number: 423, pokemonName: "Gastrodon",
+            formName: "West Sea Form", primary: .water, secondary: .ground
+        )
+        XCTAssertNil(try stores.pokedex.resolveDetailForm(for: row))
+        let pokemon = StoredPokemon(context: context)
+        pokemon.z_name = row.pokemonName
+        pokemon.i_gameIndex = Int16(row.game.databaseIndex)
+        for _ in 0..<2 {
+            let form = StoredPokemonForm(context: context)
+            form.z_name = row.formName
+            form.z_pokemon = pokemon
+            form.i_gameIndex = pokemon.i_gameIndex
+        }
+        XCTAssertEqual(try context.fetch(PokemonDetailFormFilter(
+            pokemonName: row.pokemonName, formName: row.formName, game: row.game
+        ).makeFetchRequest()).count, 2)
+        XCTAssertNil(try stores.pokedex.resolveDetailForm(for: row))
+        let duplicate = StoredPokemon(context: context)
+        duplicate.z_name = "GASTRODON"
+        duplicate.i_gameIndex = pokemon.i_gameIndex
+        let request = PokemonDetailFilter(name: row.pokemonName, game: row.game).makeFetchRequest()
+        request.fetchLimit = 0
+        XCTAssertEqual(try context.fetch(request).count, 2)
+        XCTAssertNil(try stores.pokedex.resolveDetailForm(for: row))
+    }
+
     func testContentViewPreservesDualTypeSelectionsAcrossResizing() async throws {
         let isolatedDefaults = IsolatedUserDefaults()
         defer { isolatedDefaults.cleanUp() }
@@ -2035,6 +2082,12 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         let purchaseHarness = PurchasedProductStateTestHarness()
         defer { purchaseHarness.cleanUp() }
         let persistenceStores = try PersistenceBootstrap.makeBundledCatalogForTesting()
+        let reader = PokemonReferenceQueries(reader: persistenceStores.nativeCatalog)
+        let originalRows = try await reader.matchingForms(game: .sword, primary: .water, secondary: .ground)
+        let changedRows = try await reader.matchingForms(game: .shield, primary: .water, secondary: .ground)
+        XCTAssertFalse(originalRows.isEmpty)
+        XCTAssertFalse(changedRows.isEmpty)
+        XCTAssertNotEqual(originalRows, changedRows)
         let teamStore = DefaultTeamStore(storage: VolatileTeamStorage(), debounceInterval: 60)
         let dependencyScope = AppDependencyScope(
             storeClientReference: StoreClientReference(TestStoreClient())
@@ -2043,7 +2096,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         var didConfigureRoot = false
         var didConfigureDualTypes = false
 
-        let continuity = ContentViewContinuityProbe(
+        var continuity = ContentViewContinuityProbe(
             transitionGeneration: { recorder.generation },
             onGeometry: recorder.record,
             onRootSnapshot: recorder.record,
@@ -2056,18 +2109,18 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                     recorder.sheetState = actions.sheetOwner
                     actions.setNavigationPath([.tab(.dualType)])
                 }
-            },
-            onDualTypeSnapshot: recorder.record,
-            onDualTypeActionsReady: { actions in
-                guard !didConfigureDualTypes else { return }
-                didConfigureDualTypes = true
-                Task { @MainActor in
-                    await Task.yield()
-                    actions.setFirstType(.water)
-                    actions.setSecondType(.ground)
-                }
             }
         )
+        continuity.onDualTypeSnapshot = recorder.record
+        continuity.onDualTypeActionsReady = { actions in
+            guard !didConfigureDualTypes else { return }
+            didConfigureDualTypes = true
+            Task { @MainActor in
+                await Task.yield()
+                actions.setFirstType(.water)
+                actions.setSecondType(.ground)
+            }
+        }
         let rootView = dependencyScope.rootView(
             appSettings: settings,
             purchasedProductState: purchaseHarness.state,
@@ -2095,6 +2148,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         let initialTypes = recorder.expectDualTypeSnapshot(
             generation: 0,
             sizeClass: .compact,
+            game: .sword,
             firstType: .water,
             secondType: .ground
         )
@@ -2123,6 +2177,13 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         let initialNavigationID = initialRootSnapshot.navigationStoreID
         let initialSheetID = initialRootSnapshot.sheetStateID
 
+        XCTAssertEqual(initialTypeSnapshot.rows, originalRows)
+        XCTAssertEqual(initialTypeSnapshot.loadedGame, .sword)
+        XCTAssertTrue(initialTypeSnapshot.canNavigate)
+        XCTAssertFalse(initialTypeSnapshot.destinationFailed)
+
+        // The destination must consume the new app setting on resize without replacing its store.
+        settings.currentGame = .shield
         for (generation, size, sizeClass) in [
             (1, CGSize(width: 1024, height: 768), UserInterfaceSizeClass.regular),
             (2, compactSize, UserInterfaceSizeClass.compact)
@@ -2133,11 +2194,12 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                 sizeClass: sizeClass,
                 pathCount: 1,
                 sheet: nil,
-                selectedGame: .sword
+                selectedGame: .shield
             )
             let typesChanged = recorder.expectDualTypeSnapshot(
                 generation: generation,
                 sizeClass: sizeClass,
+                game: .shield,
                 firstType: .water,
                 secondType: .ground
             )
@@ -2166,7 +2228,15 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             XCTAssertEqual(rootSnapshot.navigationStoreID, initialNavigationID)
             XCTAssertEqual(rootSnapshot.sheetStateID, initialSheetID)
             XCTAssertEqual(rootSnapshot.navigationPathCount, 1)
-            XCTAssertEqual(rootSnapshot.selectedGame, .sword)
+            XCTAssertEqual(rootSnapshot.selectedGame, .shield)
+            XCTAssertFalse(rootSnapshot.isSheetPresented)
+            XCTAssertNil(rootSnapshot.presentedSheet)
+            XCTAssertEqual(typeSnapshot.storeID, initialTypeSnapshot.storeID)
+            XCTAssertEqual(typeSnapshot.game, .shield)
+            XCTAssertEqual(typeSnapshot.loadedGame, .shield)
+            XCTAssertEqual(typeSnapshot.rows, changedRows)
+            XCTAssertTrue(typeSnapshot.canNavigate)
+            XCTAssertFalse(typeSnapshot.destinationFailed)
             XCTAssertEqual(typeSnapshot.firstType, initialTypeSnapshot.firstType)
             XCTAssertEqual(typeSnapshot.secondType, initialTypeSnapshot.secondType)
         }
@@ -3182,7 +3252,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
     }
 }
 
-private final class TestStoreClient: StoreClientProtocol {
+final class TestStoreClient: StoreClientProtocol {
 
     @MainActor
     init() {}
@@ -3441,6 +3511,7 @@ private final class AdaptiveContinuityRecorder {
     private struct DualTypeWaiter {
         let generation: Int
         let sizeClass: UserInterfaceSizeClass
+        let game: Game
         let firstType: PokemonType
         let secondType: PokemonType
         let expectation: XCTestExpectation
@@ -3671,6 +3742,10 @@ private final class AdaptiveContinuityRecorder {
         let fulfilled = dualTypeWaiters.filter {
             $0.generation == snapshot.generation
             && $0.sizeClass == snapshot.horizontalSizeClass
+            && $0.game == snapshot.game
+            && snapshot.loadedGame == snapshot.game
+            && snapshot.canNavigate
+            && !snapshot.rows.isEmpty
             && $0.firstType == snapshot.firstType
             && $0.secondType == snapshot.secondType
         }
@@ -4082,6 +4157,7 @@ private final class AdaptiveContinuityRecorder {
     func expectDualTypeSnapshot(
         generation: Int,
         sizeClass: UserInterfaceSizeClass,
+        game: Game,
         firstType: PokemonType,
         secondType: PokemonType
     ) -> XCTestExpectation {
@@ -4089,6 +4165,7 @@ private final class AdaptiveContinuityRecorder {
         dualTypeWaiters.append(.init(
             generation: generation,
             sizeClass: sizeClass,
+            game: game,
             firstType: firstType,
             secondType: secondType,
             expectation: result
@@ -4289,7 +4366,7 @@ private func attachHostedLayoutEvidence(_ value: String, named name: String, to 
     testCase.add(attachment)
 }
 
-private final class IsolatedUserDefaults {
+final class IsolatedUserDefaults {
 
     let suiteName = "com.danielbyon.pokedex.tests.layout-continuity.\(UUID().uuidString)"
     let defaults: UserDefaults
@@ -4340,7 +4417,7 @@ private func waitForHostedAnimationsToSettle(
 
 /// Keeps one SwiftUI root mounted across test resizes and clears presentations before teardown.
 @MainActor
-private final class HostedContentView<Root: View> {
+final class HostedContentView<Root: View> {
 
     let hostingController: UIHostingController<Root>
     let container: UIViewController

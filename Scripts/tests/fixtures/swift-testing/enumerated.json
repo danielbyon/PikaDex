@@ -1,0 +1,55 @@
+{
+  "errors": [],
+  "values": [
+    {
+      "children": [
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "children": [
+                    {
+                      "kind": "test",
+                      "name": "defaults()"
+                    },
+                    {
+                      "kind": "test",
+                      "name": "values(_:)"
+                    }
+                  ],
+                  "kind": "suite",
+                  "name": "Cases"
+                },
+                {
+                  "kind": "test",
+                  "name": "defaults()"
+                }
+              ],
+              "kind": "class",
+              "name": "FeatureTests"
+            },
+            {
+              "children": [
+                {
+                  "kind": "test",
+                  "name": "test_Alpha()"
+                },
+                {
+                  "kind": "test",
+                  "name": "test_Beta()"
+                }
+              ],
+              "kind": "class",
+              "name": "PreviewTests"
+            }
+          ],
+          "kind": "target",
+          "name": "SyntheticTests"
+        }
+      ],
+      "kind": "plan",
+      "name": "Synthetic"
+    }
+  ]
+}

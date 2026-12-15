@@ -1,0 +1,5 @@
+- Couldn’t load Pokémon.
+- Try Again. Button.
+- Previous results for Fire and Flying in Pokémon Sword.
+- 006, Charizard, Fire, Flying. Dimmed. Button.
+- Pokémon. Heading.

@@ -5,7 +5,7 @@
 //  Created by Daniel Byon on 9/28/22.
 //
 
-import PokedexUI
+import PokedexCore
 import SwiftUI
 
 public struct PokemonTypeEffectivenessCell: View {
@@ -42,6 +42,9 @@ public struct PokemonTypeEffectivenessCell: View {
             RoundedRectangle(cornerRadius: 5.0)
                 .stroke(lineWidth: 2.0)
                 .foregroundColor(Color(type.color)))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(type.rawValue)
+        .accessibilityValue(formattedValue)
     }
 
     public init(
