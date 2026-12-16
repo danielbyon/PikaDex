@@ -14,6 +14,41 @@ import XCTest
 @MainActor
 final class DependencyAndTeamStoreTests: XCTestCase {
 
+    #if DEBUG && targetEnvironment(simulator)
+    func testHostedXCTestUsesIsolatedStartupDependencies() throws {
+        let host = try XCTUnwrap(PokedexApp.activeTestHost)
+        XCTAssertEqual(host.bundlePath, "PlugIns/PokedexConcurrencyTests.xctest")
+        XCTAssertFalse(host.defaults === UserDefaults.standard)
+        XCTAssertFalse(host.defaults === UserDefaults.appGroup)
+        XCTAssertFalse(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.isEmpty)
+    }
+
+    func testHostedXCTestSessionsDoNotShareSettingsTeamsOrUserData() throws {
+        let active = try XCTUnwrap(PokedexApp.activeTestHost)
+        let other = try HostedTestSession(bundlePath: active.bundlePath)
+        other.settings.currentGame = .red
+        other.purchases.purchaseState = -1
+        other.teams[.sword] = [Team(name: "Only in second host")]
+        other.teams.flushPendingWrites()
+        XCTAssertNotEqual(active.settings.currentGame, .red)
+        XCTAssertNotEqual(active.purchases.purchaseState, -1)
+        XCTAssertTrue(active.teams[.sword].isEmpty)
+        XCTAssertFalse(active.stores.userData === other.stores.userData)
+        XCTAssertFalse(active.stores.nativeCatalog === other.stores.nativeCatalog)
+        XCTAssertTrue(PokedexApp.activeTestHost === active)
+    }
+
+    func testHostedXCTestCannotStartLiveStoreOperations() async throws {
+        let host = try XCTUnwrap(PokedexApp.activeTestHost)
+        do {
+            _ = try await host.client.requestProducts()
+            XCTFail("Product requests must be disabled at startup")
+        } catch StoreClientError.unableToMakePayments {
+            XCTAssertTrue(PokedexApp.activeTestHost === host)
+        }
+    }
+    #endif
+
     func testPreviewRootsKeepSettingsPurchasesAndCatalogsSeparate() throws {
         let first = PreviewDependencies()
         let second = PreviewDependencies()
@@ -2044,14 +2079,50 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         )
     }
 
+    func testCheckerRoutesAlternateFormInSuppliedCatalogAndHomeClearsItsPath() async throws {
+        let stores = try PersistenceBootstrap.makeBundledCatalogForTesting()
+        let reader = PokemonReferenceQueries(reader: stores.nativeCatalog)
+        let rows = try await reader.matchingForms(game: .sword, primary: .water, secondary: .ground)
+        let row = try XCTUnwrap(rows.first { $0.pokemonName == "Gastrodon" && $0.formName == "West Sea Form" })
+        let details = try stores.pokedex.fetch(
+            PokemonDetail.self, filter: PokemonDetailFilter(name: "Gastrodon", game: .sword)
+        )
+        let detail = try XCTUnwrap(details.first)
+        let alternate = try XCTUnwrap(detail.forms.dropFirst().first)
+        XCTAssertEqual(alternate.name, row.formName)
+        XCTAssertEqual(alternate.formIndex, row.ordinal)
+        let navigation = NavigationStore()
+        navigation.path.append(Route.tab(.dualType))
+        var expected = navigation.path
+        let empty = try PersistenceBootstrap.makeInMemoryForTesting()
+        XCTAssertFalse(DualTypeChecker.open(row, in: empty.pokedex, navigation: navigation))
+        XCTAssertEqual(navigation.path, expected)
+        let missingForm = PokemonReferenceQueries.TypeMatch(
+            game: row.game, speciesIndex: row.speciesIndex, ordinal: row.ordinal, number: row.number,
+            pokemonName: row.pokemonName, formName: "Missing Form", primary: row.primary, secondary: row.secondary
+        )
+        XCTAssertFalse(DualTypeChecker.open(missingForm, in: stores.pokedex, navigation: navigation))
+        XCTAssertEqual(navigation.path, expected)
+        XCTAssertTrue(DualTypeChecker.open(row, in: stores.pokedex, navigation: navigation))
+        expected.append(Route.content(.pokemonDetailForm(alternate, pokedex: .national)))
+        XCTAssertEqual(navigation.path, expected)
+        HomeButton.clearNavigation(in: navigation)
+        XCTAssertTrue(navigation.path.isEmpty)
+    }
+
     func testDetailBridgeRejectsMissingAndAmbiguousDestinations() throws {
         let stores = try PersistenceBootstrap.makeInMemoryForTesting()
         let context = stores.pokedexContainer.viewContext
+        let navigation = NavigationStore()
+        navigation.path.append(Route.tab(.dualType))
+        let original = navigation.path
         let row = PokemonReferenceQueries.TypeMatch(
             game: .sword, speciesIndex: 423, ordinal: 0, number: 423, pokemonName: "Gastrodon",
             formName: "West Sea Form", primary: .water, secondary: .ground
         )
         XCTAssertNil(try stores.pokedex.resolveDetailForm(for: row))
+        XCTAssertFalse(DualTypeChecker.open(row, in: stores.pokedex, navigation: navigation))
+        XCTAssertEqual(navigation.path, original)
         let pokemon = StoredPokemon(context: context)
         pokemon.z_name = row.pokemonName
         pokemon.i_gameIndex = Int16(row.game.databaseIndex)
@@ -2065,6 +2136,8 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             pokemonName: row.pokemonName, formName: row.formName, game: row.game
         ).makeFetchRequest()).count, 2)
         XCTAssertNil(try stores.pokedex.resolveDetailForm(for: row))
+        XCTAssertFalse(DualTypeChecker.open(row, in: stores.pokedex, navigation: navigation))
+        XCTAssertEqual(navigation.path, original)
         let duplicate = StoredPokemon(context: context)
         duplicate.z_name = "GASTRODON"
         duplicate.i_gameIndex = pokemon.i_gameIndex
@@ -2072,6 +2145,8 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         request.fetchLimit = 0
         XCTAssertEqual(try context.fetch(request).count, 2)
         XCTAssertNil(try stores.pokedex.resolveDetailForm(for: row))
+        XCTAssertFalse(DualTypeChecker.open(row, in: stores.pokedex, navigation: navigation))
+        XCTAssertEqual(navigation.path, original)
     }
 
     func testContentViewPreservesDualTypeSelectionsAcrossResizing() async throws {
@@ -2177,6 +2252,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         let initialNavigationID = initialRootSnapshot.navigationStoreID
         let initialSheetID = initialRootSnapshot.sheetStateID
 
+        XCTAssertEqual(initialTypeSnapshot.readerID, ObjectIdentifier(persistenceStores.nativeCatalog))
         XCTAssertEqual(initialTypeSnapshot.rows, originalRows)
         XCTAssertEqual(initialTypeSnapshot.loadedGame, .sword)
         XCTAssertTrue(initialTypeSnapshot.canNavigate)
@@ -2232,6 +2308,8 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             XCTAssertFalse(rootSnapshot.isSheetPresented)
             XCTAssertNil(rootSnapshot.presentedSheet)
             XCTAssertEqual(typeSnapshot.storeID, initialTypeSnapshot.storeID)
+            XCTAssertEqual(typeSnapshot.readerID, initialTypeSnapshot.readerID)
+            XCTAssertEqual(typeSnapshot.readerGeneration, initialTypeSnapshot.readerGeneration)
             XCTAssertEqual(typeSnapshot.game, .shield)
             XCTAssertEqual(typeSnapshot.loadedGame, .shield)
             XCTAssertEqual(typeSnapshot.rows, changedRows)

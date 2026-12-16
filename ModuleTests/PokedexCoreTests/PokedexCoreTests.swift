@@ -58,6 +58,30 @@ final class PokedexCoreTests: XCTestCase {
         XCTAssertEqual(pokemon.last?.name, "Pecharunt")
     }
 
+    @MainActor
+    func testSwordGastrodonMatchesReceivingDetailOrder() async throws {
+        let queries = PokemonReferenceQueries(reader: stores.nativeCatalog)
+        let matches = try await queries.matchingForms(game: .sword, primary: .water, secondary: .ground)
+        let rows = matches.filter { $0.pokemonName == "Gastrodon" }
+        let details = try dataStore.fetch(
+            PokemonDetail.self, filter: PokemonDetailFilter(name: "Gastrodon", game: .sword)
+        )
+        XCTAssertEqual(details.count, 1)
+        let detail = try XCTUnwrap(details.first)
+        XCTAssertEqual(detail.forms.map(\.name), ["East Sea Form", "West Sea Form"])
+        XCTAssertEqual(rows.map(\.formName), detail.forms.map(\.name))
+        XCTAssertEqual(rows.map(\.ordinal), [0, 1])
+        for (row, expected) in zip(rows, detail.forms) {
+            let form = try XCTUnwrap(dataStore.resolveDetailForm(for: row))
+            XCTAssertEqual(form.game, .sword)
+            XCTAssertEqual(form.pokemonName, "Gastrodon")
+            XCTAssertEqual(form.name, expected.name)
+            XCTAssertEqual(form.formIndex, row.ordinal)
+            XCTAssertEqual(form.primaryType, .water)
+            XCTAssertEqual(form.secondaryType, .ground)
+        }
+    }
+
     func testNationalDetailUsesDirectDatasetFilter() throws {
         let bulbasaur = try dataStore.fetch(
             PokemonDetail.self,

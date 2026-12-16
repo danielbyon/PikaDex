@@ -62,6 +62,52 @@ final class TeamPersistenceTests: XCTestCase {
         XCTAssertFalse(isInsufficientStorage(NativeCatalogError.validation("SQLITE_FULL: no space left")))
     }
 
+    func testStorageOpenFailureSuppressesSessionUntilFreshStartup() throws {
+        let probe = TerminationProbe()
+        let failure = StorageFailureCoordinator(schedule: { _ in XCTFail("No writer to settle") },
+                                                terminate: probe.record)
+        let failed = try failure.start {
+            throw CocoaError(.fileWriteOutOfSpace)
+        } makeSession: { stores in
+            XCTFail("Startup must not create services after a failed open")
+            return stores
+        }
+        XCTAssertNil(failed)
+        XCTAssertNil(failure.activeSession(failed))
+        XCTAssertEqual(failure.phase, .blocked)
+        let alert = StorageFailureView(coordinator: failure)
+        XCTAssertEqual(alert.title, "Storage is full")
+        XCTAssertEqual(alert.message, "PikaDex cannot open or save its data. Free up storage, then reopen the app. Pending edits may not be saved.")
+        XCTAssertEqual(alert.quitTitle, "Quit PikaDex")
+        XCTAssertTrue(alert.isPresented.wrappedValue)
+        alert.isPresented.wrappedValue = false
+        XCTAssertTrue(alert.isPresented.wrappedValue)
+        XCTAssertTrue(probe.outcomes.isEmpty)
+        alert.quit()
+        alert.quit()
+        XCTAssertFalse(alert.isPresented.wrappedValue)
+        XCTAssertEqual(failure.phase, .settling)
+        XCTAssertEqual(probe.outcomes, [.noWriter])
+
+        let fresh = StorageFailureCoordinator(terminate: { _ in XCTFail("Unexpected termination") })
+        let reopened = try fresh.start {
+            try PersistenceBootstrap.makeInMemoryForTesting()
+        } makeSession: { $0 }
+        XCTAssertNotNil(fresh.activeSession(reopened))
+        XCTAssertFalse(StorageFailureView(coordinator: fresh).isPresented.wrappedValue)
+        XCTAssertNil(failure.activeSession(reopened))
+    }
+
+    func testOtherOpenErrorsPropagateWithoutStorageWarning() {
+        let failure = StorageFailureCoordinator(terminate: { _ in XCTFail("Unexpected termination") })
+        XCTAssertThrowsError(try failure.start {
+            throw CocoaError(.fileReadNoPermission)
+        } makeSession: { $0 }) { error in
+            XCTAssertEqual((error as? CocoaError)?.code, .fileReadNoPermission)
+        }
+        XCTAssertEqual(failure.phase, .normal)
+    }
+
     func testStorageFailureWithoutWriterTerminatesOnlyAfterAcknowledgment() {
         let probe = TerminationProbe()
         let coordinator = StorageFailureCoordinator(schedule: { _ in XCTFail("No writer to settle") },
@@ -492,7 +538,7 @@ private struct MountedStorageFailure<Content: View>: View {
     let blocked: XCTestExpectation
 
     var body: some View {
-        if coordinator.phase == .normal {
+        if let content = coordinator.activeSession(content) {
             content
         } else {
             StorageFailureView(coordinator: coordinator)

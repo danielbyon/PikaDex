@@ -2021,10 +2021,6 @@ class RootSafetyTests(unittest.TestCase):
             self.assertEqual(outside.read_text(encoding="utf-8"), "preserve")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class SwiftTestingHierarchyTests(unittest.TestCase):
     """Captured with Xcode 27.2 on iOS 27.0, with simulator identifiers removed."""
 
@@ -2073,6 +2069,45 @@ class SwiftTestingHierarchyTests(unittest.TestCase):
         self.assertEqual(report["reportedTotal"], 5)
         arguments = [a["name"] for c in report["cases"] for a in c.get("arguments", [])]
         self.assertEqual(arguments, ["1", "2"])
+
+    def test_failure_message_preserves_failed_xctest_and_other_cases(self):
+        case = self.bundle["children"][0]["children"][0]
+        case.update(result="Failed", children=[self.failure_message()])
+        report = self.report()
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["issues"], ["failed"])
+        self.assertEqual(report["counts"], {"passed": 4, "failed": 1, "skipped": 0, "other": 0})
+        self.assertEqual([item for item in report["cases"] if item["result"] == "Failed"], [
+            {"target": "SyntheticTests", "identifier": "PreviewTests/test_Alpha", "result": "Failed"}
+        ])
+
+    @staticmethod
+    def failure_message():
+        return {"nodeType": "Failure Message", "name": "Snapshot mismatch",
+                "sourceLocation": {"filePath": "/Tests/Comparison.swift", "lineNumber": 139}}
+
+    def test_failure_metadata_requires_one_plain_diagnostic_on_failed_xctest(self):
+        case = self.bundle["children"][0]["children"][0]
+        leaf = self.failure_message()
+        location = leaf["sourceLocation"]
+        invalid = [
+            [leaf, leaf], [leaf, self.parameter["children"][0]], [None],
+            [dict(leaf, name=" ")], [dict(leaf, nodeType="Unknown")],
+            [dict(leaf, nodeIdentifier="other")], [dict(leaf, children=[leaf])],
+            [dict(leaf, sourceLocation={})], [dict(leaf, sourceLocation=dict(location, filePath=""))],
+        ]
+        invalid.extend([dict(leaf, sourceLocation=dict(location, lineNumber=value))]
+                       for value in (True, 0, -1, 1.5, "1"))
+        for children in invalid:
+            with self.subTest(children=children), patch.dict(case, result="Failed", children=children):
+                self.assertIn("evidence_invalid", self.report()["issues"])
+        swift_case = self.bundle["children"][1]["children"][1]
+        for parent, result in ((case, "Passed"), (case, "Skipped"), (swift_case, "Failed"),
+                               (self.parameter, "Failed")):
+            with self.subTest(parent=parent["name"], result=result), patch.dict(
+                parent, result=result, children=[leaf]
+            ):
+                self.assertIn("evidence_invalid", self.report()["issues"])
 
     def test_result_urls_require_exact_project_authority_and_path(self):
         case = self.bundle["children"][0]["children"][0]
@@ -2132,154 +2167,59 @@ class SwiftTestingHierarchyTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(verification.VerificationError):
                 verification.source_test_expectations("@Suite struct Example { " + text + " }")
 
-class RenderingAdmissionTests(unittest.TestCase):
-    def test_preparation_failure_prevents_enumeration_build(self):
-        from Scripts.Previews import render
-        runner = verification.VerificationRunner()
-        suite = runner._modules_suite()
-        runner.modules_simulator_info = {"identifier": "owned"}
+
+class ModulesAdmissionTests(unittest.TestCase):
+    def test_checker_reference_membership_and_integrity(self):
+        digest = hashlib.sha256(b"reviewed").hexdigest()
         with (
             tempfile.TemporaryDirectory() as temp,
-            patch.object(runner, "_modules_destination", return_value="platform=iOS Simulator,id=owned"),
+            patch.object(verification, "ACTIVE_CHECKER_REFERENCES", {"active.png": digest}),
+            patch.object(verification, "ARCHIVED_CHECKER_REFERENCES", {"old.txt": digest}),
+        ):
+            directory = Path(temp).resolve()
+            active, old = directory / "active.png", directory / "old.txt"
+            active.write_bytes(b"reviewed")
+            old.write_bytes(b"reviewed")
+            verification._check_checker_references(directory)
+            for path in (active, old):
+                with self.subTest(name=path.name):
+                    path.write_bytes(b"changed")
+                    with self.assertRaises(verification.VerificationError):
+                        verification._check_checker_references(directory)
+                    path.unlink()
+                    with self.assertRaises(verification.VerificationError):
+                        verification._check_checker_references(directory)
+                    path.write_bytes(b"reviewed")
+            extra = directory / "unapproved.png"
+            extra.write_bytes(b"reviewed")
+            with self.assertRaises(verification.VerificationError):
+                verification._check_checker_references(directory)
+            extra.unlink()
+            old.unlink()
+            old.symlink_to(active)
+            with self.assertRaises(verification.VerificationError):
+                verification._check_checker_references(directory)
+            old.unlink()
+            verification.os.link(active, old)
+            with self.assertRaises(verification.VerificationError):
+                verification._check_checker_references(directory)
+
+    def test_inherited_modes_prevent_enumeration_build(self):
+        runner = verification.VerificationRunner()
+        suite = runner._modules_suite()
+        with (
+            tempfile.TemporaryDirectory() as temp,
             patch.object(runner, "_xcode_build_args", return_value=["xcodebuild", "test"]),
             patch.object(runner, "_require_process") as build,
         ):
             runner.evidence = Path(temp)
             for key in ("TEST_RUNNER_PIKADEX_CAPTURE_MODE", "PREFIRE_RENDER", "SNAPSHOT_TESTING_RECORD",
-                        "PIKADEX_TEST_PROFILE"):
-                with self.subTest(key=key), patch.dict(render.os.environ, {key: "record"}):
-                    with self.assertRaisesRegex(ValueError, "Inherited test mode"):
+                        "PIKADEX_TEST_PROFILE", "PIKADEX_TEST_SIMULATOR"):
+                with self.subTest(key=key), patch.dict(verification.os.environ, {key: "record"}):
+                    with self.assertRaisesRegex(verification.VerificationError, "Inherited test mode"):
                         runner._enumerate_suite(suite, Path(temp) / "log")
-            with patch.object(render, "provisioned_inputs", return_value={}), (
-                patch.object(render, "generate", side_effect=ValueError("Stale generated source"))
-            ):
-                with self.assertRaisesRegex(ValueError, "Stale generated source"):
-                    runner._enumerate_suite(suite, Path(temp) / "log")
             build.assert_not_called()
 
-    def test_modules_generation_proof_cannot_be_omitted_or_reused_after_drift(self):
-        from Scripts.Previews import render
-        with tempfile.TemporaryDirectory() as temp:
-            evidence = Path(temp).resolve()
-            context = dict(run="test", candidate="old", environment=render.ENVIRONMENT,
-                           generation=dict(copy=render.DIGEST), mode="verify", device="owned")
-            path = evidence / "inventory/modules-generation.json"
-            path.parent.mkdir()
-            with self.assertRaises(FileNotFoundError):
-                render.check_modules(context, evidence, evidence, "owned")
-            path.write_text(json.dumps(context))
-            with patch.object(render, "provisioned_inputs", return_value={"candidate": "new"}):
-                with self.assertRaisesRegex(ValueError, "inputs changed"):
-                    render.check_modules(context, evidence, evidence, "owned")
-            with self.assertRaisesRegex(ValueError, "Stale generation"):
-                render.check_modules(context, evidence, evidence, "other")
 
-
-class RenderingReceiptTests(unittest.TestCase):
-    """Exercise XCTest's local class name separately from the target-qualified result URL."""
-
-    def setUp(self):
-        from Scripts.Previews import render
-
-        self.render = render
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        root = Path(temp.name).resolve()
-        for patcher in (patch.object(render, "ROOT", root), patch.object(render, "BUILD", root / "build")):
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        self.run_dir = render.BUILD / "rendering/109ac3a6-e048-40ff-9968-e0772052ffb2"
-        self.folder = self.run_dir / "outputs"
-        self.folder.mkdir(parents=True)
-        self.products = root / "Products"
-        self.device = "15B05C20-0486-402D-B7C8-E25B1040F9DE"
-        self.name = "dual.default.compact"
-        self.url = "test://com.apple.xcode/Pokedex/PokedexRenderingTests/ScenariosTests/test_dualdefaultcompact_Preview"
-        self.case = dict(nodeType="Test Case", nodeIdentifierURL=self.url, result="Passed")
-        self.context = dict(run=self.run_dir.name, candidate="a" * 64, mode="verify", exit=0, start=0,
-                            device=self.device, products=str(self.products),
-                            scenarios=[dict(scenario=self.name, comparisons="image,text")])
-        self.write("summary.json", dict(result="Passed", passedTests=1, totalTestCount=1, skippedTests=0))
-        self.write("evidence/inventory/modules-simulator-ownership.json",
-                   dict(state="deleted", deviceIdentifier=self.device))
-        for name in ("xcode.log", "candidate.json", "invocation.json"):
-            self.write(name, {})
-        self.runtime = {}
-        app = "PokedexPlaybook.app"
-        base = f"/CoreSimulator/Devices/{self.device}/data/Containers/Bundle/Application/{self.run_dir.name}/{app}/"
-        bundle = "PlugIns/PokedexRenderingTests.xctest/PokedexRenderingTests"
-        for path in ("PokedexPlaybook", bundle, "PokedexCore", "PokedexUI", "PokedexFeatures", "DesignSystem",
-                     "PokedexResources", "PokedexPreviewSupport"):
-            file = self.products / app / path
-            file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_text(path)
-            self.runtime[base + path] = render.digest(file)
-        self.bundle = base + bundle
-        self.runtime_path = self.folder / (self.name + ".runtime.json")
-        self.write(self.runtime_path, self.runtime)
-        for kind, suffix in (("text", "txt"), ("image", "png")):
-            filename = f"dual-default-compact.{kind}.{suffix}"
-            ref = (root / render.TESTS).parent / "References" / filename
-            ref.parent.mkdir(parents=True, exist_ok=True)
-            ref.write_text(filename)
-            self.file = self.folder / (filename + ".json")
-            self.receipt = dict(test="-[ScenariosTests test_dualdefaultcompact_Preview]", strategy=kind,
-                                scenario=self.name, reference=filename, sha256=render.digest(ref),
-                                candidate=self.context["candidate"], run=self.run_dir.name)
-            self.write(self.file, self.receipt)
-
-    def write(self, path, data):
-        file = self.run_dir / path
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(json.dumps(data))
-
-    def check(self):
-        self.write("tests.json", dict(devices=[dict(deviceId=self.device, osBuildNumber="24A434")],
-                                      testNodes=[self.case]))
-        self.render.reconcile(self.run_dir, self.context.copy(), self.run_dir)
-
-    def test_runtime_form_and_both_strategies(self):
-        self.check()
-        self.assertTrue((self.run_dir / "manifest.json").exists())
-
-    def test_rejects_misattributed_receipts(self):
-        for value in ("-[Other test_dualdefaultcompact_Preview]", "-[ScenariosTests test_other_Preview]",
-                      "-[PokedexRenderingTests.ScenariosTests test_dualdefaultcompact_Preview]",
-                      self.receipt["test"] + "()", "prefix" + self.receipt["test"]):
-            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "receipt mismatch"):
-                self.write(self.file, dict(self.receipt, test=value))
-                self.check()
-        for key in ("run", "candidate", "reference", "sha256", "scenario", "strategy"):
-            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "receipt mismatch"):
-                self.write(self.file, {**self.receipt, key: "wrong"})
-                self.check()
-
-    def test_rejects_wrong_result_or_loaded_bundle(self):
-        for url in (self.url.replace("PokedexRenderingTests", "Other"), self.url.replace("test:", "invalid:")):
-            with patch.dict(self.case, nodeIdentifierURL=url), self.assertRaisesRegex(ValueError, "executable"):
-                self.check()
-        with patch.dict(self.case, result="Skipped"), self.assertRaisesRegex(ValueError, "executable"):
-            self.check()
-        self.write(self.runtime_path, {**self.runtime, self.bundle: "0" * 64})
-        with self.assertRaisesRegex(ValueError, "product mismatch"):
-            self.check()
-        del self.runtime[self.bundle]
-        self.write(self.runtime_path, self.runtime)
-        with self.assertRaisesRegex(ValueError, "bundle path"):
-            self.check()
-
-    def test_rejects_duplicate_missing_or_stale_receipt(self):
-        import os
-
-        duplicate = self.folder / "duplicate.json"
-        self.write(duplicate, self.receipt)
-        with self.assertRaisesRegex(ValueError, "extra artifacts"):
-            self.check()
-        duplicate.unlink()
-        self.context["start"] = 2
-        os.utime(self.file, (1, 1))
-        with self.assertRaisesRegex(ValueError, "stale"):
-            self.check()
-        self.file.unlink()
-        with self.assertRaises(FileNotFoundError):
-            self.check()
+if __name__ == "__main__":
+    unittest.main()

@@ -8,37 +8,51 @@ public final class DualTypeSession: ObservableObject {
     public let store: StoreOf<DualTypeChecker>
     private let catalog: Catalog
 
+    /// The identity and query client always refer to the same catalog connection.
+    private struct Reader: Sendable {
+        let id: ObjectIdentifier
+        let queries: PokemonReferenceQueries
+
+        @MainActor init(_ stores: PersistenceStores) {
+            let connection = stores.nativeCatalog
+            id = ObjectIdentifier(connection)
+            queries = PokemonReferenceQueries(reader: connection)
+        }
+    }
+
     @MainActor private final class Catalog {
-        let queries: LockIsolated<PokemonReferenceQueries>
+        let reader: LockIsolated<Reader>
         var stores: PersistenceStores
 
         init(_ stores: PersistenceStores) {
             self.stores = stores
-            let reader = PokemonReferenceQueries(reader: stores.nativeCatalog)
-            queries = LockIsolated(reader)
+            let initialReader = Reader(stores)
+            reader = LockIsolated(initialReader)
         }
     }
 
     public init(game: Game, stores: PersistenceStores,
                 navigate: @escaping @MainActor @Sendable (TypeMatch, DataStore) -> Bool) {
         let catalog = Catalog(stores)
-        let queries = catalog.queries
+        let reader = catalog.reader
         self.catalog = catalog
         store = Store(initialState: DualTypeChecker.State(game: game)) {
             DualTypeChecker { row in navigate(row, catalog.stores.pokedex) }
         } withDependencies: {
             $0.typeMatches = TypeMatchClient(currentReader: {
-                queries.value
+                reader.value.queries
             })
         }
     }
 
+    public var readerID: ObjectIdentifier { catalog.reader.value.id }
+
     public func replaceStores(_ stores: PersistenceStores) {
-        let changed = ObjectIdentifier(catalog.stores.nativeCatalog) != ObjectIdentifier(stores.nativeCatalog)
+        let replacement = Reader(stores)
         catalog.stores = stores
-        let reader = PokemonReferenceQueries(reader: stores.nativeCatalog)
-        catalog.queries.setValue(reader)
-        if changed { store.send(.readerChanged) }
+        guard readerID != replacement.id else { return }
+        catalog.reader.setValue(replacement)
+        store.send(.readerChanged)
     }
 
     public var selection: DualTypeChecker.Selection { store.selection }
@@ -82,6 +96,7 @@ public struct DualTypeCheckerView: View {
     }
 
     public var body: some View {
+        let alert = destinationAlert
         Form {
             Section {
                 TypeSelector(title: "First Type", selectedType: firstType)
@@ -100,11 +115,28 @@ public struct DualTypeCheckerView: View {
         .toolbar { ToolbarItem(placement: .navigationBarLeading) { HomeButton() } }
         .onAppear { store.send(.appeared) }
         .onDisappear { store.send(.disappeared) }
-        .alert("Couldn’t open Pokémon", isPresented: Binding(
+        .alert(alert.title, isPresented: alert.isPresented) {
+            Button(alert.label, role: alert.role) {}
+        }
+    }
+
+    struct DestinationAlert {
+        let title: LocalizedStringKey = "Couldn’t open Pokémon"
+        let label: LocalizedStringKey = "OK"
+        let role: ButtonRole = .cancel
+        let isPresented: Binding<Bool>
+    }
+
+    var destinationAlert: DestinationAlert {
+        DestinationAlert(isPresented: Binding(
             get: { store.destinationFailed },
             set: { if !$0 { store.send(.dismissDestinationError) } }
-        )) { Button("OK", role: .cancel) {} }
+        ))
     }
+
+    func retry() -> StoreTask { store.send(.retry) }
+
+    func select(_ row: TypeMatch) -> StoreTask { store.send(.selected(row)) }
 
     /// The same section can stand alone when the effectiveness grid fills the viewport.
     public var resultsSection: some View {
@@ -112,7 +144,7 @@ public struct DualTypeCheckerView: View {
             if store.loading { ProgressView("Loading Pokémon") }
             if store.failed {
                 Text("Couldn’t load Pokémon.")
-                Button("Try Again") { store.send(.retry) }.disabled(store.loading)
+                Button("Try Again") { _ = retry() }.disabled(store.loading)
             }
             if let loaded = store.loaded {
                 if loaded != store.selection {
@@ -123,7 +155,7 @@ public struct DualTypeCheckerView: View {
                         .monospacedBody()
                 }
                 ForEach(store.rows, id: \.self) { row in
-                    Button { store.send(.selected(row)) } label: {
+                    Button { _ = select(row) } label: {
                         PokemonCell(match: row)
                     }
                     .buttonStyle(.plain)

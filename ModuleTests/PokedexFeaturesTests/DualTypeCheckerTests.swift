@@ -1,6 +1,8 @@
 import ComposableArchitecture
+import Foundation
 import PokedexCore
 @testable import PokedexFeatures
+import SwiftUI
 import Testing
 
 @MainActor
@@ -206,20 +208,90 @@ import Testing
         #expect(store.state.rows.isEmpty)
     }
 
-    @Test func missingDestinationCanBeDismissed() async {
+    @Test func missingDestinationCanBeDismissedAndSelectedAgain() async {
         let row = Self.row
         var state = DualTypeChecker.State(game: .sword)
         state.rows = [row]
         state.loaded = state.selection
+        let selections = LockIsolated<[TypeMatch]>([])
         let store = TestStore(initialState: state) {
             DualTypeChecker { selected in
-                #expect(selected == row)
-                return false
+                selections.withValue { rows in
+                    rows.append(selected)
+                    return rows.count == 2
+                }
             }
         }
         await store.send(.selected(row))
         await store.receive(.destinationFailed) { $0.destinationFailed = true }
         await store.send(.dismissDestinationError) { $0.destinationFailed = false }
+        await store.send(.selected(row))
+        await store.finish()
+        #expect(selections.value == [row, row])
+    }
+
+    @Test func checkerControlsRetryAndAcknowledgeDestinationFailure() async {
+        let row = Self.row
+        var state = DualTypeChecker.State(game: .sword)
+        state.failed = true
+        let selections = LockIsolated<[TypeMatch]>([])
+        let store = Store(initialState: state) {
+            DualTypeChecker { selected in
+                selections.withValue { rows in
+                    rows.append(selected)
+                    return rows.count == 2
+                }
+            }
+        } withDependencies: {
+            $0.typeMatches = .init { game, primary, secondary in
+                #expect(game == .sword)
+                #expect(primary == .fire)
+                #expect(secondary == .flying)
+                return [row]
+            }
+        }
+        let view = DualTypeCheckerView(store: store)
+        let alert = view.destinationAlert
+        #expect(alert.title == "Couldn’t open Pokémon")
+        #expect(alert.label == "OK")
+        #expect(alert.role == .cancel)
+        #expect(!alert.isPresented.wrappedValue)
+        await view.retry().finish()
+        #expect(store.canNavigate)
+        #expect(store.rows == [row])
+        await view.select(row).finish()
+        #expect(alert.isPresented.wrappedValue)
+        alert.isPresented.wrappedValue = true
+        #expect(store.destinationFailed)
+        alert.isPresented.wrappedValue = false
+        #expect(!store.destinationFailed)
+        await view.select(row).finish()
+        #expect(selections.value == [row, row])
+        #expect(!alert.isPresented.wrappedValue)
+    }
+
+    @Test func sessionReadsFromReplacementCatalog() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let bundled = try PersistenceBootstrap.makeBundledCatalogForTesting(userDataDirectoryURL: directory)
+        let empty = try PersistenceBootstrap.makeInMemoryForTesting()
+        let session = DualTypeSession(game: .sword, stores: bundled) { _, _ in false }
+        await session.store.send(.appeared).finish()
+        #expect(session.readerID == ObjectIdentifier(bundled.nativeCatalog))
+        #expect(!session.store.rows.isEmpty)
+        session.replaceStores(bundled)
+        #expect(session.selection.readerGeneration == 0)
+
+        session.replaceStores(empty)
+        #expect(session.readerID == ObjectIdentifier(empty.nativeCatalog))
+        #expect(session.selection.readerGeneration == 1)
+        // Re-enter with the retained session and wait for its read to finish.
+        await session.store.send(.disappeared).finish()
+        await session.store.send(.appeared).finish()
+        #expect(session.store.loaded == session.selection)
+        #expect(!session.store.failed)
+        #expect(session.store.rows.isEmpty)
     }
 
     @Test func replacementCapturesNewReaderAndRejectsOldRows() async {

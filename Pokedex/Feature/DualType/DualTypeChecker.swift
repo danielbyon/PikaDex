@@ -16,10 +16,15 @@ struct DualTypeChecker: View {
         self.game = game
         self.stores = stores
         _session = StateObject(wrappedValue: DualTypeSession(game: game, stores: stores) { row, catalog in
-            guard let form = try? catalog.resolveDetailForm(for: row) else { return false }
-            navigation.path.append(Route.content(.pokemonDetailForm(form, pokedex: .national)))
-            return true
+            Self.open(row, in: catalog, navigation: navigation)
         })
+    }
+
+    static func open(_ row: PokemonReferenceQueries.TypeMatch, in catalog: DataStore,
+                     navigation: NavigationStore) -> Bool {
+        guard let form = try? catalog.resolveDetailForm(for: row) else { return false }
+        navigation.path.append(Route.content(.pokemonDetailForm(form, pokedex: .national)))
+        return true
     }
 
     var body: some View {
@@ -55,6 +60,8 @@ struct DualTypeChecker: View {
             generation: continuity?.transitionGeneration() ?? 0,
             horizontalSizeClass: horizontalSizeClass,
             storeID: ObjectIdentifier(session.store),
+            readerID: session.readerID,
+            readerGeneration: session.selection.readerGeneration,
             game: session.selection.game,
             loadedGame: session.store.loaded?.game,
             rows: session.store.rows,
@@ -72,6 +79,8 @@ struct DualTypeContinuitySnapshot {
     let generation: Int
     let horizontalSizeClass: UserInterfaceSizeClass?
     let storeID: ObjectIdentifier
+    let readerID: ObjectIdentifier
+    let readerGeneration: Int
     let game: Game
     let loadedGame: Game?
     let rows: [PokemonReferenceQueries.TypeMatch]

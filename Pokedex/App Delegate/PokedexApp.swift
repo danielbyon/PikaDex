@@ -58,6 +58,24 @@ final class StorageFailureCoordinator {
         disposition = StorageDisposition(terminate: terminate)
     }
 
+    /// A full disk at startup leaves no session and no team writer to settle.
+    func start<Session>(
+        open: () throws -> PersistenceStores,
+        makeSession: (PersistenceStores) -> Session
+    ) throws -> Session? {
+        do {
+            return makeSession(try open())
+        } catch where isInsufficientStorage(error) {
+            block(teamStore: nil)
+            return nil
+        }
+    }
+
+    /// Existing scenes can retain a session after a later write failure.
+    func activeSession<Session>(_ session: Session?) -> Session? {
+        phase == .normal ? session : nil
+    }
+
     func block(teamStore: DefaultTeamStore?) {
         guard phase == .normal else { return }
         teamStore?.closeMutationAdmission()
@@ -88,19 +106,61 @@ final class StorageFailureCoordinator {
 struct StorageFailureView: View {
     let coordinator: StorageFailureCoordinator
 
+    let title: LocalizedStringKey = "Storage is full"
+    let message: LocalizedStringKey = "PikaDex cannot open or save its data. Free up storage, then reopen the app. Pending edits may not be saved."
+    let quitTitle: LocalizedStringKey = "Quit PikaDex"
+
+    var isPresented: Binding<Bool> {
+        Binding(get: { coordinator.phase == .blocked }, set: { _ in })
+    }
+
+    func quit() {
+        coordinator.acknowledge()
+    }
+
     var body: some View {
-        Text("Storage is full")
+        Text(title)
             .accessibilityIdentifier(coordinator.phase == .blocked ? "storage.blocked" : "storage.acknowledged")
-            .alert("Storage is full", isPresented: Binding(
-                get: { coordinator.phase == .blocked },
-                set: { _ in }
-            )) {
-                Button("Quit PikaDex") { coordinator.acknowledge() }
+            .alert(title, isPresented: isPresented) {
+                Button(quitTitle, action: quit)
             } message: {
-                Text("PikaDex cannot open or save its data. Free up storage, then reopen the app. Pending edits may not be saved.")
+                Text(message)
             }
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+/// The host provides a window scene for tests that mount their own views.
+/// Each launch owns its stores and never registers a StoreKit queue observer.
+@MainActor
+final class HostedTestSession {
+    let bundlePath: String
+    let defaults: UserDefaults
+    let settings: AppSettings
+    let purchases: PurchasedProductState
+    let teams: DefaultTeamStore
+    let stores: PersistenceStores
+    let client: StoreClient
+    private let suite = "PikaDex.HostedTests." + UUID().uuidString
+
+    init(bundlePath: String) throws {
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            throw AppLaunchProfileError.incompleteAuthorization
+        }
+        self.bundlePath = bundlePath
+        self.defaults = defaults
+        settings = AppSettings(userDefaults: defaults)
+        purchases = .makeIsolatedForTesting(appGroupDefaults: defaults)
+        teams = DefaultTeamStore(storage: VolatileTeamStorage(), notificationCenter: NotificationCenter())
+        stores = try PersistenceBootstrap.makeInMemoryForTesting()
+        client = .makeIsolatedForTesting(productIdentifiers: PokepediaProduct.allProducts)
+    }
+
+    deinit {
+        UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+    }
+}
+#endif
 
 @main
 struct PokedexApp: App {
@@ -111,6 +171,11 @@ struct PokedexApp: App {
     private let appLaunchProfile: AppLaunchProfile
     private let failure: StorageFailureCoordinator
     private let session: Session?
+    #if DEBUG && targetEnvironment(simulator)
+    private var testHost: HostedTestSession?
+    /// Lets each bundle check the session the app created before XCTest started.
+    private(set) static weak var activeTestHost: HostedTestSession?
+    #endif
 
     /// Create services only after every required store has opened successfully.
     @MainActor private struct Session {
@@ -145,6 +210,20 @@ struct PokedexApp: App {
             fatalError("PikaDex could not initialize its app profile: \(error.localizedDescription)")
         }
         self.appLaunchProfile = appLaunchProfile
+        #if DEBUG && targetEnvironment(simulator)
+        if case let .hostedXCTest(bundlePath) = appLaunchProfile {
+            do {
+                let host = try HostedTestSession(bundlePath: bundlePath)
+                testHost = host
+                Self.activeTestHost = host
+            } catch {
+                fatalError("Could not initialize the isolated XCTest host: \(error)")
+            }
+            self.failure = StorageFailureCoordinator { _ in }
+            self.session = nil
+            return
+        }
+        #endif
 
         let isolated = appLaunchProfile.isIsolatedForTesting
         let failure = StorageFailureCoordinator { _ in
@@ -155,37 +234,34 @@ struct PokedexApp: App {
         }
         self.failure = failure
         do {
-            #if DEBUG && targetEnvironment(simulator)
-            if isolated && ProcessInfo.processInfo.environment["PIKADEX_TEST_STORAGE_FULL"] == "1" {
-                throw CocoaError(.fileWriteOutOfSpace)
-            }
-            #endif
-            let persistenceStores = try appLaunchProfile.isIsolatedForTesting
-                ? PersistenceBootstrap.makeBundledCatalogForTesting(
-                    userDataDirectoryURL: testProfileDataDirectory
+            session = try failure.start {
+                #if DEBUG && targetEnvironment(simulator)
+                if isolated && ProcessInfo.processInfo.environment["PIKADEX_TEST_STORAGE_FULL"] == "1" {
+                    throw CocoaError(.fileWriteOutOfSpace)
+                }
+                #endif
+                return try appLaunchProfile.isIsolatedForTesting
+                    ? PersistenceBootstrap.makeBundledCatalogForTesting(
+                        userDataDirectoryURL: testProfileDataDirectory
+                    )
+                    : PersistenceBootstrap.production()
+            } makeSession: { persistenceStores in
+                let teamStore = DefaultTeamStore(storage: DependencyValues().teamStorage)
+                let storeClient = appLaunchProfile.isIsolatedForTesting
+                    ? StoreClient.makeIsolatedForTesting(productIdentifiers: PokepediaProduct.allProducts)
+                    : StoreClient(productIdentifiers: PokepediaProduct.allProducts)
+                return Session(
+                    appSettings: AppSettings(userDefaults: appGroupDefaults),
+                    purchasedProductState: isolated
+                        ? PurchasedProductState.makeIsolatedForTesting(appGroupDefaults: appGroupDefaults)
+                        : PurchasedProductState(),
+                    persistenceStores: persistenceStores,
+                    teamStore: teamStore,
+                    appDependencyScope: AppDependencyScope(storeClientReference: StoreClientReference(storeClient)),
+                    storeClientRequestLifetime: StoreClientRequestLifetime(coordinator: storeClient.coordinator)
                 )
-                : PersistenceBootstrap.production()
-            let teamStore = DefaultTeamStore(storage: DependencyValues().teamStorage)
-            let storeClient = appLaunchProfile.isIsolatedForTesting
-                ? StoreClient.makeIsolatedForTesting(productIdentifiers: PokepediaProduct.allProducts)
-                : StoreClient(productIdentifiers: PokepediaProduct.allProducts)
-            session = Session(
-                appSettings: AppSettings(userDefaults: appGroupDefaults),
-                purchasedProductState: isolated
-                    ? PurchasedProductState.makeIsolatedForTesting(appGroupDefaults: appGroupDefaults)
-                    : PurchasedProductState.applicationDefault(),
-                persistenceStores: persistenceStores,
-                teamStore: teamStore,
-                appDependencyScope: AppDependencyScope(storeClientReference: StoreClientReference(storeClient)),
-                storeClientRequestLifetime: StoreClientRequestLifetime(coordinator: storeClient.coordinator)
-            )
-        } catch {
-            if isInsufficientStorage(error) {
-                session = nil
-                failure.block(teamStore: nil)
-                appDelegate.recordsAppLaunchForReview = false
-                return
             }
+        } catch {
             let message = [
                 (error as? LocalizedError)?.errorDescription
                     ?? "PikaDex could not initialize its data stores.",
@@ -196,7 +272,10 @@ struct PokedexApp: App {
             debugPrint(message)
             fatalError(message)
         }
-        appDelegate.recordsAppLaunchForReview = !appLaunchProfile.isIsolatedForTesting
+        #if DEBUG && targetEnvironment(simulator)
+        appDelegate.widgetAdapter = WidgetAdapter()
+        #endif
+        appDelegate.recordsAppLaunchForReview = session != nil && !isolated
     }
 
     private static var testProfileDataDirectoryURL: URL {
@@ -220,7 +299,7 @@ struct PokedexApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if let session, failure.phase == .normal {
+            if let session = failure.activeSession(session) {
                 session.appDependencyScope.rootView(
                     appSettings: session.appSettings,
                     purchasedProductState: session.purchasedProductState,
@@ -243,7 +322,15 @@ struct PokedexApp: App {
                         .flushTeamWritesOnBackground(scenePhase: scenePhase, teamStore: session.teamStore)
                 }
             } else {
+                #if DEBUG && targetEnvironment(simulator)
+                if testHost != nil {
+                    Color.clear
+                } else {
+                    StorageFailureView(coordinator: failure)
+                }
+                #else
                 StorageFailureView(coordinator: failure)
+                #endif
             }
         }
     }
@@ -368,7 +455,11 @@ struct AppDependencyScope {
 
 class AppDelegate: UIResponder, UIApplicationDelegate {
 
+    #if DEBUG && targetEnvironment(simulator)
+    var widgetAdapter: WidgetAdapter?
+    #else
     let widgetAdapter = WidgetAdapter()
+    #endif
     var recordsAppLaunchForReview = false
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {

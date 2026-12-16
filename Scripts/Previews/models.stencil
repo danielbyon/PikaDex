@@ -1,5 +1,0 @@
-enum Playbook {
-    static let scenarios = [
-{% for p in argument.previewsMacrosDict %}        "{{ p.displayName }}",
-{% endfor %}    ]
-}

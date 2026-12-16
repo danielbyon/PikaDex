@@ -2015,58 +2015,17 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             patch.object(self.runner, "_validate_stage_handoff", return_value=None),
             patch.object(self.runner, "_app_build", return_value=None),
             patch.object(self.runner, "_provision_disposable_ui_simulator", return_value=None),
-            patch.object(self.runner, "_cleanup_modules", return_value=None) as modules_cleanup,
             patch.object(self.runner, "_enumerate_suite", return_value=None),
             patch.object(self.runner, "_build_for_testing", return_value=None),
             patch.object(self.runner, "_execute_suite", return_value=None),
         ):
             self.assertEqual(self.runner._app(), 0)
 
-        modules_cleanup.assert_called_once()
-        self.assertEqual(self.runner.gates["modules_simulator_provision"]["status"], "passed")
-        self.assertEqual(self.runner.gates["modules_simulator_cleanup"]["status"], "passed")
         self.assertEqual(self.runner.gates["stage_handoff_validation"]["status"], "passed")
         self.assertEqual(self.runner.gates["disposable_simulator_provision"]["status"], "passed")
         for suite in self.runner.configuration["suites"]:
             self.assertEqual(self.runner.gates[f"enumerate_{suite['name']}"]["status"], "passed")
             self.assertEqual(self.runner.gates[f"execute_{suite['name']}"]["status"], "passed")
-
-    def _modules_failure(self, failing):
-        self._initialize_with_stage_state()
-        with (
-            patch.object(self.runner, "_validate_stage_handoff"),
-            patch.object(self.runner, "_app_build"),
-            patch.object(self.runner, "_provision_modules"),
-            patch.object(self.runner, "_enumerate_suite") as enumerate_suite,
-            patch.object(self.runner, "_execute_suite") as execute_suite,
-        ):
-            # The gate accepts only a zero or None return value.
-            for method in (self.runner._validate_stage_handoff, self.runner._app_build,
-                           self.runner._provision_modules, enumerate_suite, execute_suite):
-                method.return_value = None
-            selected = enumerate_suite if failing == "enumerate_Modules" else execute_suite
-            selected.side_effect = release_verification.GateFailure("controlled failure", 7, "test_failure")
-            self.assertEqual(self.runner._app(), 7)
-        self.assertEqual(self.runner.first_failure["gate"], failing)
-        self.assertEqual(self.runner.gates["enumerate_PokedexTests"]["status"], "not_run")
-        if failing == "enumerate_Modules":
-            execute_suite.assert_not_called()
-        with (
-            patch.object(self.runner, "_cleanup_modules", return_value=None) as cleanup,
-            patch.object(self.runner, "_cleanup_disposable_ui_simulator", return_value=None),
-            patch.object(self.runner, "_record_cache_action_outcomes"),
-            patch.object(self.runner, "_source_database_integrity", return_value=None),
-            patch.object(self.runner, "_evidence_completeness", return_value=None),
-        ):
-            self.assertEqual(self.runner._finalize(), 7)
-        cleanup.assert_called_once()
-        self.assertEqual(self.runner.first_failure["gate"], failing)
-
-    def test_modules_enumeration_failure_reaches_cleanup(self):
-        self._modules_failure("enumerate_Modules")
-
-    def test_modules_execution_failure_reaches_cleanup(self):
-        self._modules_failure("execute_Modules")
 
     def test_modules_commands_keep_existing_actions_and_macro_scope(self):
         for runner_type, expected in ((release_verification.VerificationRunner, 0),
@@ -2074,18 +2033,17 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             with patch.dict(os.environ, GITHUB_ACTIONS="true"):
                 runner = runner_type()
             suite = runner._modules_suite()
-            destination = "platform=iOS Simulator,id=owned"
-            runner.modules_simulator_info = {"identifier": "owned"}
+            destination = "platform=iOS Simulator,id=base"
+            runner.simulator_destination = destination
             runner.suite_records["Modules"] = {}
-            pair = {"nativeSha256": "a" * 64, "descriptorSha256": "b" * 64}
             runner.evidence.mkdir(exist_ok=True, parents=True)
             with (
-                patch.object(runner, "_modules_destination", return_value=destination),
-                patch.object(runner, "_reference_artifacts", return_value={"pair": pair}),
+                patch.object(runner, "_check_modules_inputs"),
+                patch.object(runner, "_reference_artifacts", return_value={"pair": {
+                    "nativeSha256": "a" * 64, "descriptorSha256": "b" * 64,
+                }}),
                 patch.object(runner, "_require_process", side_effect=RuntimeError("captured")) as enumeration,
                 patch.object(runner, "_run_process", side_effect=RuntimeError("captured")) as execution,
-                patch("Scripts.Previews.render.prepare_modules", return_value={"run": "101aa052-f820-4ac7-89fa-728fbc580863", "candidate": "a" * 64}),
-                patch("Scripts.Previews.render.verification_context", return_value=({}, {"mode": "verify"})),
             ):
                 with self.assertRaisesRegex(RuntimeError, "captured"):
                     runner._enumerate_suite(suite, self.root / "enumeration")
@@ -2102,7 +2060,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
                 self.assertEqual(command[command.index("-testLanguage") + 1], "en")
                 self.assertEqual(command[command.index("-testRegion") + 1], "US")
             self.assertEqual(enumeration.call_args.args[2]["TEST_RUNNER_TZ"], "UTC")
-            self.assertEqual(execution.call_args.kwargs["env"], {"mode": "verify"})
+            self.assertEqual(execution.call_args.kwargs["env"]["TEST_RUNNER_TZ"], "UTC")
 
     def test_stage_state_retains_disposable_simulator_ownership_fields(self):
         self._initialize_with_stage_state()
@@ -2113,18 +2071,12 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             "runtime": "com.apple.CoreSimulator.SimRuntime.iOS-27-0",
             "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17",
         }
-        self.runner.modules_simulator_owner_token = "modules-token"
-        self.runner.modules_simulator_info = {"identifier": "A2CFE618-12AB-4937-B260-5CE009AC93E3"}
-        self.runner.modules_simulator_destination = "platform=iOS Simulator,id=A2CFE618-12AB-4937-B260-5CE009AC93E3"
         self.runner.ui_simulator_owner_token = "owner-token"
         self.runner._save_stage_state()
 
         resumed = ci_verification.CICatalogVerificationRunner()
         resumed._load_stage_state()
 
-        self.assertEqual(resumed.modules_simulator_destination, self.runner.modules_simulator_destination)
-        self.assertEqual(resumed.modules_simulator_owner_token, "modules-token")
-        self.assertEqual(resumed.modules_simulator_info, self.runner.modules_simulator_info)
         self.assertEqual(resumed.ui_simulator_destination, self.runner.ui_simulator_destination)
         self.assertEqual(resumed.ui_simulator_info, self.runner.ui_simulator_info)
         self.assertEqual(resumed.ui_simulator_owner_token, "owner-token")
@@ -2143,40 +2095,6 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertIn("continue-on-error: true", workflow[collect:upload])
         self.assertIn("--publish-staged", workflow[:snapshot])
 
-    def test_finalizer_recovers_interrupted_modules_cleanup_without_losing_failure(self):
-        self._initialize_with_stage_state()
-        gate = "modules_simulator_cleanup"
-        self.runner.gates[gate]["status"] = "running"
-        self.runner._write_manifest()
-        with (
-            patch.object(self.runner, "_cleanup_modules", return_value=None) as cleanup,
-            patch.object(self.runner, "_cleanup_disposable_ui_simulator", return_value=None),
-            patch.object(self.runner, "_record_cache_action_outcomes"),
-            patch.object(self.runner, "_source_database_integrity", return_value=None),
-            patch.object(self.runner, "_evidence_completeness", return_value=None),
-        ):
-            self.assertEqual(self.runner._finalize(), 2)
-        cleanup.assert_called_once()
-        self.assertEqual(self.runner.first_failure["gate"], gate)
-        self.assertEqual(self.runner.gates[gate]["interruptedAttempt"]["failureKind"], "runner_interrupted")
-        self.assertEqual(self.runner.gates[gate]["status"], "passed")
-
-    def test_finalizer_does_not_repeat_successful_modules_cleanup(self):
-        self._initialize_with_stage_state()
-        self.runner.gates["modules_simulator_cleanup"].update(status="passed", exitCode=0)
-        self.runner._write_manifest()
-        self.runner._save_stage_state()
-        with (
-            patch.object(self.runner, "_cleanup_modules") as modules_cleanup,
-            patch.object(self.runner, "_cleanup_disposable_ui_simulator", return_value=None) as journey_cleanup,
-            patch.object(self.runner, "_record_cache_action_outcomes"),
-            patch.object(self.runner, "_source_database_integrity", return_value=None),
-            patch.object(self.runner, "_evidence_completeness", return_value=None),
-        ):
-            self.runner._finalize()
-        modules_cleanup.assert_not_called()
-        journey_cleanup.assert_called_once()
-
     def test_finalize_keeps_success_when_optional_diagnostics_are_absent(self):
         self._initialize_with_stage_state()
         outcomes = {
@@ -2185,7 +2103,6 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         }
         with (
             patch.dict(os.environ, outcomes),
-            patch.object(self.runner, "_cleanup_modules", return_value=None) as modules_cleanup,
             patch.object(self.runner, "_cleanup_disposable_ui_simulator", return_value=None) as cleanup,
             patch.object(self.runner, "_record_cache_action_outcomes"),
             patch.object(self.runner, "_source_database_integrity", return_value=None),
@@ -2193,7 +2110,6 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         ):
             self.assertEqual(self.runner._finalize(), 0)
         cleanup.assert_called_once()
-        modules_cleanup.assert_called_once()
         self.assertIsNone(self.runner.first_failure)
 
     def test_finalize_runs_simulator_cleanup_without_replacing_app_failure(self):
@@ -2207,7 +2123,6 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.runner._save_stage_state()
 
         with (
-            patch.object(self.runner, "_cleanup_modules", return_value=None) as modules_cleanup,
             patch.object(self.runner, "_cleanup_disposable_ui_simulator", return_value=None) as cleanup,
             patch.object(self.runner, "_record_cache_action_outcomes", return_value=None),
             patch.object(self.runner, "_source_database_integrity", return_value=None),
@@ -2217,7 +2132,6 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             result = self.runner._finalize()
 
         cleanup.assert_called_once()
-        modules_cleanup.assert_called_once()
         self.assertEqual(result, 2)
         self.assertEqual(self.runner.first_failure["gate"], "execute_UserJourneyUITests")
 

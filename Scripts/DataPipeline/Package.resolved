@@ -65,15 +65,6 @@
       }
     },
     {
-      "identity" : "prefire",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/BarredEwe/Prefire",
-      "state" : {
-        "revision" : "5cb7cffe6fabd0b71e27694b7917992afbd5b80f",
-        "version" : "6.6.3"
-      }
-    },
-    {
       "identity" : "sqlite-data",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/pointfreeco/sqlite-data",

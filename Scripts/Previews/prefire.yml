@@ -1,7 +1,0 @@
-test_configuration:
-  - preview_default_enabled: true
-  - use_grouped_snapshots: false
-playbook_configuration:
-  - preview_default_enabled: true
-render_configuration:
-  - direct_launch: false
