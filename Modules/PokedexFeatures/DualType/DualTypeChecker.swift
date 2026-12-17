@@ -78,10 +78,15 @@ public struct DualTypeChecker {
 
     @Dependency(\.typeMatches) private var client
     private enum CancelID { case read }
-    private let navigate: @MainActor @Sendable (TypeMatch) -> Bool
+    enum NavigationOutcome { case opened, missing, stale }
+    private let commit: @MainActor @Sendable (TypeMatch, Selection, Int) -> NavigationOutcome
 
     public init(navigate: @escaping @MainActor @Sendable (TypeMatch) -> Bool) {
-        self.navigate = navigate
+        self.commit = { row, _, _ in navigate(row) ? .opened : .missing }
+    }
+
+    init(commit: @escaping @MainActor @Sendable (TypeMatch, Selection, Int) -> NavigationOutcome) {
+        self.commit = commit
     }
 
     public var body: some ReducerOf<Self> {
@@ -116,8 +121,10 @@ public struct DualTypeChecker {
                 return .none
             case let .selected(row):
                 guard state.canNavigate, state.rows.contains(row) else { return .none }
-                return .run { [navigate] send in
-                    if !(await navigate(row)) { await send(.destinationFailed) }
+                return .run { [commit, selection = state.selection, generation = state.generation] send in
+                    if await commit(row, selection, generation) == .missing {
+                        await send(.destinationFailed)
+                    }
                 }
             case .destinationFailed:
                 state.destinationFailed = true
@@ -127,6 +134,7 @@ public struct DualTypeChecker {
                 return .none
             }
 
+            if action != .retry { state.failed = false }
             state.generation += 1
             state.loading = true
             return .run { [fetch = client.snapshot(), selection = state.selection, generation = state.generation] send in

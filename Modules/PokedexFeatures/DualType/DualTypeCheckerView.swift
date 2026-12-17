@@ -23,6 +23,7 @@ public final class DualTypeSession: ObservableObject {
     @MainActor private final class Catalog {
         let reader: LockIsolated<Reader>
         var stores: PersistenceStores
+        weak var store: StoreOf<DualTypeChecker>?
 
         init(_ stores: PersistenceStores) {
             self.stores = stores
@@ -37,12 +38,19 @@ public final class DualTypeSession: ObservableObject {
         let reader = catalog.reader
         self.catalog = catalog
         store = Store(initialState: DualTypeChecker.State(game: game)) {
-            DualTypeChecker { row in navigate(row, catalog.stores.pokedex) }
+            DualTypeChecker { row, selection, generation in
+                // Validate and open in one main-actor turn. A queued tap can outlive its reader.
+                guard let store = catalog.store, store.generation == generation,
+                      store.selection == selection, store.canNavigate, store.rows.contains(row)
+                else { return .stale }
+                return navigate(row, catalog.stores.pokedex) ? .opened : .missing
+            }
         } withDependencies: {
             $0.typeMatches = TypeMatchClient(currentReader: {
                 reader.value.queries
             })
         }
+        catalog.store = store
     }
 
     public var readerID: ObjectIdentifier { catalog.reader.value.id }

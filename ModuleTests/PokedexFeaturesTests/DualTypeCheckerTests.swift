@@ -137,6 +137,56 @@ import Testing
         #expect(attempts.value == 2)
     }
 
+    @Test func changedSelectionResumesAfterInterruptedReadDespiteEarlierFailure() async {
+        var state = DualTypeChecker.State(game: .sword)
+        state.rows = [Self.row]
+        state.loaded = state.selection
+        let attempts = LockIsolated(0)
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        defer { signal.finish() }
+        let store = TestStore(initialState: state) {
+            DualTypeChecker { _ in false }
+        } withDependencies: {
+            $0.typeMatches = .init { _, primary, _ in
+                #expect(primary == .water)
+                switch attempts.withValue({ $0 += 1; return $0 }) {
+                case 1: throw ReadError.unavailable
+                case 2:
+                    signal.yield()
+                    return try await Task<[TypeMatch], Never>.never()
+                default: return []
+                }
+            }
+        }
+        await store.send(.primaryChanged(.water)) {
+            $0.selection.primary = .water
+            $0.loading = true
+            $0.generation = 1
+        }
+        await store.receive(.response(1, nil)) {
+            $0.loading = false
+            $0.failed = true
+        }
+        await store.send(.secondaryChanged(.ground)) {
+            $0.selection.secondary = .ground
+            $0.failed = false
+            $0.loading = true
+            $0.generation = 2
+        }
+        for await _ in started { break }
+        await store.send(.disappeared) { $0.loading = false }
+        await store.send(.appeared) {
+            $0.loading = true
+            $0.generation = 3
+        }
+        await store.receive(.response(3, [])) {
+            $0.loading = false
+            $0.rows = []
+            $0.loaded = $0.selection
+        }
+        #expect(attempts.value == 3)
+    }
+
     @Test func disappearanceAndNewRequestRejectLateResults() async {
         let (stream, continuation) = AsyncStream<Void>.makeStream()
         let store = TestStore(initialState: DualTypeChecker.State(game: .sword)) {
@@ -268,6 +318,31 @@ import Testing
         await view.select(row).finish()
         #expect(selections.value == [row, row])
         #expect(!alert.isPresented.wrappedValue)
+    }
+
+    @Test func queuedSelectionCannotOpenInReplacementCatalog() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let bundled = try PersistenceBootstrap.makeBundledCatalogForTesting(userDataDirectoryURL: directory)
+        let replacement = try PersistenceBootstrap.makeInMemoryForTesting()
+        var opened: [TypeMatch] = []
+        let session = DualTypeSession(game: .sword, stores: bundled) { row, _ in
+            opened.append(row)
+            return true
+        }
+        await session.store.send(.appeared).finish()
+        let row = try #require(session.store.rows.first)
+        await session.store.send(.selected(row)).finish()
+        #expect(opened == [row])
+
+        // Replace the reader before yielding the main actor to the queued navigation effect.
+        let tap = session.store.send(.selected(row))
+        session.replaceStores(replacement)
+        await tap.finish()
+        #expect(opened == [row])
+        #expect(!session.store.destinationFailed)
+        await session.store.send(.disappeared).finish()
     }
 
     @Test func sessionReadsFromReplacementCatalog() async throws {
