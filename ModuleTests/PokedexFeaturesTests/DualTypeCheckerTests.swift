@@ -174,7 +174,10 @@ import Testing
             $0.generation = 2
         }
         for await _ in started { break }
-        await store.send(.disappeared) { $0.loading = false }
+        await store.send(.disappeared) {
+            $0.appearance = 1
+            $0.loading = false
+        }
         await store.send(.appeared) {
             $0.loading = true
             $0.generation = 3
@@ -204,7 +207,10 @@ import Testing
             $0.loading = true
             $0.generation = 1
         }
-        await store.send(.disappeared) { $0.loading = false }
+        await store.send(.disappeared) {
+            $0.appearance = 1
+            $0.loading = false
+        }
         await store.send(.response(1, [Self.row]))
         await store.send(.appeared) {
             $0.loading = true
@@ -318,6 +324,41 @@ import Testing
         await view.select(row).finish()
         #expect(selections.value == [row, row])
         #expect(!alert.isPresented.wrappedValue)
+    }
+
+    @Test func queuedSelectionCannotOutliveCheckerAppearance() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let bundled = try PersistenceBootstrap.makeBundledCatalogForTesting(userDataDirectoryURL: directory)
+        var opened: [TypeMatch] = []
+        let session = DualTypeSession(game: .sword, stores: bundled) { row, _ in
+            opened.append(row)
+            return true
+        }
+        let view = DualTypeCheckerView(session: session)
+        await session.store.send(.appeared).finish()
+        let row = try #require(session.store.rows.first)
+        let generation = session.store.generation
+        try #require(session.store.canNavigate)
+
+        let tap = view.select(row)
+        session.store.send(.disappeared)
+        await tap.finish()
+        #expect(opened.isEmpty)
+        #expect(!view.destinationAlert.isPresented.wrappedValue)
+
+        // Returning before the effect runs must not revive a tap from the previous appearance.
+        session.store.send(.appeared)
+        let anotherTap = view.select(row)
+        session.store.send(.disappeared)
+        session.store.send(.appeared)
+        await anotherTap.finish()
+        #expect(opened.isEmpty)
+        #expect(!view.destinationAlert.isPresented.wrappedValue)
+        #expect(session.store.generation == generation)
+        await view.select(row).finish()
+        #expect(opened == [row])
     }
 
     @Test func queuedSelectionCannotOpenInReplacementCatalog() async throws {

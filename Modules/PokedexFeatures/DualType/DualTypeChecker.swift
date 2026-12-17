@@ -45,12 +45,24 @@ public struct DualTypeChecker {
         public internal(set) var readerGeneration = 0
     }
 
+    struct NavigationContext: Equatable, Sendable {
+        let selection: Selection
+        let generation: Int
+        let appearance: Int
+    }
+
     @ObservableState
     public struct State: Equatable {
         public var selection: Selection
         public var rows: [TypeMatch] = []
         public var loaded: Selection?
         public var generation = 0
+        var appearance = 0
+
+        var navigationContext: NavigationContext {
+            NavigationContext(selection: selection, generation: generation, appearance: appearance)
+        }
+
         public var loading = false
         public var failed = false
         public var destinationFailed = false
@@ -79,13 +91,13 @@ public struct DualTypeChecker {
     @Dependency(\.typeMatches) private var client
     private enum CancelID { case read }
     enum NavigationOutcome { case opened, missing, stale }
-    private let commit: @MainActor @Sendable (TypeMatch, Selection, Int) -> NavigationOutcome
+    private let commit: @MainActor @Sendable (TypeMatch, NavigationContext) -> NavigationOutcome
 
     public init(navigate: @escaping @MainActor @Sendable (TypeMatch) -> Bool) {
-        self.commit = { row, _, _ in navigate(row) ? .opened : .missing }
+        self.commit = { row, _ in navigate(row) ? .opened : .missing }
     }
 
-    init(commit: @escaping @MainActor @Sendable (TypeMatch, Selection, Int) -> NavigationOutcome) {
+    init(commit: @escaping @MainActor @Sendable (TypeMatch, NavigationContext) -> NavigationOutcome) {
         self.commit = commit
     }
 
@@ -95,6 +107,8 @@ public struct DualTypeChecker {
             case .appeared:
                 guard !state.loading, !state.failed, state.loaded != state.selection else { return .none }
             case .disappeared:
+                // Invalidate queued taps even when the next appearance reuses the same results.
+                state.appearance += 1
                 state.loading = false
                 return .cancel(id: CancelID.read)
             case .retry:
@@ -121,8 +135,8 @@ public struct DualTypeChecker {
                 return .none
             case let .selected(row):
                 guard state.canNavigate, state.rows.contains(row) else { return .none }
-                return .run { [commit, selection = state.selection, generation = state.generation] send in
-                    if await commit(row, selection, generation) == .missing {
+                return .run { [commit, context = state.navigationContext] send in
+                    if await commit(row, context) == .missing {
                         await send(.destinationFailed)
                     }
                 }

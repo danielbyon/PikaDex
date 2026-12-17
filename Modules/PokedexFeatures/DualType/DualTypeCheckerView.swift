@@ -38,10 +38,10 @@ public final class DualTypeSession: ObservableObject {
         let reader = catalog.reader
         self.catalog = catalog
         store = Store(initialState: DualTypeChecker.State(game: game)) {
-            DualTypeChecker { row, selection, generation in
-                // Validate and open in one main-actor turn. A queued tap can outlive its reader.
-                guard let store = catalog.store, store.generation == generation,
-                      store.selection == selection, store.canNavigate, store.rows.contains(row)
+            DualTypeChecker { row, context in
+                // Validate and open in one main-actor turn.
+                guard let store = catalog.store, store.navigationContext == context,
+                      store.canNavigate, store.rows.contains(row)
                 else { return .stale }
                 return navigate(row, catalog.stores.pokedex) ? .opened : .missing
             }
