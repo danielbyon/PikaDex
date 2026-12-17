@@ -2027,6 +2027,41 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             self.assertEqual(self.runner.gates[f"enumerate_{suite['name']}"]["status"], "passed")
             self.assertEqual(self.runner.gates[f"execute_{suite['name']}"]["status"], "passed")
 
+    def test_modules_commands_keep_existing_actions_and_macro_scope(self):
+        for runner_type, expected in ((release_verification.VerificationRunner, 0),
+                                      (ci_verification.CICatalogVerificationRunner, 1)):
+            with patch.dict(os.environ, GITHUB_ACTIONS="true"):
+                runner = runner_type()
+            suite = runner._modules_suite()
+            destination = "platform=iOS Simulator,id=base"
+            runner.simulator_destination = destination
+            runner.suite_records["Modules"] = {}
+            runner.evidence.mkdir(exist_ok=True, parents=True)
+            with (
+                patch.object(runner, "_check_modules_inputs"),
+                patch.object(runner, "_reference_artifacts", return_value={"pair": {
+                    "nativeSha256": "a" * 64, "descriptorSha256": "b" * 64,
+                }}),
+                patch.object(runner, "_require_process", side_effect=RuntimeError("captured")) as enumeration,
+                patch.object(runner, "_run_process", side_effect=RuntimeError("captured")) as execution,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "captured"):
+                    runner._enumerate_suite(suite, self.root / "enumeration")
+                with self.assertRaisesRegex(RuntimeError, "captured"):
+                    runner._execute_suite(suite, self.root / "execution")
+            for call in (enumeration, execution):
+                command = call.call_args.args[0]
+                self.assertEqual(command[1], "test")
+                self.assertEqual(command[command.index("-destination") + 1], destination)
+                self.assertEqual(command.count("-skipMacroValidation"), expected)
+                self.assertNotIn("-skipPackagePluginValidation", command)
+                self.assertTrue(set(release_verification.XCODE_OFFLINE_FLAGS).issubset(command))
+                self.assertEqual("-enumerate-tests" in command, call is enumeration)
+                self.assertEqual(command[command.index("-testLanguage") + 1], "en")
+                self.assertEqual(command[command.index("-testRegion") + 1], "US")
+            self.assertEqual(enumeration.call_args.args[2]["TEST_RUNNER_TZ"], "UTC")
+            self.assertEqual(execution.call_args.kwargs["env"]["TEST_RUNNER_TZ"], "UTC")
+
     def test_stage_state_retains_disposable_simulator_ownership_fields(self):
         self._initialize_with_stage_state()
         self.runner.ui_simulator_destination = "platform=iOS Simulator,id=B3DFF729-23BC-4A48-91D4-6DF11BDA04F4"

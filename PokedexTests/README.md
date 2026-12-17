@@ -12,8 +12,11 @@ stores. Its Team URL case invokes the production callback on a mounted root and
 checks the selected game and live navigation state without requesting OS URL
 delivery.
 
-`UserJourneyUITests` owns the seven end-to-end UI journeys and runs against the
-release verifier's disposable simulator.
+`UserJourneyUITests` covers application wiring that lower layers cannot establish.
+It uses the verifier's isolated UI simulator. `Modules` includes feature behavior
+and direct production rendering. Derive active cases from the current candidate
+and [suite registry](../Scripts/release-verification-suites.json). Apply the
+[testing boundary](../docs/agents/feature-architecture.md) to every target.
 
 Reusable domain contracts belong to `PokedexCoreTests` and run through the shared `Modules` scheme:
 

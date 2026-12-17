@@ -38,6 +38,84 @@ final class NativeReaderQualificationTests: XCTestCase {
         XCTAssertThrowsError(try NativeCatalogQualification.resolvePokemonName(2, from: names))
     }
 
+    func testOrderedTypeMatchesRequireNationalNumbersAndPreserveZero() async throws {
+        let queue = try DatabaseQueue()
+        try NativeCatalogSchema.migrator().migrate(queue)
+        try await queue.write { db in
+            try db.execute(sql: """
+                INSERT INTO dataset VALUES ('sword',30),('shield',31);
+                INSERT INTO pokemon VALUES
+                  (1,'sword',423,'Gastrodon','gastrodon',4,'Water','Ground',1,'Medium',NULL,'[]','url','url',2,'sprite'),
+                  (2,'sword',195,'Quagsire','quagsire',2,'Water','Ground',1,'Medium',NULL,'[]','url','url',2,'sprite'),
+                  (3,'shield',195,'Quagsire','quagsire',2,'Water','Ground',1,'Medium',NULL,'[]','url','url',1,'sprite');
+                INSERT INTO pokemonForm VALUES
+                  (1,1,1,'East Sea','Sea','Slug','Entry','Water','Ground',1,1,'Blue',1,1),
+                  (2,1,0,'West Sea','Sea','Slug','Entry','Water','Ground',1,1,'Pink',1,1),
+                  (3,2,0,'Quagsire','Fish','Fish','Entry','Water','Ground',1,1,'Blue',1,1),
+                  (4,2,1,'Single','Fish','Fish','Entry','Water',NULL,1,1,'Blue',1,1),
+                  (5,3,0,'Quagsire','Fish','Fish','Entry','Water','Ground',1,1,'Blue',1,1);
+                INSERT INTO pokedexNumber VALUES (1,'national',423),(2,'national',0),(2,'galar',12);
+                """)
+        }
+        let catalog = PokemonReferenceQueries(reader: queue)
+        let rows = try await catalog.matchingForms(game: .sword, primary: .water, secondary: .ground)
+        XCTAssertEqual(rows.map(\.formName), ["Quagsire", "West Sea", "East Sea"])
+        XCTAssertEqual(rows.map(\.number), [0, 423, 423])
+        XCTAssertEqual(rows.map(\.ordinal), [0, 0, 1])
+        XCTAssertEqual(rows.last?.sprite, "423-East-Sea-menusprite")
+        let reversed = try await catalog.matchingForms(game: .sword, primary: .ground, secondary: .water)
+        XCTAssertTrue(reversed.isEmpty)
+        do {
+            _ = try await catalog.matchingForms(game: .shield, primary: .water, secondary: .ground)
+            XCTFail("A matching form without its National number must fail the read")
+        } catch NativeCatalogError.validation {
+            // A missing number must remain distinguishable from a valid zero.
+        }
+        try await queue.write { db in
+            try db.execute(sql: "UPDATE pokemonForm SET name = '' WHERE id = 1")
+        }
+        do {
+            _ = try await catalog.matchingForms(game: .sword, primary: .water, secondary: .ground)
+            XCTFail("An incomplete form must fail the whole result")
+        } catch NativeCatalogError.validation {
+            // Returning only the valid rows would conceal a corrupt catalog.
+        }
+    }
+
+    func testOrderedTypeMatchesInPackagedCatalog() async throws {
+        let bundle = Bundle.pokedexCore
+        let reader = try NativeCatalogReader.openPair(
+            legacyURL: XCTUnwrap(bundle.url(forResource: "Pokedex", withExtension: "sqlite")),
+            nativeURL: XCTUnwrap(bundle.url(forResource: "PokemonReference", withExtension: "sqlite")),
+            descriptorURL: XCTUnwrap(bundle.url(forResource: "CatalogPair", withExtension: "json"))
+        )
+        defer { try? reader.close() }
+        let queries = PokemonReferenceQueries(reader: reader)
+        for (game, first, second) in [(Game.sword, PokemonType.water, PokemonType.ground),
+                                      (.sword, .ground, .water), (.national, .fire, .flying)] {
+            let matches = try await queries.matchingForms(game: game, primary: first, secondary: second)
+            let expected = try await reader.read { db in
+                try Row.fetchAll(db, sql: """
+                    SELECT p.speciesIndex, f.ordinal, n.number, p.name, f.name
+                    FROM pokemon p JOIN pokemonForm f ON p.id = f.pokemonID
+                    JOIN pokedexNumber n ON n.pokemonID = p.id AND n.dexKind = 'national'
+                    WHERE p.dataset = ? AND f.primaryType = ? AND f.secondaryType = ?
+                    ORDER BY p.speciesIndex, f.ordinal
+                    """, arguments: [game.rawValue, first.rawValue, second.rawValue]).map { row in
+                        PokemonReferenceQueries.TypeMatch(
+                            game: game, speciesIndex: row[0], ordinal: row[1], number: row[2],
+                            pokemonName: row[3], formName: row[4], primary: first, secondary: second
+                        )
+                    }
+            }
+            XCTAssertEqual(matches, expected)
+            if game == .sword && first == .water {
+                let forms = matches.filter { $0.pokemonName == "Gastrodon" }.map(\.formName)
+                XCTAssertEqual(Set(forms), ["West Sea Form", "East Sea Form"])
+            }
+        }
+    }
+
     func testRepeatedAbilitySlotsReturnOneOrderedFormAndZeroDexNumber() throws {
         let queue = try DatabaseQueue()
         try NativeCatalogSchema.migrator().migrate(queue)

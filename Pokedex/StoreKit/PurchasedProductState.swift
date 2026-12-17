@@ -62,7 +62,7 @@ final class PurchasedProductState: ObservableObject {
 
     // MARK: Properties
 
-    @AppGroupStorage(key: purchasedKey, defaultValue: PokepediaProduct.defaultPurchaseValue)
+    @AppGroupStorage
     var purchaseState: Int64 {
         willSet {
             objectWillChange.send()
@@ -89,23 +89,6 @@ final class PurchasedProductState: ObservableObject {
         )
         setupObservers()
         _ = self.cloudStore.synchronize()
-    }
-
-    /// Uses isolated stores when the app is launched as the host for unit tests.
-    static func applicationDefault() -> PurchasedProductState {
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
-            let suiteName = "com.danielbyon.pokepedia.tests.app-host"
-            guard let defaults = UserDefaults(suiteName: suiteName) else {
-                fatalError("Unable to create isolated app-host purchase defaults")
-            }
-            defaults.removePersistentDomain(forName: suiteName)
-            return PurchasedProductState(
-                appGroupDefaults: defaults,
-                cloudStore: IsolatedPurchaseStateCloudStore(),
-                notificationCenter: NotificationCenter()
-            )
-        }
-        return PurchasedProductState()
     }
 
     static func makeIsolatedForTesting(appGroupDefaults: UserDefaults) -> PurchasedProductState {

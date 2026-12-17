@@ -266,7 +266,15 @@ struct ContentView: View {
                     dataStore: dependencyContext.persistenceStores?.pokedex
                 )
             case .dualType:
-                DualTypeChecker(game: settings.currentGame, continuity: continuity)
+                if let stores = dependencyContext.persistenceStores {
+                    DualTypeChecker(game: settings.currentGame, stores: stores,
+                                    navigation: navigationStore)
+                        #if DEBUG && targetEnvironment(simulator)
+                        .observingContinuity(continuity)
+                        #endif
+                } else {
+                    Text("The Pokémon catalog is unavailable.")
+                }
             case .moves:
                 MoveList(game: settings.currentGame)
             case .items:
@@ -500,8 +508,10 @@ struct ContentViewContinuityProbe {
     let onBattleAssistantSnapshot: ((BattleAssistantContinuitySnapshot) -> Void)?
     let onBattleAssistantActionsReady: ((BattleAssistantContinuityActions) -> Void)?
     let onBattleAssistantLearnsetSnapshot: ((BattleAssistantLearnsetSnapshot) -> Void)?
-    let onDualTypeSnapshot: ((DualTypeContinuitySnapshot) -> Void)?
-    let onDualTypeActionsReady: ((DualTypeContinuityActions) -> Void)?
+    #if DEBUG && targetEnvironment(simulator)
+    var onDualTypeSnapshot: ((DualTypeContinuitySnapshot) -> Void)?
+    var onDualTypeActionsReady: ((DualTypeContinuityActions) -> Void)?
+    #endif
     let onTeamListSnapshot: ((TeamListContinuitySnapshot) -> Void)?
     let onTeamListActionsReady: ((TeamListContinuityActions) -> Void)?
     let onTeamListCellGeometry: ((TeamListCellGeometrySnapshot) -> Void)?
@@ -531,8 +541,6 @@ struct ContentViewContinuityProbe {
         onBattleAssistantSnapshot: ((BattleAssistantContinuitySnapshot) -> Void)? = nil,
         onBattleAssistantActionsReady: ((BattleAssistantContinuityActions) -> Void)? = nil,
         onBattleAssistantLearnsetSnapshot: ((BattleAssistantLearnsetSnapshot) -> Void)? = nil,
-        onDualTypeSnapshot: ((DualTypeContinuitySnapshot) -> Void)? = nil,
-        onDualTypeActionsReady: ((DualTypeContinuityActions) -> Void)? = nil,
         onTeamListSnapshot: ((TeamListContinuitySnapshot) -> Void)? = nil,
         onTeamListActionsReady: ((TeamListContinuityActions) -> Void)? = nil,
         onTeamListCellGeometry: ((TeamListCellGeometrySnapshot) -> Void)? = nil,
@@ -561,8 +569,6 @@ struct ContentViewContinuityProbe {
         self.onBattleAssistantSnapshot = onBattleAssistantSnapshot
         self.onBattleAssistantActionsReady = onBattleAssistantActionsReady
         self.onBattleAssistantLearnsetSnapshot = onBattleAssistantLearnsetSnapshot
-        self.onDualTypeSnapshot = onDualTypeSnapshot
-        self.onDualTypeActionsReady = onDualTypeActionsReady
         self.onTeamListSnapshot = onTeamListSnapshot
         self.onTeamListActionsReady = onTeamListActionsReady
         self.onTeamListCellGeometry = onTeamListCellGeometry

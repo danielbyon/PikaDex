@@ -201,6 +201,17 @@ class DisposableSimulatorLifecycleTests(unittest.TestCase):
         with patch.object(verification.subprocess, "run", side_effect=self._fake_simulator_command):
             self.runner._provision_disposable_ui_simulator(self.log)
 
+    def test_modules_gate_order_matches_shared_execution_plan(self):
+        runner = self.runner
+        runner.configuration = verification._load_config()
+        names = runner._planned_gate_names()
+        self.assertEqual(len(names), len(set(names)))
+        plan = [name for name, _ in runner._suite_plan()]
+        self.assertEqual(plan[:2], ["enumerate_Modules", "execute_Modules"])
+        self.assertEqual(set(plan), {n for n in names if n.startswith(("enumerate_", "execute_",
+                         "build_for_testing_")) or n == "disposable_simulator_provision"})
+        self.assertEqual(plan.count("disposable_simulator_provision"), 1)
+
     def test_destination_discovery_records_nonzero_exit_without_adding_timeout(self):
         gate = "stage_handoff_validation"
         self.runner.gates[gate] = {"status": "running"}

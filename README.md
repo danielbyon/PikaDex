@@ -141,8 +141,9 @@ database and sidecar hashes before and after the run.
 
 The [canonical suite registry](Scripts/release-verification-suites.json) includes
 `Modules`, `PokedexTests`, `PokedexConcurrencyTests`, `DatabasePipelineTests`
-and `UserJourneyUITests`. Preparation uses macOS XCTest. #59 owns Swift Testing
-identity support and the owner decision on Prefire provenance. [Feature qualification](docs/agents/feature-architecture.md)
+and `UserJourneyUITests`. Preparation uses macOS XCTest. Derive the test inventory
+from the candidate and verify production behavior and direct rendering under
+the [feature qualification guide](docs/agents/feature-architecture.md).
 
 ## Reproducible database generation
 

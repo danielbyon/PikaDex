@@ -27,6 +27,72 @@ final class AppLaunchProfileTests: XCTestCase {
         super.tearDown()
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    private var hostEnvironment: [String: String] {
+        [
+            "XCTestConfigurationFilePath": "",
+            "XCTestBundlePath": "PlugIns/PokedexTests.xctest",
+            "XCTestSessionIdentifier": runID.uuidString
+        ]
+    }
+
+    func testHostedXCTestSelectsIsolatedCompositionWithoutReset() throws {
+        let profile = try AppLaunchProfile.initialize(environment: hostEnvironment, appGroupDefaults: appGroupDefaults) {
+            XCTFail("A unit test host must never reset journey data")
+        }
+        XCTAssertEqual(profile, .hostedXCTest(bundlePath: "PlugIns/PokedexTests.xctest"))
+        XCTAssertNil(appGroupDefaults.object(forKey: AppLaunchProfile.markerDefaultsKey))
+    }
+
+    func testAuthorizedJourneyTakesPrecedenceOverHostedXCTest() throws {
+        let launch = environment(token: token).merging(hostEnvironment) { current, _ in current }
+        var resets = 0
+        let result = try AppLaunchProfile.initialize(environment: launch, appGroupDefaults: appGroupDefaults) {
+            resets += 1
+        }
+        XCTAssertEqual(result, .isolatedForTesting(simulatorIdentifier: simulatorID))
+        XCTAssertEqual(resets, 1)
+    }
+
+    func testHostedXCTestCannotRescueInvalidJourneyAuthorization() throws {
+        var launch = hostEnvironment
+        launch[AppLaunchProfile.profileEnvironmentKey] = "isolated"
+        XCTAssertThrowsError(try AppLaunchProfile.initialize(environment: launch, appGroupDefaults: appGroupDefaults) {
+            XCTFail("Incomplete journey authorization")
+        })
+        try storeMarker(simulatorID: simulatorID, token: token, state: .initialized)
+        XCTAssertThrowsError(try AppLaunchProfile.initialize(environment: hostEnvironment, appGroupDefaults: appGroupDefaults) {
+            XCTFail("A different launch owns the fixture")
+        })
+    }
+
+    func testMalformedHostedXCTestMarkerFailsClosed() {
+        func reject(_ launch: [String: String]) {
+            XCTAssertThrowsError(try AppLaunchProfile.initialize(environment: launch, appGroupDefaults: appGroupDefaults) {
+                XCTFail("Invalid launch must not reset data")
+            })
+        }
+        for key in hostEnvironment.keys {
+            reject(hostEnvironment.filter { $0.key != key })
+        }
+        for (key, value) in [
+            ("XCTestBundlePath", "PlugIns/Unknown.xctest"),
+            ("XCTestSessionIdentifier", "invalid"),
+            ("PIKADEX_TEST_STORAGE_FULL", "1")
+        ] {
+            var launch = hostEnvironment
+            launch[key] = value
+            reject(launch)
+        }
+    }
+
+    @MainActor
+    func testApplicationTestsUseIsolatedApplicationHost() throws {
+        let host = try XCTUnwrap(PokedexApp.activeTestHost)
+        XCTAssertEqual(host.bundlePath, "PlugIns/PokedexTests.xctest")
+    }
+    #endif
+
     func testMissingTestProfileEnvironmentSelectsProductionWithoutReset() throws {
         var resetCount = 0
 

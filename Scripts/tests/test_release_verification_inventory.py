@@ -169,7 +169,7 @@ class MultiTargetMembershipTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.suite = {
-            "name": "Modules", "scheme": "Modules", "targetName": "CoreTests",
+            "name": "ExampleModules", "scheme": "Modules", "targetName": "CoreTests",
             "targetIdentifier": "CORE", "sourceGlobs": ["Core/**/*.swift"],
             "additionalTargets": [{
                 "targetName": "DesignTests", "targetIdentifier": "DESIGN",
@@ -287,7 +287,7 @@ class MultiTargetMembershipTests(unittest.TestCase):
     def enumerate_inventory(self, inventory, compiled):
         runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
         runner.evidence = self.root / "evidence"
-        runner.suite_records = {"Modules": inventory}
+        runner.suite_records = {"ExampleModules": inventory}
         runner.provenance = {}
         runner._xcode_build_args = Mock(return_value=["xcodebuild"])
         runner._write_manifest = Mock()
@@ -314,7 +314,7 @@ class MultiTargetMembershipTests(unittest.TestCase):
         with self.assertRaises(verification.GateFailure) as raised:
             self.enumerate_inventory(inventory, ["CoreTests/testExample"])
         self.assertEqual(raised.exception.failure_kind, "inventory_mismatch")
-        retained = json.loads((self.root / "evidence/inventory/Modules.json").read_text())
+        retained = json.loads((self.root / "evidence/inventory/ExampleModules.json").read_text())
         target = retained["targets"][1]
         self.assertEqual(target["sourceTests"], [])
         self.assertEqual(target["conditionalSourceTestCandidates"], ["DesignTests/testExample"])
@@ -327,7 +327,7 @@ class MultiTargetMembershipTests(unittest.TestCase):
     def test_per_target_compiled_and_result_counts_are_retained(self):
         inventory = self.inventory()
         self.enumerate_inventory(inventory, inventory["sourceTests"])
-        retained = json.loads((self.root / "evidence/inventory/Modules.json").read_text())
+        retained = json.loads((self.root / "evidence/inventory/ExampleModules.json").read_text())
         self.assertEqual(retained["sourceTests"], inventory["sourceTests"])
         for target in retained["targets"]:
             self.assertEqual(target["compiledExecutableTests"], target["sourceTests"])
@@ -775,7 +775,7 @@ Executed 2 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
         runner.gates = {}
         runner.manifest = {}
         runner.suite_records = {
-            "Modules": {
+            "ExampleSuite": {
                 "compiledExecutableTests": ["ExampleTests/testOne", "ExampleTests/testTwo"]
             }
         }
@@ -784,7 +784,7 @@ Executed 2 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
             log.parent.mkdir(parents=True, exist_ok=True)
             log.write_text(log_text, encoding="utf-8")
             if bundle_available:
-                (evidence / "results/Modules.xcresult").mkdir(parents=True, exist_ok=True)
+                (evidence / "results/ExampleSuite.xcresult").mkdir(parents=True, exist_ok=True)
             return exit_code
 
         runner._run_process = write_fake_process_output
@@ -806,15 +806,15 @@ Executed 2 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
 
     def execute(self, runner, evidence):
         runner._execute_suite(
-            {"name": "Modules", "scheme": "Modules", "platform": "ios-simulator"},
-            evidence / "logs/execute_Modules.log",
+            {"name": "ExampleSuite", "scheme": "ExampleSuite", "platform": "ios-simulator"},
+            evidence / "logs/execute_ExampleSuite.log",
         )
 
     def assert_incomplete_result(self, runner, evidence):
         with self.assertRaises(verification.GateFailure) as raised:
             self.execute(runner, evidence)
 
-        result = json.loads((evidence / "results/Modules-structured-results.json").read_text())
+        result = json.loads((evidence / "results/ExampleSuite-structured-results.json").read_text())
         self.assertNotEqual(raised.exception.exit_code, 0)
         self.assertFalse(result["xcresultEvidenceValid"])
         self.assertTrue(result["xcresultEvidenceIssues"])
@@ -830,7 +830,7 @@ Executed 2 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
             self.assertIn(error.failure_kind, {"evidence_invalid", "incomplete"})
             self.assertEqual(result["xcodebuildExitCode"], 0)
             self.assertEqual(result["verification"]["counts"]["passed"], 2)
-            self.assertTrue((evidence / "logs/execute_Modules.log").is_file())
+            self.assertTrue((evidence / "logs/execute_ExampleSuite.log").is_file())
             self.assertTrue(any("bundle" in issue.lower() for issue in result["xcresultEvidenceIssues"]))
 
     def test_successful_structured_xcresult_reconciles_with_compiled_inventory(self):
@@ -847,12 +847,12 @@ Executed 2 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
 
             self.execute(runner, evidence)
 
-            result = json.loads((evidence / "results/Modules-structured-results.json").read_text())
+            result = json.loads((evidence / "results/ExampleSuite-structured-results.json").read_text())
             self.assertEqual(result["resultSource"], "xcresult")
             self.assertTrue(result["xcresultEvidenceValid"])
             self.assertEqual(result["verification"]["counts"]["passed"], 2)
             self.assertTrue(result["verification"]["passed"])
-            for name in ("Modules.xcresult", "Modules-tests.json", "Modules-summary.json"):
+            for name in ("ExampleSuite.xcresult", "ExampleSuite-tests.json", "ExampleSuite-summary.json"):
                 self.assertTrue((evidence / "results" / name).exists())
 
     def test_missing_or_invalid_structured_exports_never_use_log_as_success_evidence(self):
@@ -944,18 +944,18 @@ xcodebuild: error: No space left on device
 
             with self.assertRaises(verification.GateFailure) as raised:
                 runner._execute_suite(
-                    {"name": "Modules", "scheme": "Modules", "platform": "ios-simulator"},
-                    evidence / "logs/execute_Modules.log",
+                    {"name": "ExampleSuite", "scheme": "ExampleSuite", "platform": "ios-simulator"},
+                    evidence / "logs/execute_ExampleSuite.log",
                 )
 
-            result = json.loads((evidence / "results/Modules-structured-results.json").read_text())
+            result = json.loads((evidence / "results/ExampleSuite-structured-results.json").read_text())
             self.assertEqual(raised.exception.exit_code, 65)
             self.assertEqual(raised.exception.failure_kind, "disk_exhaustion")
             self.assertEqual(result["verification"]["observedCount"], 1)
             self.assertIn("incomplete", result["verification"]["issues"])
             self.assertEqual(result["xcodebuildExitCode"], 65)
             self.assertFalse(result["xcresultEvidenceValid"])
-            self.assertIn("No space left on device", (evidence / "logs/execute_Modules.log").read_text())
+            self.assertIn("No space left on device", (evidence / "logs/execute_ExampleSuite.log").read_text())
 
 
 class XCResultExportTests(unittest.TestCase):
@@ -1602,7 +1602,7 @@ class SuiteConfigurationTests(unittest.TestCase):
 
         self.assertEqual(
             actual_digest,
-            "4bade543387f12114829996baeae8b87ca179255da2e9f7f93add64c60d87795",
+            "3486423e3de8ac946c177ae663b3dc741ef069cf5a5abf07d9f2790e48a838bc",
         )
 
     def test_canonical_registry_requires_every_suite_and_all_target_memberships(self):
@@ -2019,6 +2019,206 @@ class RootSafetyTests(unittest.TestCase):
             with self.assertRaisesRegex(verification.VerificationError, "symbolic link"):
                 runner._validate_root()
             self.assertEqual(outside.read_text(encoding="utf-8"), "preserve")
+
+
+class SwiftTestingHierarchyTests(unittest.TestCase):
+    """Captured with Xcode 27.2 on iOS 27.0, with simulator identifiers removed."""
+
+    def setUp(self):
+        folder = Path(__file__).parent / "fixtures/swift-testing"
+        self.results, self.summary, self.enumeration = [
+            json.loads((folder / (name + ".json")).read_text())
+            for name in ("tests", "summary", "enumerated")
+        ]
+        self.source = """
+        @Suite struct FeatureTests {
+            @Test func defaults() {}
+            @Suite struct Cases {
+                @Test(arguments: [1, 2])
+                func values(_ value: Int) {}
+                @Test func defaults() {}
+            }
+        }
+        final class PreviewTests: XCTestCase {
+            func test_Alpha() {}
+            func test_Beta() {}
+        }
+        """
+        required, conditional = verification.source_test_expectations(self.source)
+        self.targets = [{
+            "projectName": "Synthetic", "targetName": "SyntheticTests", "sourceTests": required,
+            "conditionalSourceTestCandidates": conditional,
+            "testArguments": verification._swift_testing_cases(self.source),
+        }]
+        self.expected = required
+        self.bundle = self.results["testNodes"][0]["children"][0]
+        self.parameter = self.bundle["children"][1]["children"][0]["children"][0]
+
+    def report(self):
+        return verification._validate_xcresult_evidence(
+            self.results, self.summary, self.expected, self.targets
+        )["verification"]
+
+    def test_nested_paths_and_parameter_execution(self):
+        compiled = verification.extract_enumerated_tests(self.enumeration, self.targets)
+        self.assertEqual(sorted(compiled), self.expected)
+        self.assertIn("FeatureTests/defaults", compiled)
+        self.assertIn("FeatureTests/Cases/defaults", compiled)
+        report = self.report()
+        self.assertTrue(report["passed"], report)
+        self.assertEqual(report["reportedTotal"], 5)
+        arguments = [a["name"] for c in report["cases"] for a in c.get("arguments", [])]
+        self.assertEqual(arguments, ["1", "2"])
+
+    def test_failure_message_preserves_failed_xctest_and_other_cases(self):
+        case = self.bundle["children"][0]["children"][0]
+        case.update(result="Failed", children=[self.failure_message()])
+        report = self.report()
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["issues"], ["failed"])
+        self.assertEqual(report["counts"], {"passed": 4, "failed": 1, "skipped": 0, "other": 0})
+        self.assertEqual([item for item in report["cases"] if item["result"] == "Failed"], [
+            {"target": "SyntheticTests", "identifier": "PreviewTests/test_Alpha", "result": "Failed"}
+        ])
+
+    @staticmethod
+    def failure_message():
+        return {"nodeType": "Failure Message", "name": "Snapshot mismatch",
+                "sourceLocation": {"filePath": "/Tests/Comparison.swift", "lineNumber": 139}}
+
+    def test_failure_metadata_requires_one_plain_diagnostic_on_failed_xctest(self):
+        case = self.bundle["children"][0]["children"][0]
+        leaf = self.failure_message()
+        location = leaf["sourceLocation"]
+        invalid = [
+            [leaf, leaf], [leaf, self.parameter["children"][0]], [None],
+            [dict(leaf, name=" ")], [dict(leaf, nodeType="Unknown")],
+            [dict(leaf, nodeIdentifier="other")], [dict(leaf, children=[leaf])],
+            [dict(leaf, sourceLocation={})], [dict(leaf, sourceLocation=dict(location, filePath=""))],
+        ]
+        invalid.extend([dict(leaf, sourceLocation=dict(location, lineNumber=value))]
+                       for value in (True, 0, -1, 1.5, "1"))
+        for children in invalid:
+            with self.subTest(children=children), patch.dict(case, result="Failed", children=children):
+                self.assertIn("evidence_invalid", self.report()["issues"])
+        swift_case = self.bundle["children"][1]["children"][1]
+        for parent, result in ((case, "Passed"), (case, "Skipped"), (swift_case, "Failed"),
+                               (self.parameter, "Failed")):
+            with self.subTest(parent=parent["name"], result=result), patch.dict(
+                parent, result=result, children=[leaf]
+            ):
+                self.assertIn("evidence_invalid", self.report()["issues"])
+
+    def test_result_urls_require_exact_project_authority_and_path(self):
+        case = self.bundle["children"][0]["children"][0]
+        valid = case["nodeIdentifierURL"]
+        for prefix in ("invalid://anything", "test://elsewhere/Synthetic", "test://com.apple.xcode/Other",
+                       "test://com.apple.xcode/Synthetic/extra", "test://user@com.apple.xcode/Synthetic"):
+            with self.subTest(prefix=prefix):
+                case["nodeIdentifierURL"] = prefix + "/SyntheticTests/PreviewTests/test_Alpha"
+                self.assertFalse(self.report()["passed"])
+        case["nodeIdentifierURL"] = valid
+        self.assertTrue(self.report()["passed"])
+        self.parameter["children"][0]["nodeIdentifierURL"] += "#invalid"
+        self.assertFalse(self.report()["passed"])
+
+    def test_parameter_signature_cannot_take_another_pair_of_parentheses(self):
+        self.assertTrue(self.report()["passed"])
+        case = self.parameter
+        for field in ("nodeIdentifier", "identifier", "testIdentifier", "name"):
+            with self.subTest(field=field), patch.dict(case, {
+                field: case["name" if field == "name" else "nodeIdentifier"] + "()"
+            }):
+                self.assertFalse(self.report()["passed"])
+        case["nodeIdentifierURL"] += "()"
+        for argument in case["children"]:
+            argument["nodeIdentifierURL"] = argument["nodeIdentifierURL"].replace("?args=", "()?args=")
+        self.assertFalse(self.report()["passed"])
+
+    def test_invalid_explicit_container_url(self):
+        self.bundle["nodeIdentifierURL"] = "test://com.apple.xcode/Other/SyntheticTests"
+        self.assertFalse(self.report()["passed"])
+
+    def test_wrong_target(self):
+        self.bundle["name"] = "OtherTests"
+        self.assertFalse(self.report()["passed"])
+        self.enumeration["values"][0]["children"][0]["name"] = "OtherTests"
+        with self.assertRaises(verification.VerificationError):
+            verification.extract_enumerated_tests(self.enumeration, self.targets)
+
+    def test_incomplete_or_repeated_parameter(self):
+        children = self.parameter["children"]
+        children.pop()
+        self.assertFalse(self.report()["passed"])
+        children.append(children[0])
+        self.assertFalse(self.report()["passed"])
+
+    def test_skipped_argument(self):
+        self.parameter["children"][0]["result"] = "Skipped"
+        self.assertFalse(self.report()["passed"])
+
+    def test_invalid_explicit_identity_cannot_fall_back(self):
+        self.parameter["nodeIdentifier"] = "Cases/values(_:)"
+        self.assertFalse(self.report()["passed"])
+
+    def test_malformed_or_disabled_declarations(self):
+        for text in ("@Test(.disabled()) func f() {}", "@Test func a() {} @Test func a() {}",
+                     "@Test(arguments: [1, 1]) func f(_ v: Int) {}"):
+            with self.subTest(text=text), self.assertRaises(verification.VerificationError):
+                verification.source_test_expectations("@Suite struct Example { " + text + " }")
+
+
+class ModulesAdmissionTests(unittest.TestCase):
+    def test_checker_reference_membership_and_integrity(self):
+        digest = hashlib.sha256(b"reviewed").hexdigest()
+        with (
+            tempfile.TemporaryDirectory() as temp,
+            patch.object(verification, "ACTIVE_CHECKER_REFERENCES", {"active.png": digest}),
+            patch.object(verification, "ARCHIVED_CHECKER_REFERENCES", {"old.txt": digest}),
+        ):
+            directory = Path(temp).resolve()
+            active, old = directory / "active.png", directory / "old.txt"
+            active.write_bytes(b"reviewed")
+            old.write_bytes(b"reviewed")
+            verification._check_checker_references(directory)
+            for path in (active, old):
+                with self.subTest(name=path.name):
+                    path.write_bytes(b"changed")
+                    with self.assertRaises(verification.VerificationError):
+                        verification._check_checker_references(directory)
+                    path.unlink()
+                    with self.assertRaises(verification.VerificationError):
+                        verification._check_checker_references(directory)
+                    path.write_bytes(b"reviewed")
+            extra = directory / "unapproved.png"
+            extra.write_bytes(b"reviewed")
+            with self.assertRaises(verification.VerificationError):
+                verification._check_checker_references(directory)
+            extra.unlink()
+            old.unlink()
+            old.symlink_to(active)
+            with self.assertRaises(verification.VerificationError):
+                verification._check_checker_references(directory)
+            old.unlink()
+            verification.os.link(active, old)
+            with self.assertRaises(verification.VerificationError):
+                verification._check_checker_references(directory)
+
+    def test_inherited_modes_prevent_enumeration_build(self):
+        runner = verification.VerificationRunner()
+        suite = runner._modules_suite()
+        with (
+            tempfile.TemporaryDirectory() as temp,
+            patch.object(runner, "_xcode_build_args", return_value=["xcodebuild", "test"]),
+            patch.object(runner, "_require_process") as build,
+        ):
+            runner.evidence = Path(temp)
+            for key in ("TEST_RUNNER_PIKADEX_CAPTURE_MODE", "PREFIRE_RENDER", "SNAPSHOT_TESTING_RECORD",
+                        "PIKADEX_TEST_PROFILE", "PIKADEX_TEST_SIMULATOR"):
+                with self.subTest(key=key), patch.dict(verification.os.environ, {key: "record"}):
+                    with self.assertRaisesRegex(verification.VerificationError, "Inherited test mode"):
+                        runner._enumerate_suite(suite, Path(temp) / "log")
+            build.assert_not_called()
 
 
 if __name__ == "__main__":

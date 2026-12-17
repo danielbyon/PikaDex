@@ -16,19 +16,19 @@ import PokedexCore
 @MainActor
 public final class AppSettings: ObservableObject {
 
-    @AppGroupStorage(key: "com.danielbyon.pokedex.currentGame") public var currentGame: Game = .sword {
+    @AppGroupStorage public var currentGame: Game {
         willSet {
             objectWillChange.send()
         }
     }
 
-    @AppGroupStorage(key: "shouldUseMetersForHeight") public var shouldUseMetersForHeight = true {
+    @AppGroupStorage public var shouldUseMetersForHeight: Bool {
         willSet {
             objectWillChange.send()
         }
     }
 
-    @AppGroupStorage(key: "shouldUseKilogramsForWeight") public var shouldUseKilogramsForWeight = true {
+    @AppGroupStorage public var shouldUseKilogramsForWeight: Bool {
         willSet {
             objectWillChange.send()
         }

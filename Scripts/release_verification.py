@@ -42,6 +42,7 @@ PROJECT_PATH = REPOSITORY_ROOT / "Pokedex.xcodeproj"
 SCHEME_ROOT = PROJECT_PATH / "xcshareddata" / "xcschemes"
 PIPELINE_MANIFEST = SCRIPT_ROOT / "DataPipeline" / "pipeline-manifest.json"
 CRAWLER_PIN = SCRIPT_ROOT / "DataPipeline" / "crawler-source.json"
+MODULES_LOCK_SHA256 = "213ced3245cf18e721a664239b4491b07461f56878de35fddc85ca2e930775f5"
 PACKAGE_LOCK = SCRIPT_ROOT / "DataPipeline" / "Package.resolved"
 REFERENCE_BASELINE = SCRIPT_ROOT / "DataPipeline" / "PokemonReferenceBaseline" / "projection-manifest.json"
 PIPELINE_RUNNER = SCRIPT_ROOT / "pokedex-data-pipeline"
@@ -144,6 +145,63 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+# Only reviewed image inputs may participate in comparisons. Preserve the other
+# published files for historical review, including transcripts and native captures.
+ACTIVE_CHECKER_REFERENCES = {
+    "dual-default-compact.image.png": "18d84e06c75b8e17c930af38fe97e22b8d83e0fe4ab8996659a01b4873a75bab",
+    "dual-earlier-generation.image.png": "6f8d6acc0881a00be8213dacf5ede2fece27ed1ed407e207f02c963136dfd630",
+    "dual-equal-types-empty.image.png": "0c4efbc85e5efe07a0cb5e31f581f4f864bcac13d8ab2f21390059fbabd4deaa",
+    "dual-failure-retained.image.png": "bd8a81dc59e285d9c1eae6ebc79f2f0ad7e1a235ac84686a377e1554b283e426",
+    "dual-forms-narrow.image.png": "f414a4aabb7a5f115774a997617214efd3c97d30fcb0236664ac01adab508f02",
+    "dual-large-type-adaptive-grid.image.png": "323eb7981de6efcb3202efe3566d335eb8b4b3c44ea4f5ee5bd0aa013c83e06d",
+    "dual-water-ground-regular.image.png": "e5e7092fc39baf6e5448fc7eef87b30f6115c12bdc24ffc8e1e9ab620f885ee2",
+}
+
+ARCHIVED_CHECKER_REFERENCES = {
+    "component-badge-blue.image.png": "12ab01ae901ec57d4190e79394be6ecc038a4d4c7274e1b78e3a15a81e6d5644",
+    "component-effectiveness-double.image.png": "90f89983e2bb04447c0f19f6b2a7057defb0d632152059ee3dc9bfca60d1be13",
+    "component-effectiveness-quarter.image.png": "b744ed55abb1264a0d404ad04ade1b096920b0132d2059ace95ff0787eff03eb",
+    "component-grid-defense.image.png": "2d3b28e903baebabb9476d6ff8ed3b5a1540da8bde345d0f93872eafc8240c2c",
+    "component-grid-offense.image.png": "43ab46b813d24a91e0cc55543f80c700b0f16a3f140b6fa33a0aaf52bdddf06e",
+    "component-row-charizard.image.png": "1afaa070810487c34ff589903033a3999bd485876c891e6d9334724ff143a482",
+    "component-selector-primary.image.png": "3bff067b86e244e122d66cc0e2f9015bfe02847d7cb6a888ab9795a3a87119e2",
+    "component-sprite-candy.image.png": "fe89449951721ccf48fd4db077b002d6798bc6254362cb7ce3da973337ede27f",
+    "dual-accessibility-compact.accessibility.png": "9f2cb2c294df6632453a0162b39f227786366498181844ae7645f0ae023f6f02",
+    "dual-accessibility-compact.image.png": "1019581cd8af0dd5b3cedc40df8f06b56bfb5792dd57adf7e7583977bdb880f3",
+    "dual-accessibility-compact.text.txt": "b16ca395193afb0520ef5ee0b8d9e1aeeac055f2a56f4b7f95cb20137938fce0",
+    "dual-default-compact.text.txt": "80ca85e9b8ea7ee916e007bef872b31ab4213cf4d199cf5645d96abb1a09dc6e",
+    "dual-destination-failure.image.png": "3c5d9a631107de75a8bc0aa7280273b24896c7671500ae03436cdb5246675441",
+    "dual-destination-failure.text.txt": "ed6c3a594fd28711e30dee7b553faac523cb9292dfc1ad1a669237eda95a2dff",
+    "dual-duo-inner.accessibility.png": "f4f5b13c4ff619208624a1cc15fecae1a99119f3881868b733203fca142177cf",
+    "dual-duo-inner.image.png": "79728c92505c161b4905f2272c846dc5aaf177cc38a401fdea82aa182ec847db",
+    "dual-duo-outer.image.png": "46c208570c849f043934513cf75169ac040e11ff9c7684319419098d99b9a8be",
+    "dual-equal-types-empty.text.txt": "760efc95afb67a67cff759e6cb3825ed0c2db05e031ae3fe0652dfea75480112",
+    "dual-failure-initial.image.png": "bf0285f647860a89788f0e0c60b9ea1664ad43b01744aad5b0dcb135dad97b3e",
+    "dual-failure-initial.text.txt": "b9cd21aeabceea2de48e8cfe0d0e14be193f61c7a4fc27f125faada7f174b999",
+    "dual-failure-retained.text.txt": "323275925949cfb720d4bcd4818f8b09834a3c75b13614d1bb41f8d1eb91977d",
+    "dual-forms-narrow.text.txt": "b16ca395193afb0520ef5ee0b8d9e1aeeac055f2a56f4b7f95cb20137938fce0",
+    "dual-loading.image.png": "95c9c493acb844ea24f4029d6c28bb0f75514c85597167d6704d07e064c9c915",
+    "dual-water-ground-regular.accessibility.png": "3454abb5c337fac7cdc961ea07731317f90af8f4d5dea32658512c645b3ceebf",
+    "dual-water-ground-regular.text.txt": "8537112c0c1d47618d05e1c65688fc3305707e15530a6fe785f0f9b35fffdf35",
+}
+
+
+def _check_checker_references(directory: Path) -> None:
+    expected = {**ACTIVE_CHECKER_REFERENCES, **ARCHIVED_CHECKER_REFERENCES}
+    if ACTIVE_CHECKER_REFERENCES.keys() & ARCHIVED_CHECKER_REFERENCES.keys():
+        raise VerificationError("A checker reference cannot be both active and archived")
+    if not directory.is_dir() or directory.resolve() != directory:
+        raise VerificationError(f"Missing or aliased checker reference directory: {directory}")
+    actual = {entry.name for entry in directory.iterdir()}
+    if actual != expected.keys():
+        raise VerificationError(f"Checker reference membership changed: {sorted(actual ^ expected.keys())}")
+    for name, digest in expected.items():
+        path = directory / name
+        if (path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1
+                or sha256_file(path) != digest):
+            raise VerificationError(f"Invalid checker reference: {name}")
+
+
 def reviewed_input_sparse_roots(source_inputs: list[dict]) -> list[str]:
     """Return pinned crawler checkout directories needed by reviewed inputs."""
     roots = set()
@@ -189,12 +247,146 @@ def normalize_test_identifier(identifier: str) -> str:
     return f"{parts[-2].split('.')[-1]}/{method}"
 
 
-def extract_enumerated_tests(document: object) -> list[str]:
+def _swift_testing_cases(code: str) -> dict[str, list[str]]:
+    """Accept named struct suites and finite integer arguments seen in Xcode 27.2."""
+    cases = {}
+    stack = []
+    tokens = re.compile(
+        r"@Suite\s+struct\s+(?P<suite>\w+)\s*\{"
+        r"|@Test(?:\(arguments:\s*\[(?P<args>\d+(?:,\s*\d+)*)\]\))?\s+"
+        r"func\s+(?P<method>\w+)\((?P<parameter>_ \w+: Int)?\)"
+        r"|@(?:Suite|Test)\b|[{}]"
+    )
+    for token in tokens.finditer(code):
+        if token['suite']:
+            stack.append(token['suite'])
+        elif token['method']:
+            if not stack or None in stack or bool(token['args']) != bool(token['parameter']):
+                raise VerificationError("Unsupported Swift Testing declaration")
+            arguments = [item.strip() for item in token['args'].split(",")] if token['args'] else []
+            key = "/".join(stack + [token['method'] + ("(_:)" if arguments else "")])
+            if key in cases or len(set(arguments)) != len(arguments):
+                raise VerificationError(f"Duplicate Swift Testing case or argument in {key}")
+            cases[key] = arguments
+        elif token[0] == "{":
+            stack.append(None)
+        elif token[0] == "}":
+            if stack:
+                stack.pop()
+        else:
+            raise VerificationError(f"Unsupported Swift Testing syntax at {token.start()}")
+    return cases
+
+
+def _is_failure_message(node: object) -> bool:
+    """Recognize the diagnostic leaf Xcode attaches to a failed XCTest case."""
+    if not isinstance(node, dict) or set(node) != {"nodeType", "name", "sourceLocation"}:
+        return False
+    location = node["sourceLocation"]
+    return (
+        node["nodeType"] == "Failure Message"
+        and isinstance(node["name"], str) and bool(node["name"].strip())
+        and isinstance(location, dict) and set(location) == {"filePath", "lineNumber"}
+        and isinstance(location["filePath"], str) and bool(location["filePath"].strip())
+        and type(location["lineNumber"]) is int and location["lineNumber"] > 0
+    )
+
+
+def _check_compiled_hierarchy(document: dict, targets: list[dict], *, results: bool) -> list[dict]:
+    """Match the Xcode tree to its target and validate arguments below each counted test."""
+    owned = {target["targetName"]: target for target in targets}
+    cases = []
+    bundles = []
+    def result_url(target, *parts):
+        project = target.get("projectName", PROJECT_PATH.stem)
+        return "/".join(("test://com.apple.xcode", project, target["targetName"], *parts))
+
+    def walk(node, target=None, suites=()):
+        if not isinstance(node, dict):
+            raise VerificationError("Invalid Xcode hierarchy")
+        kind = node.get("nodeType" if results else "kind")
+        name = node.get("name")
+        if not isinstance(name, str) or not name:
+            raise VerificationError("Unnamed Xcode node")
+        if kind in ("target", "Unit test bundle", "UI test bundle"):
+            if target or name not in owned:
+                raise VerificationError(f"Unexpected test target {name}")
+            target = owned[name]
+            bundles.append(name)
+        elif kind in ("class", "suite", "Test Suite"):
+            suites += (name,)
+        elif kind in ("test", "Test Case"):
+            if not target or not suites:
+                raise VerificationError("Missing Xcode target or suite")
+            if name.endswith(")()"):
+                raise VerificationError(f"Repeated test signature in {name}")
+            key = "/".join((*suites, name.removesuffix("()")))
+            identifiers = (key,) if key.endswith(")") else (key, key + "()")
+            if key not in target["sourceTests"] + target["conditionalSourceTestCandidates"]:
+                raise VerificationError(f"Unexpected test in {target['targetName']}: {key}")
+            for field in ("nodeIdentifier", "testIdentifier", "identifier"):
+                if field in node and node[field] not in identifiers:
+                    raise VerificationError(f"Inconsistent explicit identity for {key}")
+            record = {"identifier": key, "target": target["targetName"]}
+            if results:
+                record["result"] = node.get("result")
+                url = node.get("nodeIdentifierURL")
+                if url not in tuple(result_url(target, value) for value in identifiers):
+                    raise VerificationError(f"Inconsistent result URL for {key}")
+                arguments = target.get("testArguments", {}).get(key, [])
+                children = node.get("children", [])
+                if not isinstance(children, list):
+                    raise VerificationError("Invalid argument list")
+                # Swift Testing includes even zero-argument tests in testArguments.
+                if (kind == "Test Case" and record["result"] == "Failed"
+                        and key not in target.get("testArguments", {})
+                        and len(children) == 1 and _is_failure_message(children[0])):
+                    children = []
+                observed = []
+                for child in children:
+                    if not isinstance(child, dict) or child.get("nodeType") != "Arguments":
+                        raise VerificationError(f"Unexpected result child of {key}")
+                    value = child.get("name")
+                    if not isinstance(value, str) or child.get("result") != "Passed" or child.get("children"):
+                        raise VerificationError(f"Invalid argument result for {key}")
+                    if child.get("nodeIdentifierURL") != url + "?args=" + hashlib.sha256(value.encode()).hexdigest():
+                        raise VerificationError(f"Wrong argument identity for {key}")
+                    observed.append(value)
+                if sorted(observed) != sorted(arguments):
+                    raise VerificationError(f"Argument inventory mismatch for {key}")
+                if arguments:
+                    record["arguments"] = children
+            elif node.get("children"):
+                raise VerificationError("Unexpected children of enumerated declaration")
+            cases.append(record)
+            return
+        elif kind not in ("plan", "Test Plan") or target:
+            raise VerificationError(f"Unsupported Xcode container {kind}")
+        if results and "nodeIdentifierURL" in node and (
+                not target or node["nodeIdentifierURL"] != result_url(target, *suites)):
+            raise VerificationError(f"Inconsistent container URL for {name}")
+        children = node.get("children")
+        if not isinstance(children, list) or not children:
+            raise VerificationError("Missing Xcode children")
+        for child in children:
+            walk(child, target, suites)
+    roots = document.get("testNodes" if results else "values")
+    if document.get("errors") or not isinstance(roots, list) or len(roots) != 1:
+        raise VerificationError("Invalid Xcode test plan")
+    walk(roots[0])
+    if sorted(bundles) != sorted(owned) or not cases:
+        raise VerificationError("Wrong Xcode bundle inventory")
+    return cases
+
+
+def extract_enumerated_tests(document: object, targets: list[dict] | None = None) -> list[str]:
     """Read Xcode's compiled cases and reject malformed explicit identities.
 
     A suite/name hierarchy supplies an identity only when Xcode omits all
     identity fields. A present field must contain a nonempty string.
     """
+    if targets and any("testArguments" in target for target in targets):
+        return [case["identifier"] for case in _check_compiled_hierarchy(document, targets, results=False)]
     if isinstance(document, dict) and document.get("errors"):
         raise VerificationError(f"Xcode compiled test enumeration reported errors: {document['errors']}")
     found: list[str] = []
@@ -355,7 +547,8 @@ def _source_test_declarations_from_code(code: str) -> list[str]:
                     depth -= 1
             if depth == 0:
                 declarations.append(f"{class_name}/{method.group(1)}")
-    return sorted(set(declarations))
+    declarations.extend(_swift_testing_cases(code))
+    return sorted(declarations)
 
 
 def _without_conditional_compilation(code: str) -> str:
@@ -388,7 +581,10 @@ def source_test_expectations(source: str) -> tuple[list[str], list[str]]:
     """Separate unconditional tests from conditional source candidates."""
     code = _mask_non_code(source)
     all_declarations = set(_source_test_declarations_from_code(code))
-    required = set(_source_test_declarations_from_code(_without_conditional_compilation(code)))
+    unconditional = _source_test_declarations_from_code(_without_conditional_compilation(code))
+    if len(set(unconditional)) != len(unconditional):
+        raise VerificationError("Duplicate unconditional test declaration")
+    required = set(unconditional)
     return sorted(required), sorted(all_declarations - required)
 
 
@@ -600,6 +796,7 @@ def _validate_xcresult_evidence(
     tests_document: object | None,
     summary_document: object | None,
     expected: list[str],
+    targets: list[dict] | None = None,
 ) -> dict:
     issues = []
     parse_issues = []
@@ -608,7 +805,10 @@ def _validate_xcresult_evidence(
         issues.append("The xcresult test tree export is unavailable.")
     else:
         try:
-            cases = _result_nodes(tests_document)
+            if targets and any("testArguments" in target for target in targets):
+                cases = _check_compiled_hierarchy(tests_document, targets, results=True)
+            else:
+                cases = _result_nodes(tests_document)
         except VerificationError as error:
             parse_issues.append(f"xcresult tests: {error}")
             issues.append("The xcresult test tree is not structurally valid.")
@@ -987,7 +1187,9 @@ def _target_source_inventory(root: Path, descriptor: dict, objects: dict, file_p
         )
     source_tests: list[str] = []
     conditional_source_tests: list[str] = []
+    arguments = {}
     for relative_path in sorted(expected_sources):
+        arguments.update(_swift_testing_cases(_mask_non_code((root / relative_path).read_text(encoding="utf-8"))))
         required, conditional = source_test_expectations(
             (root / relative_path).read_text(encoding="utf-8")
         )
@@ -995,11 +1197,14 @@ def _target_source_inventory(root: Path, descriptor: dict, objects: dict, file_p
         conditional_source_tests.extend(conditional)
     if not source_tests and not conditional_source_tests:
         raise VerificationError(f"No XCTest-style test declarations were found for {descriptor['targetName']}")
-    required = sorted({normalize_test_identifier(test) for test in source_tests})
-    conditional = sorted({normalize_test_identifier(test) for test in conditional_source_tests} - set(required))
+    if len(set(source_tests)) != len(source_tests):
+        raise VerificationError("Duplicate source test identity")
+    required = sorted(source_tests)
+    conditional = sorted(set(conditional_source_tests) - set(required))
     return {
         "targetName": descriptor["targetName"],
         "targetIdentifier": descriptor["targetIdentifier"],
+        **({"testArguments": arguments} if arguments else {}),
         "sourceFiles": sorted(expected_sources),
         "sourceTests": required,
         "conditionalSourceTestCandidates": conditional,
@@ -1111,6 +1316,55 @@ class VerificationRunner:
 
     def _requires_disposable_ui_simulator(self) -> bool:
         return any(suite.get("disposableSimulator") is True for suite in self.configuration["suites"])
+
+    def _modules_suite(self):
+        suites = [s for s in self.configuration["suites"] if s["name"] == "Modules"]
+        if len(suites) != 1:
+            raise VerificationError("Expected one Modules suite")
+        suite, = suites
+        targets = [(t["targetName"], t["targetIdentifier"]) for t in [suite, *suite.get("additionalTargets", [])]]
+        if (suite["scheme"] != "Modules" or suite["platform"] != "ios-simulator"
+                or suite.get("disposableSimulator") or targets != [
+                    ("PokedexCoreTests", "65401F4A2978EA91005BF4DC"),
+                    ("PokedexFeaturesTests", "F59000000000000000000024"),
+                    ("PokedexRenderingTests", "C5900000000000000000000E"),
+                    ("PokedexUIComponentTests", "F90000000000000000000001"),
+                    ("DesignSystemTests", "F80000000000000000000001")]):
+            raise VerificationError("Unexpected Modules mapping")
+        return suite
+
+    def _check_modules_inputs(self, suite: dict) -> None:
+        """Check the pinned inputs before and after each Modules invocation."""
+        forbidden = ("PIKADEX_CAPTURE_", "PREFIRE_RENDER", "SNAPSHOT_TESTING_RECORD",
+                     "PIKADEX_TEST_PROFILE", "PIKADEX_TEST_SIMULATOR")
+        if any(word in key for key in os.environ for word in forbidden):
+            raise VerificationError("Inherited test mode")
+        device = self.simulator_info
+        if (suite != self._modules_suite() or not device.get("identifier")
+                or self.simulator_destination != f"platform=iOS Simulator,id={device['identifier']}"
+                or device.get("runtime") != "com.apple.CoreSimulator.SimRuntime.iOS-27-0"
+                or device.get("deviceTypeIdentifier") != "com.apple.CoreSimulator.SimDeviceType.iPhone-17"):
+            raise VerificationError("Unexpected Modules destination")
+
+        _check_checker_references(REPOSITORY_ROOT / "ModuleTests/PokedexRenderingTests/References")
+        workspace_lock = PROJECT_PATH / "project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+        for lock in (PACKAGE_LOCK, workspace_lock):
+            if (lock.resolve(strict=True) != lock or not lock.is_file() or lock.stat().st_nlink != 1
+                    or sha256_file(lock) != MODULES_LOCK_SHA256):
+                raise VerificationError(f"Unexpected package lock: {lock}")
+        pins = json.loads(PACKAGE_LOCK.read_bytes())["pins"]
+        checkouts = self.derived_data / "SourcePackages/checkouts"
+        if len(pins) != 24 or checkouts.resolve(strict=True) != checkouts:
+            raise VerificationError("Unexpected dependency graph")
+        for pin in pins:
+            matches = [path for path in checkouts.iterdir() if path.name.lower() == pin["identity"]]
+            if len(matches) != 1 or matches[0].resolve(strict=True) != matches[0]:
+                raise VerificationError(f"Missing or aliased checkout: {pin['identity']}")
+            git = ["/usr/bin/git", "-C", str(matches[0])]
+            revision = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+            if (revision != pin["state"]["revision"]
+                    or subprocess.check_output([*git, "status", "--porcelain"])):
+                raise VerificationError(f"Dependency drift: {pin['identity']}")
 
     def _planned_gate_names(self) -> list[str]:
         names = [
@@ -1661,6 +1915,13 @@ class VerificationRunner:
             )
         return result.stdout
 
+    def _check_ui_separation(self, record: dict) -> None:
+        identifier = record.get("deviceIdentifier")
+        if (not record.get("ownerToken") or identifier != record["device"].get("identifier")
+                or identifier and identifier in (self.simulator_info.get("identifier"),
+                                                 record["templateSimulator"]["identifier"])):
+            raise VerificationError("Overlapping simulator ownership")
+
     def _write_ui_simulator_ownership(self, record: dict) -> None:
         parent = self.ui_simulator_owner_path.parent
         if parent.is_symlink() or self.ui_simulator_owner_path.is_symlink():
@@ -1699,6 +1960,7 @@ class VerificationRunner:
         workflow_identity = getattr(self, "_workflow_identity", None)
         if callable(workflow_identity) and record.get("workflowIdentity") != workflow_identity():
             raise VerificationError("Disposable simulator ownership evidence belongs to another workflow attempt")
+        self._check_ui_separation(record)
         return record
 
     def _simulator_inventory(self, log: Path) -> dict:
@@ -1824,6 +2086,7 @@ class VerificationRunner:
         record["device"]["identifier"] = candidate["identifier"]
         record["state"] = "created"
         record["recoveredAt"] = utc_now()
+        self._check_ui_separation(record)
         self.ui_simulator_info = dict(record["device"])
         self.ui_simulator_destination = f"platform=iOS Simulator,id={candidate['identifier']}"
         self._write_ui_simulator_ownership(record)
@@ -2698,6 +2961,9 @@ class VerificationRunner:
     def _xcode_build_args(self, scheme: str, destination: str, action: str) -> list[str]:
         candidate_hash = self.provenance.get("candidateDatabase", {}).get("sha256")
         pair = self._reference_artifacts()["pair"]
+        locale = []
+        if scheme == "Modules" and action == "test":
+            locale = ["-testLanguage", "en", "-testRegion", "US"]
         return [
             "/usr/bin/xcodebuild",
             action,
@@ -2707,6 +2973,7 @@ class VerificationRunner:
             scheme,
             "-destination",
             destination,
+            *locale,
             *XCODE_OFFLINE_FLAGS,
             *self.macro_validation_flags,
             "-derivedDataPath",
@@ -2894,12 +3161,17 @@ class VerificationRunner:
             "-test-enumeration-output-path",
             str(output_path),
         ]
-        self._require_process(args, log)
+        if name == "Modules":
+            self._check_modules_inputs(suite)
+            self._require_process(args, log, dict(os.environ, TEST_RUNNER_TZ="UTC"))
+            self._check_modules_inputs(suite)
+        else:
+            self._require_process(args, log)
         try:
             raw = json.loads(output_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
             raise GateFailure(f"Xcode did not produce valid compiled test enumeration JSON for {name}: {error}", 2)
-        executable = extract_enumerated_tests(raw)
+        executable = extract_enumerated_tests(raw, self.suite_records[name].get("targets"))
         declared = self.suite_records[name]["sourceTests"]
         reconciliation = reconcile_source_and_enumeration(
             declared,
@@ -2998,6 +3270,9 @@ class VerificationRunner:
             inventory["executionStarted"] = True
             self._write_manifest()
             test_environment = None
+            if name == "Modules":
+                self._check_modules_inputs(suite)
+                test_environment = dict(os.environ, TEST_RUNNER_TZ="UTC")
             if suite.get("disposableSimulator") is True:
                 test_environment = self._disposable_ui_test_environment()
             code = self._run_process(args, log, env=test_environment)
@@ -3005,7 +3280,7 @@ class VerificationRunner:
             bundle_available = result_bundle.is_dir()
             tests_json = self._export_xcresult(result_bundle, "tests", name, log)
             summary_json = self._export_xcresult(result_bundle, "summary", name, log)
-            xcresult = _validate_xcresult_evidence(tests_json, summary_json, expected)
+            xcresult = _validate_xcresult_evidence(tests_json, summary_json, expected, inventory.get("targets"))
             xcresult_fields, _ = _xcresult_record_state(xcresult, bundle_available)
             parse_issues = xcresult["parseIssues"]
             fallback_notes = []
@@ -3066,6 +3341,12 @@ class VerificationRunner:
                     code or 1,
                     issue_kind,
                 )
+            if name == "Modules":
+                devices = tests_json.get("devices", [])
+                if (len(devices) != 1 or devices[0].get("deviceId") != self.simulator_info["identifier"]
+                        or devices[0].get("osBuildNumber") != "24A434"):
+                    raise VerificationError("Unexpected Modules execution device")
+                self._check_modules_inputs(suite)
             if suite.get("disposableSimulator") is True:
                 self._verify_installed_ui_catalog(log)
         else:
@@ -3237,6 +3518,7 @@ class VerificationRunner:
                 tests_document,
                 summary_document,
                 self.suite_records.get(name, {}).get("compiledExecutableTests", []),
+                self.suite_records.get(name, {}).get("targets"),
             )
             _, record_issues = _xcresult_record_state(
                 xcresult,
@@ -3253,6 +3535,10 @@ class VerificationRunner:
     def _evidence_completeness(self, log: Path) -> None:
         missing = []
         invalid = []
+        if self.gates.get("disposable_simulator_provision", {}).get("status") == "passed":
+            record = self._read_ui_simulator_ownership()
+            if record["state"] != "deleted" or self.gates["disposable_simulator_cleanup"]["status"] != "passed":
+                invalid.append("disposable simulator cleanup")
         for required in ("manifest.json", "provenance.json"):
             if not (self.evidence / required).is_file():
                 missing.append(required)
@@ -3366,6 +3652,10 @@ class VerificationRunner:
             ("candidate_database_binding", self._verify_candidate_binding),
             ("pokedex_build", self._app_build),
         ]
+        return plan + self._suite_plan()
+
+    def _suite_plan(self):
+        plan = []
         for suite in self.configuration["suites"]:
             if suite.get("disposableSimulator") is True:
                 plan.append(("disposable_simulator_provision", self._provision_disposable_ui_simulator))

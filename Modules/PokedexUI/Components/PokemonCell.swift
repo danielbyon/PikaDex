@@ -18,33 +18,58 @@ public struct PokemonCell: View {
     let spriteName: String
 
     public var body: some View {
-        HStack(spacing: 0) {
-            HStack(spacing: 4) {
-                Sprite(spriteName, bundle: .resources, width: 40.0)
-                Text(number)
-                    .monospacedBody()
-                    .frame(alignment: .trailing)
-                VStack(alignment: .leading) {
-                    Text(name)
-                        .monospacedBody()
-                    if let formName, formName != name {
-                        Text(formName)
-                            .monospacedCaption()
+        Group {
+            if formName != nil {
+                ViewThatFits(in: .horizontal) {
+                    row
+                    VStack(alignment: .leading) {
+                        identity
+                        types
                     }
                 }
-                .frame(alignment: .leading)
-            }
-
-            Spacer(minLength: 2)
-
-            VStack(spacing: 2) {
-                Badge(pokemonType: primaryType, equalWidths: true, isSmall: true)
-                if let secondaryType = secondaryType {
-                    Badge(pokemonType: secondaryType, equalWidths: true, isSmall: true)
-                }
+            } else {
+                row
             }
         }
         .contentShape(Rectangle())
+    }
+
+    private var row: some View {
+        HStack(spacing: 0) {
+            identity
+            Spacer(minLength: 2)
+            types
+        }
+    }
+
+    private var identity: some View {
+        HStack(spacing: 4) {
+            Sprite(spriteName, bundle: .resources, width: 40.0)
+                .accessibilityHidden(true)
+            Text(number)
+                .monospacedBody()
+                .frame(alignment: .trailing)
+            VStack(alignment: .leading) {
+                Text(name)
+                    .monospacedBody()
+                if let formName, formName != name {
+                    Text(formName)
+                        .monospacedCaption()
+                }
+            }
+            .frame(alignment: .leading)
+        }
+    }
+
+    private var types: some View {
+        VStack(spacing: 2) {
+            Badge(pokemonType: primaryType, equalWidths: true, isSmall: true)
+            if let secondaryType = secondaryType {
+                Badge(pokemonType: secondaryType, equalWidths: true, isSmall: true)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([primaryType.rawValue, secondaryType?.rawValue].compactMap { $0 }.joined(separator: ", "))
     }
 
     public init(
@@ -57,6 +82,15 @@ public struct PokemonCell: View {
         self.primaryType = pokemon.primaryType
         self.secondaryType = pokemon.secondaryType
         self.spriteName = pokemon.spriteName
+    }
+
+    public init(match: PokemonReferenceQueries.TypeMatch) {
+        name = match.pokemonName
+        formName = match.formName
+        number = PokedexNumberFormat.pokemonIndex.format(match.number)
+        primaryType = match.primary
+        secondaryType = match.secondary
+        spriteName = match.sprite
     }
 
     public init(pokemonForm: PokemonDetailForm) {

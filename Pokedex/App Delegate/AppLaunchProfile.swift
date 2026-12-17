@@ -4,6 +4,9 @@ import Foundation
 enum AppLaunchProfile: Equatable {
 
     case production
+    #if DEBUG && targetEnvironment(simulator)
+    case hostedXCTest(bundlePath: String)
+    #endif
     case isolatedForTesting(simulatorIdentifier: UUID)
 
     static let profileEnvironmentKey = "PIKADEX_TEST_PROFILE"
@@ -36,6 +39,24 @@ enum AppLaunchProfile: Equatable {
             guard appGroupDefaults.object(forKey: markerDefaultsKey) == nil else {
                 throw AppLaunchProfileError.incompleteAuthorization
             }
+            #if DEBUG && targetEnvironment(simulator)
+            // Only a fully authorized journey can request the storage failure fixture.
+            guard environment["PIKADEX_TEST_STORAGE_FULL"] == nil else {
+                throw AppLaunchProfileError.incompleteAuthorization
+            }
+            let hostKeys = ["XCTestConfigurationFilePath", "XCTestBundlePath", "XCTestSessionIdentifier", "XCInjectBundleInto"]
+            if hostKeys.contains(where: { environment[$0] != nil }) {
+                // Xcode 27.2 supplies an empty configuration path for app-hosted tests.
+                guard environment["XCTestConfigurationFilePath"] != nil,
+                      let session = environment["XCTestSessionIdentifier"], UUID(uuidString: session) != nil,
+                      let bundle = environment["XCTestBundlePath"],
+                      ["PlugIns/PokedexTests.xctest", "PlugIns/PokedexWidgetExtensionTests.xctest",
+                       "PlugIns/PokedexConcurrencyTests.xctest"].contains(bundle) else {
+                    throw AppLaunchProfileError.incompleteAuthorization
+                }
+                return .hostedXCTest(bundlePath: bundle)
+            }
+            #endif
             return .production
         }
 

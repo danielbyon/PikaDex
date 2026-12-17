@@ -14,7 +14,15 @@ This is a single-context repo. See `docs/agents/domain.md`.
 
 ### Feature architecture and qualification
 
+Before planning, editing or reviewing work involving any Point-Free library, load `pfw` and the relevant library-specific skill.
+
 For stateful features, navigation, dependency composition, previews/snapshots and test retirement, read [docs/agents/feature-architecture.md](docs/agents/feature-architecture.md) and the applicable issue/assurance contract.
+
+### First snapshot recording
+
+Preserve the raw evidence from the first run. Treat the expected missing-reference failure as a recording step only when a new assertion successfully writes its first baseline with explicit approval. Never replace an existing baseline automatically.
+
+After recording, turn recording off if enabled. Immediately rerun the same test with recording disabled and report the rerun’s comparison result. Report any unrelated error, failure to write the reference or failed rerun as a failure.
 
 ### Persistence
 

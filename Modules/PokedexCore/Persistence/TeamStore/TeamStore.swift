@@ -37,6 +37,17 @@ public final class DefaultTeamStore: TeamStore {
     @MainActor private let cacheSubject: CurrentValueSubject<Teams, Never>
     private let persistenceWriter: TeamPersistenceWriter
 
+    /// Stop accepting edits without waiting for an in-flight storage call.
+    @MainActor public func closeMutationAdmission() {
+        persistenceWriter.closeAdmission()
+    }
+
+    /// Completion reports whether a pending snapshot reached the storage adapter.
+    /// A returned call does not establish that the data reached disk.
+    @MainActor public func settleAfterAcknowledgment(_ completion: @escaping @Sendable (Bool) -> Void) {
+        persistenceWriter.settle(completion)
+    }
+
     @MainActor
     public init(
         storage: TeamStorage,
@@ -109,6 +120,7 @@ public final class DefaultTeamStore: TeamStore {
 
     @MainActor
     private func publishAndPersist(_ snapshot: Teams) {
+        guard persistenceWriter.acceptsChanges else { return }
         cacheSubject.value = snapshot
         persistenceWriter.submit(snapshot)
     }
@@ -148,6 +160,37 @@ final class TeamPersistenceWriter {
     private let debounceInterval: TimeInterval
     private let state = State()
 
+    // Only admission crosses queues. Pending snapshots stay on the writer executor.
+    private final class Admission: @unchecked Sendable {
+        private let lock = NSLock()
+        private var closed = false
+        var isOpen: Bool { lock.withLock { !closed } }
+        func close() { lock.withLock { closed = true } }
+    }
+    private let admission = Admission()
+    var acceptsChanges: Bool { admission.isOpen }
+
+    func closeAdmission() { admission.close() }
+
+    func settle(_ completion: @escaping @Sendable (Bool) -> Void) {
+        precondition(!acceptsChanges)
+        let state = state
+        let storage = storage
+        let work = DispatchWorkItem {
+            state.isShutDown = true
+            state.pendingWork?.cancel()
+            state.pendingWork = nil
+            guard let snapshot = state.pendingSnapshot else {
+                completion(false)
+                return
+            }
+            state.pendingSnapshot = nil
+            DefaultTeamStore.flushCache(snapshot, to: storage)
+            completion(true)
+        }
+        executor.async(execute: work)
+    }
+
     init(
         storage: TeamStorage,
         notificationCenter: NotificationCenter,
@@ -164,8 +207,9 @@ final class TeamPersistenceWriter {
     }
 
     func submit(_ snapshot: TeamStore.Teams) {
+        guard acceptsChanges else { return }
         executeSynchronously {
-            guard !state.isShutDown else { return }
+            guard acceptsChanges, !state.isShutDown else { return }
             state.pendingSnapshot = snapshot
             state.pendingWork?.cancel()
             state.generation += 1
@@ -174,8 +218,9 @@ final class TeamPersistenceWriter {
             let state = state
             let storage = storage
             let notificationCenter = notificationCenter
+            let admission = admission
             let work = DispatchWorkItem {
-                guard !state.isShutDown,
+                guard admission.isOpen, !state.isShutDown,
                       state.generation == generation,
                       let snapshot = state.pendingSnapshot else {
                     return
@@ -191,8 +236,9 @@ final class TeamPersistenceWriter {
     }
 
     func flushPendingWrites() {
+        guard acceptsChanges else { return }
         executeSynchronously {
-            guard !state.isShutDown, let snapshot = state.pendingSnapshot else { return }
+            guard acceptsChanges, !state.isShutDown, let snapshot = state.pendingSnapshot else { return }
             state.pendingWork?.cancel()
             state.pendingWork = nil
             state.pendingSnapshot = nil
@@ -203,8 +249,9 @@ final class TeamPersistenceWriter {
 
     /// Cancels pending work without claiming that teardown persisted it.
     func shutdown() {
+        guard acceptsChanges else { return }
         executeSynchronously {
-            guard !state.isShutDown else { return }
+            guard acceptsChanges, !state.isShutDown else { return }
             state.isShutDown = true
             state.generation += 1
             state.pendingWork?.cancel()

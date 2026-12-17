@@ -1570,13 +1570,7 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             if self.first_failure:
                 return 0
             actions = [("stage_handoff_validation", self._validate_stage_handoff), ("pokedex_build", self._app_build)]
-            for suite in self.configuration["suites"]:
-                if suite.get("disposableSimulator") is True:
-                    actions.append(("disposable_simulator_provision", self._provision_disposable_ui_simulator))
-                actions.append((f"enumerate_{suite['name']}", lambda log, suite=suite: self._enumerate_suite(suite, log)))
-                if suite["platform"] == "macos":
-                    actions.append((f"build_for_testing_{suite['name']}", lambda log, suite=suite: self._build_for_testing(suite, log)))
-                actions.append((f"execute_{suite['name']}", lambda log, suite=suite: self._execute_suite(suite, log)))
+            actions.extend(self._suite_plan())
             for name, action in actions:
                 if not self._gate(name, action):
                     break

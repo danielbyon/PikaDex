@@ -9,6 +9,14 @@ import XCTest
 /// Checks widget entries built from isolated, persisted team data.
 final class TeamEntryPersistenceTests: XCTestCase {
 
+    #if DEBUG && targetEnvironment(simulator)
+    @MainActor
+    func testWidgetTestsUseIsolatedApplicationHost() throws {
+        let host = try XCTUnwrap(PokedexApp.activeTestHost)
+        XCTAssertEqual(host.bundlePath, "PlugIns/PokedexWidgetExtensionTests.xctest")
+    }
+    #endif
+
     func testConfiguredEntryLoadsPersistedTeamForSelectedGame() throws {
         let suiteName = "com.danielbyon.pokedex.widget-entry-tests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))

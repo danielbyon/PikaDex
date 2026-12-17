@@ -1,0 +1,25 @@
+- First Type, Water. Button.
+- Second Type, Ground. Button.
+- Normal: 1x
+- Fighting: 1x
+- Flying: 1x
+- Poison: ½x
+- Ground: 1x
+- Rock: ½x
+- Bug: 1x
+- Ghost: 1x
+- Steel: ½x
+- Fire: ½x
+- Water: 1x
+- Grass: 4x
+- Electric: 0x
+- Psychic: 1x
+- Ice: 1x
+- Dragon: 1x
+- Dark: 1x
+- Fairy: 1x
+- 423, Gastrodon, West Sea Form, Water, Ground. Button.
+- 423, Gastrodon, East Sea Form, Water, Ground. Button.
+- Type Effectiveness. Heading.
+- Pokémon. Heading.
+- Dual Type Checker. Heading.
