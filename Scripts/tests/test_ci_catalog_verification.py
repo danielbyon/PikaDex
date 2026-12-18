@@ -1,19 +1,644 @@
 import hashlib
 import json
 import os
+import signal
 import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from Scripts import ci_catalog_verification as ci_verification
 from Scripts import pokemon_reference_verification as reference_verification
 from Scripts import release_verification
+from Scripts import workload_deadline
 from Scripts.tests.fixtures.reference_database import create_reference_database
 
 
 class CICatalogVerificationStageTests(unittest.TestCase):
+    def test_workload_deadline_uses_exact_job_identity_and_conservative_minutes(self):
+        from datetime import datetime, timezone
+
+        identity = {"run_id": "42", "run_attempt": "3", "head_sha": "a" * 40}
+        jobs = [{"name": "macos", "run_id": 42, "run_attempt": 3,
+                 "head_sha": "a" * 40, "started_at": "2026-12-17T00:00:00Z"}]
+        now = datetime(2026, 12, 17, 0, 1, 1, tzinfo=timezone.utc)
+        self.assertEqual(workload_deadline.remaining_minutes(jobs, identity, now), 147)
+        for changed in ({**jobs[0], "head_sha": "b" * 40},
+                        {**jobs[0], "run_attempt": 2}):
+            with self.assertRaises(ValueError):
+                workload_deadline.remaining_minutes([changed], identity, now)
+        with self.assertRaises(ValueError):
+            workload_deadline.remaining_minutes(jobs * 2, identity, now)
+
+    def test_workload_deadline_fails_closed_at_expiry_and_clock_skew(self):
+        from datetime import datetime, timezone
+
+        identity = {"run_id": "42", "run_attempt": "1", "head_sha": "a" * 40}
+        jobs = [{"name": "macos", "run_id": 42, "run_attempt": 1,
+                 "head_sha": "a" * 40, "started_at": "2026-12-17T00:00:00Z"}]
+        with self.assertRaises(TimeoutError):
+            workload_deadline.remaining_minutes(jobs, identity, datetime(2026, 12, 17, 2, 30, tzinfo=timezone.utc))
+        with self.assertRaises(ValueError):
+            workload_deadline.remaining_minutes(jobs, identity, datetime(2026, 12, 16, 23, 58, 44, tzinfo=timezone.utc))
+        with self.assertRaises(ValueError):
+            workload_deadline.remaining_minutes(jobs, identity, datetime(2026, 12, 16, 23, 59, 44, tzinfo=timezone.utc))
+        with self.assertRaisesRegex(ValueError, "include timezone"):
+            workload_deadline.remaining_minutes(jobs, identity, datetime(2026, 12, 17, 0, 1))
+        with self.assertRaisesRegex(ValueError, "include timezone"):
+            workload_deadline.remaining_evidence_minutes(jobs, identity, datetime(2026, 12, 17, 0, 1))
+        with self.assertRaises(ValueError):
+            workload_deadline.remaining_evidence_minutes(
+                jobs, identity, datetime(2026, 12, 16, 23, 59, 44, tzinfo=timezone.utc)
+            )
+
+    def test_evidence_deadline_is_shared_and_floored_from_job_start(self):
+        from datetime import datetime, timezone
+
+        identity = {"run_id": "42", "run_attempt": "1", "head_sha": "a" * 40}
+        jobs = [{"name": "macos", "run_id": 42, "run_attempt": 1,
+                 "head_sha": "a" * 40, "started_at": "2026-12-17T00:00:00Z"}]
+        now = datetime(2026, 12, 17, 2, 30, tzinfo=timezone.utc)
+        self.assertEqual(workload_deadline.remaining_evidence_minutes(jobs, identity, now), 8)
+        self.assertEqual(
+            workload_deadline.remaining_evidence_minutes(jobs, identity, now, reserve_minutes=5),
+            3,
+        )
+        with self.assertRaises(TimeoutError):
+            workload_deadline.remaining_evidence_minutes(
+                jobs, identity, datetime(2026, 12, 17, 2, 40, tzinfo=timezone.utc)
+            )
+
+    def test_evidence_reservations_keep_finalization_and_upload_headroom(self):
+        from datetime import datetime, timedelta, timezone
+
+        identity = {"run_id": "42", "run_attempt": "1", "head_sha": "a" * 40}
+        jobs = [{"name": "macos", "run_id": 42, "run_attempt": 1,
+                 "head_sha": "a" * 40, "started_at": "2026-12-17T00:00:00Z"}]
+        start = datetime(2026, 12, 17, 0, 0, tzinfo=timezone.utc)
+        workload_end = start + timedelta(minutes=150)
+        self.assertEqual(workload_deadline.remaining_evidence_minutes(
+            jobs, identity, workload_end, reserve_minutes=5
+        ), 3)
+        self.assertEqual(workload_deadline.remaining_evidence_minutes(
+            jobs, identity, workload_end + timedelta(minutes=3), reserve_minutes=3
+        ), 2)
+        self.assertEqual(workload_deadline.remaining_evidence_minutes(
+            jobs, identity, workload_end + timedelta(minutes=5), reserve_minutes=2
+        ), 1)
+        self.assertEqual(workload_deadline.remaining_evidence_minutes(
+            jobs, identity, workload_end + timedelta(minutes=6)
+        ), 2)
+
+    def test_workload_deadline_rejects_changed_job_binding_and_malformed_time(self):
+        from datetime import datetime, timezone
+
+        identity = {
+            "run_id": "42", "run_attempt": "1", "head_sha": "a" * 40,
+            "job_id": "99", "started_at": "2026-12-17T00:00:00Z",
+        }
+        job = {"id": 99, "name": "macos", "run_id": 42, "run_attempt": 1,
+               "head_sha": "a" * 40, "started_at": "2026-12-17T00:00:00Z"}
+        now = datetime(2026, 12, 17, 0, 1, tzinfo=timezone.utc)
+        self.assertGreater(workload_deadline.remaining_minutes([job], identity, now), 0)
+        with self.assertRaisesRegex(ValueError, "id"):
+            workload_deadline.remaining_minutes([{**job, "id": 100}], identity, now)
+        with self.assertRaisesRegex(ValueError, "start timestamp changed"):
+            workload_deadline.remaining_minutes(
+                [{**job, "started_at": "2026-12-17T00:00:01Z"}], identity, now
+            )
+        with self.assertRaises(ValueError):
+            workload_deadline.remaining_minutes(
+                [{**job, "started_at": "not-a-timestamp"}],
+                {**identity, "started_at": "not-a-timestamp"}, now,
+            )
+
+    def test_monotonic_deadline_is_anchored_to_github_job_start(self):
+        from datetime import datetime, timezone
+
+        deadline = workload_deadline.monotonic_workload_deadline(
+            "2026-12-17T00:00:00Z",
+            datetime(2026, 12, 17, 0, 1, tzinfo=timezone.utc),
+            100.0,
+        )
+        self.assertEqual(deadline, 100.0 + 150 * 60 - 60 - workload_deadline.GUARD_SECONDS)
+        with self.assertRaises(TimeoutError):
+            workload_deadline.monotonic_workload_deadline(
+                "2026-12-17T00:00:00Z",
+                datetime(2026, 12, 17, 2, 30, tzinfo=timezone.utc),
+                200.0,
+            )
+        with self.assertRaises(ValueError):
+            workload_deadline.monotonic_workload_deadline(
+                "2026-12-17T00:00:00Z",
+                datetime(2026, 12, 16, 23, 59, 44, tzinfo=timezone.utc),
+                200.0,
+            )
+
+    def test_supervisor_sends_term_before_deadline_and_preserves_exit_status(self):
+        import time
+
+        deadline = time.monotonic() + 0.15
+        cooperative = (
+            "import signal,time; "
+            "signal.signal(signal.SIGTERM, lambda *_: exit(0)); time.sleep(30)"
+        )
+        result = workload_deadline.supervise_processes(
+            [sys.executable, "-c", cooperative],
+            lambda _pid: [sys.executable, "-c", cooperative],
+            deadline,
+            terminate_grace_seconds=0.5,
+            poll_seconds=0.01,
+        )
+        self.assertTrue(result["deadline_reached"])
+        self.assertTrue(result["verifier_timed_out"])
+        self.assertFalse(result["forced_shutdown"])
+
+        failed = workload_deadline.supervise_processes(
+            [sys.executable, "-c", "raise SystemExit(7)"],
+            lambda _pid: [sys.executable, "-c", "raise SystemExit(0)"],
+            time.monotonic() + 5,
+            terminate_grace_seconds=0.1,
+            poll_seconds=0.01,
+        )
+        self.assertEqual(failed["verifier_status"], 7)
+        self.assertFalse(failed["deadline_reached"])
+
+    def test_supervisor_forces_term_ignoring_parent_and_stops_descendant(self):
+        import time
+
+        with tempfile.TemporaryDirectory(prefix="pikadex-process-tree-") as directory:
+            root = Path(directory)
+            child_pid = root / "child.pid"
+            parent_pid = root / "parent.pid"
+            term_marker = root / "child-term.txt"
+            child_code = (
+                "import os,signal,sys,time; "
+                f"open({str(child_pid)!r}, 'w').write(str(os.getpid())); "
+                f"signal.signal(signal.SIGTERM, lambda *_: (open({str(term_marker)!r}, 'w').close(), os._exit(0))); "
+                "time.sleep(30)"
+            )
+            parent_code = (
+                "import os,signal,subprocess,sys,time; "
+                f"child=subprocess.Popen([sys.executable, '-c', {child_code!r}]); "
+                f"open({str(parent_pid)!r}, 'w').write(str(os.getpid())); "
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"
+            )
+            result = workload_deadline.supervise_processes(
+                [sys.executable, "-c", parent_code],
+                lambda _pid: [
+                    sys.executable,
+                    "-c",
+                    "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)",
+                ],
+                time.monotonic() + 0.25,
+                terminate_grace_seconds=0.2,
+                poll_seconds=0.01,
+            )
+            self.assertTrue(result["verifier_timed_out"])
+            self.assertTrue(result["forced_shutdown"])
+            self.assertTrue(term_marker.is_file())
+            self.assertTrue(parent_pid.is_file())
+            self.assertTrue(child_pid.is_file())
+            for pid_path in (parent_pid, child_pid):
+                pid = int(pid_path.read_text())
+                for _ in range(100):
+                    state = subprocess.run(
+                        ["ps", "-o", "stat=", "-p", str(pid)],
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    ).stdout.strip()
+                    if not state or state.startswith("Z"):
+                        break
+                    time.sleep(0.01)
+                self.assertTrue(not state or state.startswith("Z"), f"process {pid} remains alive: {state}")
+
+    def test_group_leader_cleans_descendant_after_workload_parent_exits(self):
+        import time
+
+        with tempfile.TemporaryDirectory(prefix="pikadex-orphaned-descendant-") as directory:
+            pid_file = Path(directory) / "descendant.pid"
+            child_code = (
+                "import os,signal,time; "
+                f"open({str(pid_file)!r}, 'w').write(str(os.getpid())); "
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"
+            )
+            parent_code = (
+                "import subprocess,sys; "
+                f"subprocess.Popen([sys.executable, '-c', {child_code!r}])"
+            )
+            result = workload_deadline.supervise_processes(
+                [sys.executable, "-c", parent_code],
+                lambda _pid: [sys.executable, "-c", "raise SystemExit(0)"],
+                time.monotonic() + 5,
+                terminate_grace_seconds=0.1,
+                poll_seconds=0.01,
+            )
+            self.assertNotEqual(result["verifier_status"], 0)
+            self.assertTrue(result["deadline_reached"])
+            self.assertTrue(result["verifier_timed_out"])
+            self.assertTrue(result["verifier_residual_group"])
+            pid = int(pid_file.read_text())
+            for _ in range(100):
+                state = subprocess.run(
+                    ["ps", "-o", "stat=", "-p", str(pid)],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+                if not state or state.startswith("Z"):
+                    break
+                time.sleep(0.01)
+            self.assertTrue(not state or state.startswith("Z"), f"descendant {pid} remains alive: {state}")
+
+    def test_reaped_group_leader_and_unavailable_lookup_fail_without_signaling(self):
+        leader = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+        self.assertEqual(leader.wait(timeout=5), 0)
+        with patch.object(workload_deadline, "active_process_group_members", return_value=None), \
+                patch.object(workload_deadline.os, "killpg") as kill_group:
+            with self.assertRaisesRegex(RuntimeError, "cleanup could not be verified"):
+                workload_deadline.stop_process_groups([leader], 0, 0.01)
+            kill_group.assert_not_called()
+
+    def test_owned_unreaped_session_allows_bounded_escalation_but_lookup_stays_failure(self):
+        import time
+
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"],
+            start_new_session=True,
+        )
+        workload_deadline.bind_owned_session_leader(child)
+        time.sleep(0.1)
+        real_signal = workload_deadline.signal_group
+        sent = []
+
+        def record_signal(pgid, signum):
+            sent.append((pgid, signum))
+            real_signal(pgid, signum)
+
+        try:
+            with patch.object(workload_deadline, "active_process_group_members", return_value=None), \
+                    patch.object(workload_deadline, "signal_group", side_effect=record_signal):
+                with self.assertRaisesRegex(RuntimeError, "could not be verified"):
+                    workload_deadline.stop_process_groups([child], 0.02, 0.01)
+            self.assertEqual([sig for _, sig in sent], [signal.SIGTERM, signal.SIGKILL])
+            self.assertTrue(all(pgid == child.pid for pgid, _ in sent))
+        finally:
+            child.wait(timeout=5)
+
+    def test_owned_group_refuses_signal_if_kernel_identity_check_fails(self):
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True)
+        workload_deadline.bind_owned_session_leader(child)
+        try:
+            with patch.object(workload_deadline.os, "getsid", side_effect=OSError("unavailable")), \
+                    patch.object(workload_deadline.os, "killpg") as kill_group:
+                with self.assertRaisesRegex(RuntimeError, "not currently verifiable"):
+                    workload_deadline.signal_owned_group(child, signal.SIGTERM)
+                kill_group.assert_not_called()
+        finally:
+            child.kill()
+            child.wait(timeout=5)
+
+    def test_exited_unreaped_leader_requires_fresh_os_identity_before_signal(self):
+        import time
+
+        child = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+        workload_deadline.bind_owned_session_leader(child)
+        try:
+            deadline = time.monotonic() + 5
+            while workload_deadline.observed_returncode_without_reaping(child) is None:
+                if time.monotonic() >= deadline:
+                    self.fail("child did not exit within the test bound")
+                time.sleep(0.01)
+            # Simulate an OS that can no longer verify the exited leader's IDs.
+            with patch.object(workload_deadline.os, "getpgid", side_effect=ProcessLookupError), \
+                    patch.object(workload_deadline.os, "killpg") as kill_group:
+                with self.assertRaisesRegex(RuntimeError, "not currently verifiable"):
+                    workload_deadline.signal_owned_group(child, signal.SIGTERM)
+                kill_group.assert_not_called()
+        finally:
+            if child.returncode is None:
+                child.wait(timeout=5)
+
+    def test_supervisor_does_not_start_children_after_deadline(self):
+        import time
+
+        with patch.object(workload_deadline.subprocess, "Popen") as popen:
+            result = workload_deadline.supervise_processes(
+                [sys.executable, "-c", "pass"], lambda _pid: self.fail("observer launched"),
+                time.monotonic() - 1,
+            )
+        popen.assert_not_called()
+        self.assertTrue(result["deadline_reached"])
+        self.assertEqual(result["verifier_status"], 125)
+
+    def test_supervisor_checks_deadline_after_verifier_before_observer(self):
+        import time
+
+        real_monotonic = time.monotonic
+        ticks = iter((10.0, 12.0))
+
+        def monotonic():
+            return next(ticks, real_monotonic())
+
+        observer_factory = Mock(side_effect=lambda _pid: [sys.executable, "-c", "pass"])
+        with patch.object(workload_deadline.time, "monotonic", side_effect=monotonic):
+            result = workload_deadline.supervise_processes(
+                [sys.executable, "-c", "pass"], observer_factory, 11.0,
+                terminate_grace_seconds=0.1, poll_seconds=0.01,
+            )
+        observer_factory.assert_not_called()
+        self.assertTrue(result["deadline_reached"])
+        self.assertTrue(result["verifier_timed_out"])
+
+    def test_supervisor_checks_deadline_after_observer_factory_before_spawn(self):
+        import time
+
+        real_monotonic = time.monotonic
+        clock_offset = [0.0]
+        spawned = []
+        real_popen = subprocess.Popen
+
+        def capture_popen(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            argv = args[0] if args else kwargs.get("args", [])
+            if (isinstance(argv, (list, tuple)) and len(argv) >= 3
+                    and argv[1] == workload_deadline.__file__
+                    and argv[2] == "--process-group-wrapper"):
+                spawned.append(process)
+            return process
+
+        def make_observer(_pid):
+            clock_offset[0] = 10.0
+            return [sys.executable, "-c", "pass"]
+
+        with patch.object(workload_deadline.time, "monotonic",
+                          side_effect=lambda: real_monotonic() + clock_offset[0]), \
+                patch.object(workload_deadline.subprocess, "Popen", side_effect=capture_popen):
+            result = workload_deadline.supervise_processes(
+                [sys.executable, "-c", "import time; time.sleep(30)"],
+                make_observer,
+                real_monotonic() + 5,
+                terminate_grace_seconds=0.1,
+                poll_seconds=0.01,
+            )
+        self.assertEqual(len(spawned), 1, "observer must not spawn after factory consumes deadline")
+        self.assertEqual(result["observer_status"], 125)
+        self.assertTrue(result["deadline_reached"])
+        self.assertTrue(result["verifier_timed_out"])
+
+    def test_supervisor_interrupt_during_observer_factory_is_not_timeout(self):
+        import time
+
+        spawned = []
+        real_popen = subprocess.Popen
+
+        def capture_popen(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            argv = args[0] if args else kwargs.get("args", [])
+            if (isinstance(argv, (list, tuple)) and len(argv) >= 3
+                    and argv[1] == workload_deadline.__file__
+                    and argv[2] == "--process-group-wrapper"):
+                spawned.append(process)
+            return process
+
+        def interrupt_factory(_pid):
+            signal.raise_signal(signal.SIGINT)
+            return [sys.executable, "-c", "pass"]
+
+        try:
+            with patch.object(workload_deadline.subprocess, "Popen", side_effect=capture_popen):
+                result = workload_deadline.supervise_processes(
+                    [sys.executable, "-c", "import time; time.sleep(30)"],
+                    interrupt_factory,
+                    time.monotonic() + 10,
+                    terminate_grace_seconds=0.05,
+                    poll_seconds=0.01,
+                )
+            self.assertEqual(len(spawned), 1, "observer must not spawn after interruption")
+            self.assertTrue(result["interrupted"])
+            self.assertFalse(result["deadline_reached"])
+            self.assertFalse(result["verifier_timed_out"])
+        finally:
+            for process in spawned:
+                if process.poll() is None:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.wait(timeout=5)
+
+    def test_completion_notification_failure_preserves_known_verifier_failure(self):
+        import time
+
+        with tempfile.TemporaryDirectory(prefix="pikadex-completion-rendezvous-") as directory:
+            record = Path(directory) / "completion.json"
+            with patch.object(workload_deadline, "publish_verifier_completion",
+                              side_effect=OSError("synthetic notification failure")):
+                result = workload_deadline.supervise_processes(
+                    [sys.executable, "-c", "raise SystemExit(7)"],
+                    lambda _pid: [sys.executable, "-c", "raise SystemExit(0)"],
+                    time.monotonic() + 5,
+                    poll_seconds=0.01,
+                    completion_record=record,
+                    completion_binding={"run_id": "42", "run_attempt": "1", "job_id": "9"},
+                )
+            self.assertEqual(result["verifier_status"], 7)
+            self.assertEqual(result["observer_status"], 0)
+            self.assertIn("synthetic notification failure", result["completion_notification_error"])
+
+    def test_supervisor_cleans_safe_child_when_sibling_identity_is_refused(self):
+        import time
+
+        spawned = []
+        real_popen = subprocess.Popen
+        real_members = workload_deadline.active_process_group_members
+        real_signal_owned_group = workload_deadline.signal_owned_group
+
+        def capture_popen(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            argv = args[0] if args else kwargs.get("args", [])
+            if (isinstance(argv, (list, tuple)) and len(argv) >= 3
+                    and argv[1] == workload_deadline.__file__
+                    and argv[2] == "--process-group-wrapper"):
+                spawned.append(process)
+            return process
+
+        def members(process_id):
+            if spawned and process_id == spawned[0].pid:
+                return None
+            if len(spawned) > 1 and process_id == spawned[1].pid:
+                return [process_id] if spawned[1].poll() is None else []
+            return real_members(process_id)
+
+        def signal_owned(process, signum):
+            if spawned and process.pid == spawned[0].pid:
+                raise RuntimeError("test refuses verifier identity")
+            return real_signal_owned_group(process, signum)
+
+        try:
+            with patch.object(workload_deadline.subprocess, "Popen", side_effect=capture_popen), \
+                    patch.object(workload_deadline, "active_process_group_members", side_effect=members), \
+                    patch.object(workload_deadline, "signal_owned_group", side_effect=signal_owned), \
+                    patch.object(workload_deadline, "GROUP_KILL_WAIT_SECONDS", 0.05):
+                with self.assertRaisesRegex(RuntimeError, "cleanup could not be verified"):
+                    workload_deadline.supervise_processes(
+                        [sys.executable, "-c", "import time; time.sleep(30)"],
+                        lambda _pid: [sys.executable, "-c", "import time; time.sleep(30)"],
+                        time.monotonic() + 0.1,
+                        terminate_grace_seconds=0.05,
+                        poll_seconds=0.01,
+                    )
+            self.assertEqual(len(spawned), 2)
+            self.assertIsNotNone(spawned[1].poll(), "safe sibling must still be stopped")
+        finally:
+            for process in spawned:
+                if process.poll() is None:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.wait(timeout=5)
+
+    def test_wrapper_bounds_unavailable_membership_without_group_signal(self):
+        with patch.object(workload_deadline, "GROUP_DRAIN_SECONDS", 0.02), \
+                patch.object(workload_deadline, "active_process_group_members", return_value=None), \
+                patch.object(workload_deadline, "signal_group") as signal_group:
+            status = workload_deadline._process_group_wrapper([sys.executable, "-c", "pass"])
+        self.assertEqual(status, 125)
+        signal_group.assert_not_called()
+
+    def test_supervisor_reports_membership_uncertainty_as_failure(self):
+        import time
+
+        spawned = []
+        real_popen = subprocess.Popen
+        real_signal_group = workload_deadline.signal_group
+        signals = []
+
+        def capture_popen(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            argv = args[0] if args else kwargs.get("args", [])
+            if (isinstance(argv, (list, tuple)) and len(argv) >= 3
+                    and argv[1] == workload_deadline.__file__
+                    and argv[2] == "--process-group-wrapper"):
+                spawned.append(process)
+            return process
+
+        def record_signal(group_id, signum):
+            signals.append((group_id, signum))
+            return real_signal_group(group_id, signum)
+
+        with patch.object(workload_deadline, "active_process_group_members", return_value=None), \
+                patch.object(workload_deadline.subprocess, "Popen", side_effect=capture_popen), \
+                patch.object(workload_deadline, "signal_group", side_effect=record_signal), \
+                patch.object(workload_deadline, "GROUP_KILL_WAIT_SECONDS", 0.05):
+            try:
+                with self.assertRaisesRegex(RuntimeError, "could not be verified"):
+                    workload_deadline.supervise_processes(
+                        [sys.executable, "-c", "import time; time.sleep(30)"],
+                        lambda _pid: [sys.executable, "-c", "import time; time.sleep(30)"],
+                        time.monotonic() + 5,
+                        poll_seconds=0.01,
+                    )
+                self.assertTrue(signals)
+                self.assertTrue(all(group_id in {p.pid for p in spawned} for group_id, _ in signals))
+                self.assertIn(signal.SIGTERM, {signum for _, signum in signals})
+            finally:
+                for process in spawned:
+                    if process.poll() is None:
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        process.wait(timeout=5)
+
+    def test_ci_workflow_guards_every_workload_and_evidence_action(self):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text(
+            encoding="utf-8"
+        )
+        names = [line.strip()[len("- name: "):] for line in workflow.splitlines()
+                 if line.startswith("      - name: ")]
+        blocks = {}
+        for index, name in enumerate(names):
+            start = workflow.index(f"      - name: {name}")
+            next_start = (workflow.index("\n      - name:", start + 1)
+                          if index + 1 < len(names) else len(workflow))
+            blocks[name] = workflow[start:next_start]
+
+        guarded = {
+            "Establish release verifier ownership marker": ("Guard verifier ownership setup", "guard_root", False),
+            "Verify Xcode 27.2": ("Guard Xcode selection", "guard_xcode", False),
+            "Run release verifier Python tests": ("Guard Python verifier tests", "guard_python", False),
+            "Prepare catalog cache fingerprint": ("Guard catalog preparation", "guard_prepare", False),
+            "Restore catalog cache": ("Guard catalog cache restore", "guard_cache_restore", False),
+            "Verify or generate catalog": ("Guard catalog verification", "guard_catalog", False),
+            "Save verified catalog cache": ("Guard catalog cache save", "guard_cache_save", False),
+            "Upload catalog-stage qualification evidence": ("Guard catalog-stage evidence upload", "guard_catalog_upload", False),
+            "Build app and run canonical suites": ("Guard canonical app verification", "guard_app", False),
+            "Capture hosted simulator diagnostics": ("Guard hosted simulator diagnostics", "guard_capture", True),
+            "Finalize verification evidence": ("Guard evidence finalization", "guard_finalize", True),
+            "Collect simulator failure logs": ("Guard simulator failure log collection", "guard_collect", True),
+            "Upload verification evidence": ("Guard final evidence upload", "guard_upload", True),
+        }
+        for action, (guard, guard_id, evidence) in guarded.items():
+            with self.subTest(action=action):
+                self.assertEqual(names.index(action) - 1, names.index(guard))
+                action_block = blocks[action]
+                guard_block = blocks[guard]
+                self.assertIn(f"id: {guard_id}", guard_block)
+                self.assertIn("Scripts/workload_deadline.py", guard_block)
+                self.assertEqual("--evidence" in guard_block, evidence)
+                self.assertIn(f"steps.{guard_id}.outcome == 'success'", action_block)
+                self.assertIn(f"steps.{guard_id}.outputs.minutes", action_block)
+                self.assertIn(f"fromJSON(steps.{guard_id}.outputs.minutes)", action_block)
+
+        self.assertIn("timeout-minutes: 160", workflow)
+        supervisor = blocks["Build app and run canonical suites"]
+        self.assertIn("run: python3 Scripts/workload_deadline.py --supervise-app", supervisor)
+        self.assertIn("PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}", supervisor)
+        self.assertIn("PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}", supervisor)
+        self.assertNotIn("wait \"$verifier_pid\"", supervisor)
+        initial = blocks["Verify job workload budget"]
+        self.assertIn("timeout-minutes: 1", initial)
+        self.assertIn('("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_SHA")', initial)
+        self.assertIn('job.get("head_sha") != head', initial)
+        self.assertIn("started_at = job.get(\"started_at\")", initial)
+        self.assertIn("150 * 60 - max(0, elapsed) - 75", initial)
+        self.assertIn("not isinstance(started_at, str)", initial)
+        self.assertIn("output.write(f\"job_id={job['id']}\\n\")", initial)
+        checkout = blocks["Check out source"]
+        self.assertEqual(names.index("Check out source") - 1, names.index("Verify job workload budget"))
+        self.assertIn("steps.initial_budget.outcome == 'success'", checkout)
+        self.assertIn("steps.initial_budget.outputs.minutes", checkout)
+        self.assertIn("fromJSON(steps.initial_budget.outputs.minutes)", checkout)
+        for name, block in blocks.items():
+            if name.startswith("Guard ") and "Scripts/workload_deadline.py" in block:
+                self.assertIn("PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}", block)
+                self.assertIn("PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}", block)
+        self.assertIn("--max-minutes 10", blocks["Guard catalog cache restore"])
+        self.assertIn("--max-minutes 10", blocks["Guard catalog cache save"])
+        self.assertIn("--max-minutes 4 --reserve-minutes 5", blocks["Guard hosted simulator diagnostics"])
+        self.assertIn("--max-minutes 2 --reserve-minutes 3", blocks["Guard evidence finalization"])
+        self.assertIn("--max-minutes 1 --reserve-minutes 2", blocks["Guard simulator failure log collection"])
+        self.assertIn("--max-minutes 2", blocks["Guard final evidence upload"])
+        self.assertNotIn("continue-on-error", blocks["Guard evidence finalization"])
+        self.assertNotIn("continue-on-error", blocks["Finalize verification evidence"])
+        self.assertNotIn("continue-on-error", blocks["Guard final evidence upload"])
+        self.assertNotIn("continue-on-error", blocks["Upload verification evidence"])
+        self.assertIn("if-no-files-found: error", blocks["Upload verification evidence"])
+        self.assertIn("always()", blocks["Upload verification evidence"])
+        for name, block in blocks.items():
+            if name.startswith("Guard "):
+                self.assertIn("timeout-minutes: 1", block)
+        self.assertIn("continue-on-error: true", blocks["Save verified catalog cache"])
+        self.assertIn("continue-on-error: true", blocks["Upload catalog-stage qualification evidence"])
+        self.assertIn("continue-on-error: true", blocks["Collect simulator failure logs"])
+        self.assertIn("always()", blocks["Finalize verification evidence"])
+
     def setUp(self):
         self.temporary_directory = tempfile.TemporaryDirectory(
             prefix="pikadex-ci-cache-runner-",
