@@ -8,7 +8,7 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from Scripts import release_verification as verification
 
@@ -416,6 +416,148 @@ class DisposableSimulatorLifecycleTests(unittest.TestCase):
         self.assertEqual(ownership["state"], "deleted")
         self.assertIsNone(self.simulator_state["device"])
 
+    def test_cleanup_late_successful_delete_is_not_verified_or_retried(self):
+        self._provision()
+        now = [1000.0]
+        deadline = 1560.0
+        calls = []
+
+        def command(arguments, log, timeout=180):
+            calls.append((arguments, timeout))
+            if arguments[:3] == ["list", "devices", "--json"]:
+                now[0] += 20.0
+                devices = [] if self.simulator_state["device"] is None else [self.simulator_state["device"]]
+                return json.dumps({"devices": {RUNTIME: devices}})
+            if arguments[:1] == ["delete"]:
+                now[0] += 561.0
+                self.simulator_state["device"] = None
+                return ""
+            self.fail(f"unexpected simulator command: {arguments}")
+
+        with (
+            patch.object(verification.time, "monotonic", side_effect=lambda: now[0]),
+            patch.object(self.runner, "_run_simulator_command", side_effect=command),
+        ):
+            with self.assertRaisesRegex(verification.GateFailure, "completed after"):
+                self.runner._cleanup_disposable_ui_simulator(
+                    self.log, deadline_monotonic=deadline
+                )
+
+        self.assertEqual([call[0][0] for call in calls], ["list", "delete"])
+        ownership = json.loads(self.runner.ui_simulator_owner_path.read_text(encoding="utf-8"))
+        self.assertEqual(ownership["state"], "deleting")
+        self.assertEqual(calls[1][1], 300.0)
+
+    def test_cleanup_insufficient_verification_tail_does_not_issue_delete(self):
+        self._provision()
+        now = [1000.0]
+        deadline = 1000.0 + 12 * 60
+        calls = []
+
+        def command(arguments, log, timeout=180):
+            calls.append((arguments, timeout))
+            if arguments[:3] == ["list", "devices", "--json"]:
+                now[0] += timeout + 1.0
+                devices = [] if self.simulator_state["device"] is None else [self.simulator_state["device"]]
+                return json.dumps({"devices": {RUNTIME: devices}})
+            self.fail(f"unexpected simulator command: {arguments}")
+
+        with (
+            patch.object(verification.time, "monotonic", side_effect=lambda: now[0]),
+            patch.object(self.runner, "_run_simulator_command", side_effect=command),
+        ):
+            with self.assertRaisesRegex(verification.GateFailure, "completed after"):
+                self.runner._cleanup_disposable_ui_simulator(
+                    self.log, deadline_monotonic=deadline
+                )
+
+        self.assertEqual([call[0][0] for call in calls], ["list"])
+        self.assertIsNotNone(self.simulator_state["device"])
+        ownership = json.loads(self.runner.ui_simulator_owner_path.read_text(encoding="utf-8"))
+        self.assertEqual(ownership["state"], "booted")
+
+    def test_cleanup_refuses_delete_after_successful_inventory_consumes_verification_tail(self):
+        self._provision()
+        now = [1000.0]
+        deadline = 1000.0 + 12 * 60
+        inventory = {"devices": {RUNTIME: [dict(self.simulator_state["device"]) ]}}
+
+        def inventory_with_processing_delay(*_args, **_kwargs):
+            now[0] += 181.0
+            return inventory
+
+        with (
+            patch.object(verification.time, "monotonic", side_effect=lambda: now[0]),
+            patch.object(self.runner, "_verified_simulator_inventory",
+                         side_effect=inventory_with_processing_delay),
+            patch.object(self.runner, "_run_simulator_command") as command,
+        ):
+            with self.assertRaisesRegex(verification.GateFailure, "Insufficient time remains"):
+                self.runner._cleanup_disposable_ui_simulator(
+                    self.log, deadline_monotonic=deadline
+                )
+
+        command.assert_not_called()
+        self.assertIsNotNone(self.simulator_state["device"])
+        ownership = json.loads(self.runner.ui_simulator_owner_path.read_text(encoding="utf-8"))
+        self.assertEqual(ownership["state"], "booted")
+
+    def test_cleanup_restores_state_if_prelaunch_preparation_consumes_delete_reserve(self):
+        self._provision()
+        now = [1000.0]
+        deadline = 1541.0
+        inventory = {"devices": {RUNTIME: [dict(self.simulator_state["device"]) ]}}
+        original_write = self.runner._write_ui_simulator_ownership
+
+        def write_with_delay(record):
+            original_write(record)
+            if record.get("state") == "deleting":
+                now[0] += 2.0
+
+        with (
+            patch.object(verification.time, "monotonic", side_effect=lambda: now[0]),
+            patch.object(self.runner, "_verified_simulator_inventory", return_value=inventory),
+            patch.object(self.runner, "_write_ui_simulator_ownership", side_effect=write_with_delay),
+            patch.object(self.runner, "_run_simulator_command") as command,
+        ):
+            with self.assertRaisesRegex(verification.GateFailure, "bounded simulator operation"):
+                self.runner._cleanup_disposable_ui_simulator(
+                    self.log, deadline_monotonic=deadline
+                )
+
+        command.assert_not_called()
+        ownership = json.loads(self.runner.ui_simulator_owner_path.read_text(encoding="utf-8"))
+        self.assertEqual(ownership["state"], "booted")
+        self.assertNotIn("deleteStartedAt", ownership)
+
+    def test_cleanup_restores_state_if_deadline_expires_before_delete_invocation(self):
+        self._provision()
+        now = [1000.0]
+        deadline = 1541.0
+        inventory = {"devices": {RUNTIME: [dict(self.simulator_state["device"]) ]}}
+        original_write = self.runner._write_ui_simulator_ownership
+
+        def write_past_deadline(record):
+            original_write(record)
+            if record.get("state") == "deleting":
+                now[0] = deadline
+
+        with (
+            patch.object(verification.time, "monotonic", side_effect=lambda: now[0]),
+            patch.object(self.runner, "_verified_simulator_inventory", return_value=inventory),
+            patch.object(self.runner, "_write_ui_simulator_ownership", side_effect=write_past_deadline),
+            patch.object(self.runner, "_run_simulator_command") as command,
+        ):
+            with self.assertRaisesRegex(verification.GateFailure, "deadline was reached"):
+                self.runner._cleanup_disposable_ui_simulator(
+                    self.log, deadline_monotonic=deadline
+                )
+
+        command.assert_not_called()
+        ownership = json.loads(self.runner.ui_simulator_owner_path.read_text(encoding="utf-8"))
+        self.assertEqual(ownership["state"], "booted")
+        self.assertNotIn("deleteStartedAt", ownership)
+
     def test_create_failure_recovers_and_cleans_device_without_passing_provision(self):
         self.simulator_state["createMode"] = "reported_failure"
 
@@ -498,6 +640,73 @@ class DisposableSimulatorLifecycleTests(unittest.TestCase):
 
         self.assertIsNone(self.simulator_state["device"])
         self.assertTrue(any(call[:1] == ["delete"] for call in self.simulator_state["calls"]))
+
+    def _prepare_creating_cleanup_record(self):
+        self._provision()
+        record = json.loads(self.runner.ui_simulator_owner_path.read_text(encoding="utf-8"))
+        record["state"] = "creating"
+        record["deviceIdentifier"] = None
+        record["device"]["identifier"] = None
+        self.runner._write_ui_simulator_ownership(record)
+
+    def test_cleanup_creating_state_completes_at_exact_720_second_entry_budget(self):
+        self._prepare_creating_cleanup_record()
+        now = [1000.0]
+        deadline = 1000.0 + 12 * 60
+        calls = []
+
+        def command(arguments, log, timeout=180):
+            now[0] += 1.0
+            calls.append((arguments, timeout))
+            if arguments[:3] == ["list", "devices", "--json"]:
+                devices = [] if self.simulator_state["device"] is None else [dict(self.simulator_state["device"])]
+                return json.dumps({"devices": {RUNTIME: devices}})
+            if arguments[:1] == ["delete"]:
+                self.simulator_state["device"] = None
+                return ""
+            self.fail(f"unexpected simulator command: {arguments}")
+
+        with (
+            patch.object(verification.time, "monotonic", side_effect=lambda: now[0]),
+            patch.object(self.runner, "_run_simulator_command", side_effect=command),
+        ):
+            self.runner._cleanup_disposable_ui_simulator(self.log, deadline_monotonic=deadline)
+
+        self.assertEqual([call[0][0] for call in calls], ["list", "list", "delete", "list"])
+        self.assertEqual(calls[0][1], 180.0)
+        self.assertEqual(calls[2][1], 300.0)
+        ownership = json.loads(self.runner.ui_simulator_owner_path.read_text(encoding="utf-8"))
+        self.assertEqual(ownership["state"], "deleted")
+        self.assertEqual(ownership["deviceIdentifier"], DISPOSABLE_IDENTIFIER)
+        self.assertIsNone(self.simulator_state["device"])
+
+    def test_cleanup_creating_state_refuses_delete_if_slow_recovery_consumes_tail(self):
+        self._prepare_creating_cleanup_record()
+        now = [1000.0]
+        deadline = 1000.0 + 12 * 60
+        calls = []
+
+        def command(arguments, log, timeout=180):
+            now[0] += timeout
+            calls.append((arguments, timeout))
+            if arguments[:3] == ["list", "devices", "--json"]:
+                devices = [] if self.simulator_state["device"] is None else [dict(self.simulator_state["device"])]
+                return json.dumps({"devices": {RUNTIME: devices}})
+            self.fail(f"unexpected simulator command: {arguments}")
+
+        with (
+            patch.object(verification.time, "monotonic", side_effect=lambda: now[0]),
+            patch.object(self.runner, "_run_simulator_command", side_effect=command),
+        ):
+            with self.assertRaisesRegex(verification.GateFailure, "Insufficient time remains"):
+                self.runner._cleanup_disposable_ui_simulator(self.log, deadline_monotonic=deadline)
+
+        self.assertEqual([call[0][0] for call in calls], ["list"])
+        self.assertEqual(calls[0][1], 180.0)
+        ownership = json.loads(self.runner.ui_simulator_owner_path.read_text(encoding="utf-8"))
+        self.assertEqual(ownership["state"], "created")
+        self.assertEqual(ownership["deviceIdentifier"], DISPOSABLE_IDENTIFIER)
+        self.assertIsNotNone(self.simulator_state["device"])
 
     def test_cleanup_refuses_a_missing_owner_record_after_creation_started(self):
         self.runner.manifest["uiSimulatorOwnership"] = None

@@ -3387,6 +3387,47 @@ class CICatalogVerificationStageTests(unittest.TestCase):
                 runner._cleanup_disposable_simulator_with_deadline(Path("cleanup.log"))
         cleanup.assert_not_called()
 
+    def test_cleanup_deadline_is_passed_to_the_dedicated_cleanup_path(self):
+        runner = ci_verification.CICatalogVerificationRunner.__new__(
+            ci_verification.CICatalogVerificationRunner
+        )
+        with (
+            patch.dict(os.environ, {"PIKADEX_SIMULATOR_CLEANUP_DEADLINE_MONOTONIC": "1720"}),
+            patch.object(ci_verification.time, "monotonic", return_value=1000),
+            patch.object(runner, "_cleanup_disposable_ui_simulator") as cleanup,
+        ):
+            runner._cleanup_disposable_simulator_with_deadline(Path("cleanup.log"))
+        cleanup.assert_called_once_with(
+            Path("cleanup.log"), deadline_monotonic=1720.0
+        )
+
+    def test_late_cleanup_return_is_failed_without_simulator_commands(self):
+        runner = ci_verification.CICatalogVerificationRunner.__new__(
+            ci_verification.CICatalogVerificationRunner
+        )
+        clock = iter((1000.0, 1721.0))
+        with (
+            patch.dict(os.environ, {"PIKADEX_SIMULATOR_CLEANUP_DEADLINE_MONOTONIC": "1720"}),
+            patch.object(ci_verification.time, "monotonic", side_effect=lambda: next(clock)),
+            patch.object(runner, "_cleanup_disposable_ui_simulator") as cleanup,
+        ):
+            with self.assertRaisesRegex(release_verification.GateFailure, "completed after"):
+                runner._cleanup_disposable_simulator_with_deadline(Path("cleanup.log"))
+        cleanup.assert_called_once_with(Path("cleanup.log"), deadline_monotonic=1720.0)
+
+    def test_insufficient_cleanup_window_starts_no_simulator_commands(self):
+        runner = ci_verification.CICatalogVerificationRunner.__new__(
+            ci_verification.CICatalogVerificationRunner
+        )
+        with (
+            patch.dict(os.environ, {"PIKADEX_SIMULATOR_CLEANUP_DEADLINE_MONOTONIC": "1719"}),
+            patch.object(ci_verification.time, "monotonic", return_value=1000),
+            patch.object(runner, "_cleanup_disposable_ui_simulator") as cleanup,
+        ):
+            with self.assertRaises(release_verification.GateFailure):
+                runner._cleanup_disposable_simulator_with_deadline(Path("cleanup.log"))
+        cleanup.assert_not_called()
+
     def test_cleanup_stage_is_noop_only_when_run_does_not_require_disposable_simulator(self):
         runner = ci_verification.CICatalogVerificationRunner.__new__(
             ci_verification.CICatalogVerificationRunner

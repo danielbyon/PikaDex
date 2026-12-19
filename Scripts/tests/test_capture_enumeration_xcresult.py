@@ -586,13 +586,25 @@ class EnumerationResultSelectionTests(unittest.TestCase):
                     "job_id": "99", "started_at": "2026-12-18T00:00:00Z"}
         job = {"id": 99, "name": "macos", "run_id": 42, "run_attempt": 1,
                "head_sha": "a" * 40, "started_at": identity["started_at"]}
+        context = {"schemaVersion": 1, "repository": "danielbyon/PikaDex", "runId": "42",
+                   "runAttempt": "1", "jobId": "99", "jobName": "macos",
+                   "jobHeadSha": "a" * 40, "eventSha": "a" * 40,
+                   "workflowSha": "b" * 40, "workflowName": "CI",
+                   "startedAt": identity["started_at"]}
         env = {"GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": "a" * 40,
+               "GITHUB_REPOSITORY": "danielbyon/PikaDex", "GITHUB_WORKFLOW_SHA": "b" * 40,
+               "GITHUB_WORKFLOW": "CI", "GITHUB_EVENT_NAME": "push",
                "PIKADEX_JOB_ID": "99", "PIKADEX_JOB_HEAD_SHA": "a" * 40,
                "PIKADEX_JOB_STARTED_AT": identity["started_at"],
+               "PIKADEX_JOB_CONTEXT_JSON": json.dumps(context),
                "PIKADEX_APP_STEP_DEADLINE_MONOTONIC": str(
                    time.monotonic() + workload_deadline.WORKLOAD_SECONDS - workload_deadline.GUARD_SECONDS
                ),
                "PIKADEX_RELEASE_BUILD_ROOT": str(self.build_root), "RUNNER_TEMP": str(self.root)}
+        with patch.dict(os.environ, env, clear=True):
+            os.environ.pop("PIKADEX_JOB_CONTEXT_JSON")
+            with self.assertRaisesRegex(ValueError, "job context is missing"):
+                workload_deadline.job_context_from_environment()
         for canonical_status, observer_status, expected in ((0, 0, 0), (2, 0, 2), (65, 0, 65), (0, 7, 0)):
             with self.subTest(canonical_status=canonical_status, observer_status=observer_status), \
                     patch.dict(os.environ, env, clear=False), \

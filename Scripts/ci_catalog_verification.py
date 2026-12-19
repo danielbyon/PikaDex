@@ -1634,7 +1634,14 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                 2,
                 "simulator_cleanup_not_admitted",
             )
-        self._cleanup_disposable_ui_simulator(log)
+        self._cleanup_disposable_ui_simulator(
+            log, deadline_monotonic=deadline
+        )
+        if time.monotonic() >= deadline:
+            raise release.GateFailure(
+                "Simulator cleanup completed after its deadline", 2,
+                "simulator_cleanup_not_admitted",
+            )
 
     def _validate_simulator_cleanup_receipt(self, log: Path) -> None:
         """Validate the run-bound ownership record without touching CoreSimulator."""
