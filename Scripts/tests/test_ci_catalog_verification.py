@@ -231,17 +231,30 @@ class CICatalogVerificationStageTests(unittest.TestCase):
     def test_app_guard_exports_monotonic_timeout_cutoff(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
             output_path = Path(temporary_directory) / "github-output.txt"
+            context = {
+                "schemaVersion": 1, "repository": "danielbyon/PikaDex", "runId": "42",
+                "runAttempt": "1", "jobId": "99", "jobName": "macos",
+                "jobHeadSha": "b" * 40, "eventSha": "b" * 40,
+                "workflowSha": "c" * 40, "workflowName": "PikaDex CI",
+                "startedAt": "2026-12-17T00:00:00Z",
+            }
             environment = {
                 "GITHUB_RUN_ID": "42",
                 "GITHUB_RUN_ATTEMPT": "1",
-                "PIKADEX_JOB_HEAD_SHA": "a" * 40,
+                "GITHUB_REPOSITORY": "danielbyon/PikaDex",
+                "GITHUB_SHA": "b" * 40,
+                "GITHUB_WORKFLOW_SHA": "c" * 40,
+                "GITHUB_WORKFLOW": "PikaDex CI",
+                "GITHUB_EVENT_NAME": "push",
+                "PIKADEX_JOB_CONTEXT_JSON": json.dumps(context),
+                "PIKADEX_JOB_HEAD_SHA": "b" * 40,
                 "PIKADEX_JOB_ID": "99",
                 "PIKADEX_JOB_STARTED_AT": "2026-12-17T00:00:00Z",
                 "GITHUB_OUTPUT": str(output_path),
             }
             with patch.dict(os.environ, environment), \
                     patch.object(sys, "argv", ["workload_deadline.py", "--emit-step-deadline"]), \
-                    patch.object(workload_deadline, "fetch_jobs", return_value=[]), \
+                    patch.object(workload_deadline.urllib.request, "urlopen", side_effect=AssertionError("later guard must not call Jobs API")), \
                     patch.object(workload_deadline, "remaining_minutes", return_value=2), \
                     patch.object(workload_deadline.time, "monotonic", return_value=100.0):
                 self.assertEqual(workload_deadline.main(), 0)
@@ -250,6 +263,48 @@ class CICatalogVerificationStageTests(unittest.TestCase):
                 output_path.read_text(encoding="utf-8").splitlines(),
                 ["minutes=2", "step_deadline_monotonic=220.000000000"],
             )
+
+    def test_job_context_binds_pr_head_event_and_workflow_shas(self):
+        context = {
+            "schemaVersion": 1, "repository": "danielbyon/PikaDex", "runId": "42",
+            "runAttempt": "2", "jobId": "99", "jobName": "macos",
+            "jobHeadSha": "a" * 40, "eventSha": "b" * 40,
+            "workflowSha": "c" * 40, "workflowName": "PikaDex CI",
+            "startedAt": "2026-12-17T00:00:00Z",
+        }
+        env = {
+            "GITHUB_REPOSITORY": "danielbyon/PikaDex", "GITHUB_RUN_ID": "42",
+            "GITHUB_RUN_ATTEMPT": "2", "GITHUB_SHA": "b" * 40,
+            "GITHUB_WORKFLOW_SHA": "c" * 40, "GITHUB_WORKFLOW": "PikaDex CI",
+            "GITHUB_EVENT_NAME": "pull_request", "PIKADEX_JOB_ID": "99",
+            "PIKADEX_JOB_HEAD_SHA": "a" * 40, "PIKADEX_JOB_STARTED_AT": context["startedAt"],
+        }
+        payload = {"pull_request": {"head": {"sha": "a" * 40}}}
+        identity, job = workload_deadline.job_context_identity(context, env, payload)
+        self.assertEqual(identity["head_sha"], "a" * 40)
+        self.assertEqual(job["started_at"], context["startedAt"])
+        for bad_context, bad_payload in (
+            ({**context, "runAttempt": "1"}, payload),
+            ({**context, "jobId": "100"}, payload),
+            ({**context, "jobName": "other"}, payload),
+            ({**context, "repository": "someone/else"}, payload),
+            ({**context, "eventSha": "d" * 40}, payload),
+            ({**context, "workflowSha": "d" * 40}, payload),
+            ({**context, "workflowName": "Other workflow"}, payload),
+            ({**context, "jobHeadSha": "not-a-sha"}, payload),
+            ({key: value for key, value in context.items() if key != "startedAt"}, payload),
+            (context, {"pull_request": {"head": {"sha": "d" * 40}}}),
+        ):
+            with self.subTest(context=bad_context), self.assertRaises(ValueError):
+                workload_deadline.job_context_identity(bad_context, env, bad_payload)
+
+    def test_missing_or_malformed_job_context_fails_closed(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(ValueError, "context is missing"):
+                workload_deadline.job_context_from_environment()
+        with patch.dict(os.environ, {"PIKADEX_JOB_CONTEXT_JSON": "{"}, clear=True):
+            with self.assertRaises(json.JSONDecodeError):
+                workload_deadline.job_context_from_environment()
 
     def test_supervisor_deadline_fails_closed_at_8850_seconds_after_dispatch_delay(self):
         from datetime import datetime, timezone
@@ -995,6 +1050,8 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertIn("timeout-minutes: 1", initial)
         self.assertIn('("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")', initial)
         self.assertIn('workflow_sha = os.environ["GITHUB_SHA"]', initial)
+        self.assertIn('workflow_definition_sha = os.environ.get("GITHUB_WORKFLOW_SHA")', initial)
+        self.assertIn('output.write(f"job_context=', initial)
         self.assertIn('expected_head = event["pull_request"]["head"]["sha"]', initial)
         self.assertIn('job.get("head_sha") != expected_head', initial)
         self.assertIn('output.write(f"workflow_sha={workflow_sha}\\n")', initial)
@@ -1011,6 +1068,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             if name.startswith("Guard ") and "Scripts/workload_deadline.py" in block:
                 self.assertIn("PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}", block)
                 self.assertIn("PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}", block)
+                self.assertIn("PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}", block)
         self.assertIn("--max-minutes 10", blocks["Guard catalog cache restore"])
         self.assertIn("--max-minutes 10", blocks["Guard catalog cache save"])
         self.assertIn("--max-minutes 1 --reserve-minutes 5", blocks["Guard hosted simulator diagnostics"])

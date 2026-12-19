@@ -33,6 +33,11 @@ jobs:
           import datetime, json, math, os, urllib.request
           run, attempt = (os.environ[k] for k in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
           workflow_sha = os.environ["GITHUB_SHA"]
+          workflow_definition_sha = os.environ.get("GITHUB_WORKFLOW_SHA")
+          repository = os.environ.get("GITHUB_REPOSITORY")
+          workflow_name = os.environ.get("GITHUB_WORKFLOW")
+          if repository != "danielbyon/PikaDex" or not workflow_definition_sha or not workflow_name:
+              raise SystemExit("workflow identity is missing or unexpected")
           expected_head = workflow_sha
           if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
               event_path = os.environ.get("GITHUB_EVENT_PATH")
@@ -57,7 +62,8 @@ jobs:
               raise SystemExit("ambiguous or incomplete macos job identity")
           job = jobs[0]
           if (str(job.get("run_id")) != run or str(job.get("run_attempt")) != attempt
-                  or job.get("head_sha") != expected_head or not job.get("id")):
+                  or job.get("head_sha") != expected_head or not job.get("id")
+                  or job.get("name") != "macos" or job.get("workflow_name") != workflow_name):
               raise SystemExit("macos job identity mismatch")
           started_at = job.get("started_at")
           if not isinstance(started_at, str) or not started_at:
@@ -82,6 +88,14 @@ jobs:
               output.write(f"head_sha={expected_head}\n")
               output.write(f"workflow_sha={workflow_sha}\n")
               output.write(f"minutes={remaining}\n")
+              context = {
+                  "schemaVersion": 1, "repository": repository, "runId": run,
+                  "runAttempt": attempt, "jobId": str(job["id"]), "jobName": job["name"],
+                  "jobHeadSha": expected_head, "eventSha": workflow_sha,
+                  "workflowSha": workflow_definition_sha, "workflowName": workflow_name,
+                  "startedAt": started_at,
+              }
+              output.write(f"job_context={json.dumps(context, separators=(',', ':'))}\n")
           PY
 
       - name: Check out source
@@ -98,6 +112,7 @@ jobs:
         if: always() && steps.checkout_source.outcome == 'success'
         env:
           PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
           PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
           PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
         shell: bash
@@ -165,6 +180,7 @@ jobs:
         if: always() && steps.verifier_root.outcome == 'success'
         env:
           PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
           PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
           PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
         shell: bash
@@ -188,6 +204,7 @@ jobs:
         if: always() && steps.verify_xcode.outcome == 'success'
         env:
           PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
           PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
           PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
         shell: bash
@@ -205,6 +222,7 @@ jobs:
         if: always() && steps.python_tests.outcome == 'success'
         env:
           PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
           PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
           PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
         shell: bash
@@ -231,6 +249,7 @@ jobs:
           env.PIKADEX_CACHE_FORCED != 'true'
         env:
           PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
           PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
           PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
         shell: bash
@@ -259,6 +278,7 @@ jobs:
         if: always() && steps.cache_fingerprint.outcome == 'success'
         env:
           PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
           PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
           PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
         shell: bash
@@ -290,6 +310,7 @@ jobs:
           env.PIKADEX_CACHE_FORCED != 'true'
         env:
           PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
           PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
           PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
         shell: bash
@@ -324,6 +345,7 @@ jobs:
           steps.catalog_stage.outcome == 'success'
         env:
           PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
           PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
           PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
         shell: bash
@@ -358,6 +380,7 @@ jobs:
         if: always() && steps.checkout_source.outcome == 'success'
         env:
           PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
           PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
           PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
         shell: bash
@@ -371,6 +394,7 @@ jobs:
           PIKADEX_RELEASE_BUILD_ROOT: ${{ runner.temp }}/PikaDex-A2
           PIKADEX_SIMULATOR_DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.0
           PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
           PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
           PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
           PIKADEX_APP_STEP_DEADLINE_MONOTONIC: ${{ steps.guard_app.outputs.step_deadline_monotonic }}
@@ -385,6 +409,7 @@ jobs:
         if: always() && steps.checkout_source.outcome == 'success'
         env:
           PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
           PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
           PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
         shell: bash
@@ -445,6 +470,7 @@ jobs:
         if: always() && steps.checkout_source.outcome == 'success'
         env:
           PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
           PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
           PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
         shell: bash
@@ -465,6 +491,7 @@ jobs:
         if: always() && steps.checkout_source.outcome == 'success'
         env:
           PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
           PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
           PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
         shell: bash
@@ -498,6 +525,7 @@ jobs:
         if: always() && steps.checkout_source.outcome == 'success'
         env:
           PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
           PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
           PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
         shell: bash
@@ -518,6 +546,7 @@ jobs:
         if: always() && steps.checkout_source.outcome == 'success'
         env:
           PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
           PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
           PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
         shell: bash

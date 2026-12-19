@@ -23,6 +23,7 @@ CLOCK_SKEW_SECONDS = 15
 # plus a 15-second timestamp/dispatch margin before starting each workload.
 GUARD_SECONDS = 75
 API = "https://api.github.com/repos/danielbyon/PikaDex/actions/runs/{run}/attempts/{attempt}/jobs?per_page=100"
+JOB_CONTEXT_ENV = "PIKADEX_JOB_CONTEXT_JSON"
 GROUP_DRAIN_SECONDS = 1.0
 GROUP_KILL_WAIT_SECONDS = 2.0
 PROCESS_GROUP_LOOKUP_TIMEOUT_SECONDS = 5.0
@@ -137,6 +138,67 @@ def parse_start(job: dict, identity: dict) -> datetime:
     if expected_start is not None and expected_start != job.get("started_at"):
         raise ValueError("job start timestamp changed")
     return started.astimezone(timezone.utc)
+
+
+def job_context_identity(context: dict, environment: dict, event_payload: dict | None) -> tuple[dict, dict]:
+    """Validate the initial Jobs API receipt against this exact workflow attempt."""
+    required = {
+        "schemaVersion", "repository", "runId", "runAttempt", "jobId", "jobName",
+        "jobHeadSha", "eventSha", "workflowSha", "workflowName", "startedAt",
+    }
+    if not isinstance(context, dict) or set(context) != required or context.get("schemaVersion") != 1:
+        raise ValueError("job context is incomplete or malformed")
+    repo = environment.get("GITHUB_REPOSITORY")
+    run_id = environment.get("GITHUB_RUN_ID")
+    attempt = environment.get("GITHUB_RUN_ATTEMPT")
+    event_sha = environment.get("GITHUB_SHA")
+    workflow_sha = environment.get("GITHUB_WORKFLOW_SHA")
+    workflow_name = environment.get("GITHUB_WORKFLOW")
+    if (not repo or context["repository"] != repo or context["repository"] != "danielbyon/PikaDex"
+            or not run_id or context["runId"] != run_id
+            or not attempt or context["runAttempt"] != attempt
+            or not event_sha or context["eventSha"] != event_sha
+            or not workflow_sha or context["workflowSha"] != workflow_sha
+            or not workflow_name or context["workflowName"] != workflow_name
+            or context["jobName"] != "macos"):
+        raise ValueError("job context does not match this workflow event")
+    if not isinstance(context["jobId"], str) or not context["jobId"].isdigit():
+        raise ValueError("job context id is malformed")
+    for field in ("jobHeadSha", "eventSha", "workflowSha"):
+        value = context[field]
+        if not isinstance(value, str) or len(value) != 40 or any(c not in "0123456789abcdef" for c in value):
+            raise ValueError(f"job context {field} is malformed")
+    event_name = environment.get("GITHUB_EVENT_NAME")
+    expected_head = expected_job_head_sha(event_name, event_sha, event_payload)
+    if context["jobHeadSha"] != expected_head:
+        raise ValueError("job context head SHA does not match the event")
+    job = {"id": context["jobId"], "name": context["jobName"], "run_id": run_id,
+           "run_attempt": attempt, "head_sha": context["jobHeadSha"],
+           "started_at": context["startedAt"]}
+    identity = {"run_id": run_id, "run_attempt": attempt, "head_sha": context["jobHeadSha"],
+                "job_id": context["jobId"], "started_at": context["startedAt"]}
+    parse_start(job, identity)
+    for env_name, value in (("PIKADEX_JOB_ID", context["jobId"]),
+                            ("PIKADEX_JOB_HEAD_SHA", context["jobHeadSha"]),
+                            ("PIKADEX_JOB_STARTED_AT", context["startedAt"])):
+        if environment.get(env_name) != value:
+            raise ValueError(f"job context disagrees with {env_name}")
+    return identity, job
+
+
+def job_context_from_environment() -> tuple[dict, dict]:
+    raw = os.environ.get(JOB_CONTEXT_ENV)
+    if not raw:
+        raise ValueError("validated job context is missing")
+    context = json.loads(raw)
+    event_payload = None
+    if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+        event_path = os.environ.get("GITHUB_EVENT_PATH")
+        if not event_path:
+            raise ValueError("pull request event payload is missing")
+        with open(event_path, encoding="utf-8") as event_file:
+            event_payload = json.load(event_file)
+    return job_context_identity(context, os.environ, event_payload)
 
 
 def positive_minutes(remaining: float, error: str) -> int:
@@ -722,14 +784,7 @@ def supervise_processes(
 
 
 def run_app_supervisor() -> int:
-    identity = {
-        "run_id": os.environ["GITHUB_RUN_ID"],
-        "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
-        "head_sha": os.environ["PIKADEX_JOB_HEAD_SHA"],
-        "job_id": os.environ["PIKADEX_JOB_ID"],
-        "started_at": os.environ["PIKADEX_JOB_STARTED_AT"],
-    }
-    job = bound_job(fetch_jobs(identity), identity)
+    identity, job = job_context_from_environment()
     now_wall = datetime.now(timezone.utc)
     deadline = supervisor_workload_deadline(
         job["started_at"],
@@ -859,18 +914,15 @@ def main() -> int:
             raise ValueError("minimum-minutes is only valid for workload guards")
         if mode.reserve_minutes < 0 or (mode.reserve_minutes and not mode.evidence):
             raise ValueError("reserve-minutes is only valid for evidence guards")
-        identity = {"run_id": os.environ["GITHUB_RUN_ID"], "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"], "head_sha": os.environ["PIKADEX_JOB_HEAD_SHA"]}
-        identity["job_id"] = os.environ["PIKADEX_JOB_ID"]
-        identity["started_at"] = os.environ["PIKADEX_JOB_STARTED_AT"]
-        jobs = fetch_jobs(identity)
+        identity, job = job_context_from_environment()
         now = datetime.now(timezone.utc)
         if mode.evidence:
-            minutes = remaining_evidence_minutes(jobs, identity, now, mode.reserve_minutes)
+            minutes = remaining_evidence_minutes([job], identity, now, mode.reserve_minutes)
             if mode.max_minutes is not None:
                 minutes = min(minutes, mode.max_minutes)
         else:
             minutes = workload_guard_minutes(
-                jobs, identity, now,
+                [job], identity, now,
                 minimum_minutes=mode.minimum_minutes,
                 maximum_minutes=mode.max_minutes,
             )
