@@ -452,15 +452,22 @@ class CICatalogVerificationStageTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix="pikadex-verifier-status-pipe-") as directory:
             pid_file = Path(directory) / "descendant.pid"
+            ready_file = Path(directory) / "descendant.ready"
             descendant = (
-                "import os,signal,time; "
-                f"open({str(pid_file)!r}, 'w').write(str(os.getpid())); "
-                "signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"
+                "import os,signal,time\n"
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                f"open({str(pid_file)!r}, 'w').write(str(os.getpid()))\n"
+                f"open({str(ready_file)!r}, 'w').write('ready')\n"
+                "time.sleep(30)\n"
             )
             verifier = (
-                "import subprocess,sys; "
-                f"subprocess.Popen([sys.executable, '-c', {descendant!r}]); "
-                "raise SystemExit(7)"
+                "import pathlib,subprocess,sys,time\n"
+                f"subprocess.Popen([sys.executable, '-c', {descendant!r}])\n"
+                f"ready=pathlib.Path({str(ready_file)!r})\n"
+                "deadline=time.monotonic()+2\n"
+                "while not ready.exists() and time.monotonic()<deadline:\n time.sleep(0.01)\n"
+                "if not ready.exists(): raise SystemExit(71)\n"
+                "raise SystemExit(7)\n"
             )
             result = workload_deadline.supervise_processes(
                 [sys.executable, "-c", verifier],
@@ -492,15 +499,22 @@ class CICatalogVerificationStageTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix="pikadex-success-verifier-status-") as directory:
             pid_file = Path(directory) / "descendant.pid"
+            ready_file = Path(directory) / "descendant.ready"
             descendant = (
-                "import os,signal,time; "
-                f"open({str(pid_file)!r}, 'w').write(str(os.getpid())); "
-                "signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"
+                "import os,signal,time\n"
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                f"open({str(pid_file)!r}, 'w').write(str(os.getpid()))\n"
+                f"open({str(ready_file)!r}, 'w').write('ready')\n"
+                "time.sleep(30)\n"
             )
             verifier = (
-                "import subprocess,sys; "
-                f"subprocess.Popen([sys.executable, '-c', {descendant!r}]); "
-                "raise SystemExit(0)"
+                "import pathlib,subprocess,sys,time\n"
+                f"subprocess.Popen([sys.executable, '-c', {descendant!r}])\n"
+                f"ready=pathlib.Path({str(ready_file)!r})\n"
+                "deadline=time.monotonic()+2\n"
+                "while not ready.exists() and time.monotonic()<deadline:\n time.sleep(0.01)\n"
+                "if not ready.exists(): raise SystemExit(71)\n"
+                "raise SystemExit(0)\n"
             )
             result = workload_deadline.supervise_processes(
                 [sys.executable, "-c", verifier],
@@ -3399,13 +3413,32 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         runner = ci_verification.CICatalogVerificationRunner.__new__(
             ci_verification.CICatalogVerificationRunner
         )
+        identifier = "B3DFF729-23BC-4A48-91D4-6DF11BDA04F4"
+        owner_token = "6B2B860B-BA8C-47A9-BD4A-A6A933DA0DE1"
+        current_workflow = {
+            "runId": "123456789", "runAttempt": "3",
+            "workflowRef": "danielbyon/PikaDex/.github/workflows/ci.yml@refs/heads/test",
+            "workflowSha": "a" * 40,
+        }
         runner._requires_disposable_ui_simulator = lambda: True
-        runner._workflow_identity = lambda: {"runId": "current", "runAttempt": "2"}
-        runner.ui_simulator_info = {"identifier": "owned-uuid"}
+        runner._workflow_identity = lambda: current_workflow
+        runner.root = Path("/private/tmp/current-verification")
+        runner.ui_simulator_info = {"identifier": identifier}
+        runner.ui_simulator_destination = f"platform=iOS Simulator,id={identifier}"
+        runner.ui_simulator_owner_token = owner_token
+        runner.simulator_info = {"identifier": "0D5A8C7B-8E0D-4DC5-B2B3-82D5A29A56DD"}
         runner._read_ui_simulator_ownership = Mock(return_value={
             "state": "deleted",
-            "deviceIdentifier": "owned-uuid",
-            "workflowIdentity": {"runId": "stale", "runAttempt": "1"},
+            "schemaVersion": 2,
+            "verificationRoot": str(runner.root),
+            "task": ci_verification.VERIFICATION_PURPOSE,
+            "ownerToken": owner_token,
+            "deviceIdentifier": identifier,
+            "device": {"identifier": identifier},
+            "templateSimulator": {"identifier": "2D3D4533-680A-4F59-B0EC-CE32839AFC07"},
+            "workflowIdentity": {
+                **current_workflow, "runId": "987654321", "runAttempt": "1",
+            },
         })
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(
@@ -3414,8 +3447,277 @@ class CICatalogVerificationStageTests(unittest.TestCase):
                 runner._validate_simulator_cleanup_receipt(Path(directory) / "receipt.log")
             self.assertFalse((Path(directory) / "receipt.log").exists())
 
+    def test_same_run_deleted_cleanup_receipt_recovers_missing_stage_identifier(self):
+        self._initialize_with_stage_state()
+        identifier = "B3DFF729-23BC-4A48-91D4-6DF11BDA04F4"
+        owner_token = "6B2B860B-BA8C-47A9-BD4A-A6A933DA0DE1"
+        self.runner.ui_simulator_info = {}
+        self.runner.ui_simulator_destination = ""
+        self.runner.ui_simulator_owner_token = owner_token
+        self.runner.simulator_info = {"identifier": "0D5A8C7B-8E0D-4DC5-B2B3-82D5A29A56DD"}
+        record = {
+            "schemaVersion": 2,
+            "verificationRoot": str(self.runner.root),
+            "ownerToken": owner_token,
+            "workflowIdentity": self.runner._workflow_identity(),
+            "task": ci_verification.VERIFICATION_PURPOSE,
+            "templateSimulator": {"identifier": "2D3D4533-680A-4F59-B0EC-CE32839AFC07"},
+            "device": {"identifier": identifier},
+            "deviceIdentifier": identifier,
+            "state": "deleted",
+        }
+        self.runner._write_ui_simulator_ownership(record)
+
+        self.runner._validate_simulator_cleanup_receipt(
+            self.runner.evidence / "logs" / "receipt.log"
+        )
+
+        self.assertIn("validated same-run deleted simulator ownership record", (
+            self.runner.evidence / "logs" / "receipt.log"
+        ).read_text(encoding="utf-8"))
+
+    def test_same_run_deleted_cleanup_receipt_rejects_conflicting_stage_identifier(self):
+        self._initialize_with_stage_state()
+        identifier = "B3DFF729-23BC-4A48-91D4-6DF11BDA04F4"
+        owner_token = "6B2B860B-BA8C-47A9-BD4A-A6A933DA0DE1"
+        self.runner.ui_simulator_info = {"identifier": "0D5A8C7B-8E0D-4DC5-B2B3-82D5A29A56DD"}
+        self.runner.ui_simulator_owner_token = owner_token
+        self.runner.simulator_info = {"identifier": "A617DAAF-69E0-4550-B5C7-39A8F07B62B4"}
+        self.runner._write_ui_simulator_ownership({
+            "schemaVersion": 2,
+            "verificationRoot": str(self.runner.root),
+            "ownerToken": owner_token,
+            "workflowIdentity": self.runner._workflow_identity(),
+            "task": ci_verification.VERIFICATION_PURPOSE,
+            "templateSimulator": {"identifier": "2D3D4533-680A-4F59-B0EC-CE32839AFC07"},
+            "device": {"identifier": identifier},
+            "deviceIdentifier": identifier,
+            "state": "deleted",
+        })
+        receipt = self.runner.evidence / "logs" / "receipt.log"
+
+        with self.assertRaisesRegex(release_verification.GateFailure, "missing, mismatched, or incomplete"):
+            self.runner._validate_simulator_cleanup_receipt(receipt)
+
+        self.assertFalse(receipt.exists())
+
+    def test_same_run_deleted_cleanup_receipt_rejects_conflicting_owner_token(self):
+        self._initialize_with_stage_state()
+        identifier = "B3DFF729-23BC-4A48-91D4-6DF11BDA04F4"
+        owner_token = "6B2B860B-BA8C-47A9-BD4A-A6A933DA0DE1"
+        self.runner.ui_simulator_info = {}
+        self.runner.ui_simulator_destination = ""
+        self.runner.ui_simulator_owner_token = owner_token
+        self.runner.simulator_info = {"identifier": "0D5A8C7B-8E0D-4DC5-B2B3-82D5A29A56DD"}
+        self.runner._write_ui_simulator_ownership({
+            "schemaVersion": 2,
+            "verificationRoot": str(self.runner.root),
+            "ownerToken": owner_token,
+            "workflowIdentity": self.runner._workflow_identity(),
+            "task": ci_verification.VERIFICATION_PURPOSE,
+            "templateSimulator": {"identifier": "2D3D4533-680A-4F59-B0EC-CE32839AFC07"},
+            "device": {"identifier": identifier},
+            "deviceIdentifier": identifier,
+            "state": "deleted",
+        })
+        self.runner.ui_simulator_owner_token = "3A8F8C8B-1CE8-4A96-BFA7-535A379E8F91"
+        receipt = self.runner.evidence / "logs" / "receipt.log"
+
+        with self.assertRaisesRegex(release_verification.VerificationError, "does not match this verifier run"):
+            self.runner._validate_simulator_cleanup_receipt(receipt)
+
+        self.assertFalse(receipt.exists())
+
+    def test_same_run_deleted_cleanup_receipt_rejects_missing_current_owner_token(self):
+        self._initialize_with_stage_state()
+        identifier = "B3DFF729-23BC-4A48-91D4-6DF11BDA04F4"
+        owner_token = "6B2B860B-BA8C-47A9-BD4A-A6A933DA0DE1"
+        self.runner.ui_simulator_info = {}
+        self.runner.ui_simulator_destination = ""
+        self.runner.ui_simulator_owner_token = owner_token
+        self.runner.simulator_info = {"identifier": "0D5A8C7B-8E0D-4DC5-B2B3-82D5A29A56DD"}
+        self.runner._write_ui_simulator_ownership({
+            "schemaVersion": 2,
+            "verificationRoot": str(self.runner.root),
+            "ownerToken": owner_token,
+            "workflowIdentity": self.runner._workflow_identity(),
+            "task": ci_verification.VERIFICATION_PURPOSE,
+            "templateSimulator": {"identifier": "2D3D4533-680A-4F59-B0EC-CE32839AFC07"},
+            "device": {"identifier": identifier},
+            "deviceIdentifier": identifier,
+            "state": "deleted",
+        })
+        self.runner.ui_simulator_owner_token = None
+        receipt = self.runner.evidence / "logs" / "receipt.log"
+
+        with self.assertRaisesRegex(release_verification.VerificationError, "does not match this verifier run"):
+            self.runner._validate_simulator_cleanup_receipt(receipt)
+
+        self.assertFalse(receipt.exists())
+
+    def test_finalizer_records_never_provisioned_cleanup_as_not_required(self):
+        self._initialize_with_stage_state()
+        self.runner.manifest["uiSimulatorOwnership"] = None
+        self.runner.first_failure = {
+            "gate": "execute_Modules", "exitCode": 1,
+            "failureKind": "test_failure", "message": "failed before simulator provisioning",
+        }
+        self.runner._save_stage_state()
+        workflow_outcomes = {
+            f"PIKADEX_{step}_STEP_OUTCOME": "success"
+            for step in ("VERIFICATION_ROOT", "XCODE", "PYTHON_TEST", "PREPARE", "CATALOG")
+        }
+        workflow_outcomes.update({
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "skipped",
+        })
+        with (
+            patch.dict(os.environ, workflow_outcomes),
+            patch.object(self.runner, "_cleanup_disposable_ui_simulator") as cleanup,
+            patch.object(self.runner, "_run_simulator_command") as simulator_command,
+            patch.object(self.runner, "_record_cache_action_outcomes", return_value=None),
+            patch.object(self.runner, "_source_database_integrity", return_value=None),
+            patch.object(self.runner, "_evidence_completeness", return_value=None),
+            patch.object(self.runner, "_release_failure_reserve", return_value=None),
+        ):
+            result = self.runner._finalize()
+
+        cleanup.assert_not_called()
+        simulator_command.assert_not_called()
+        self.assertEqual(result, 1)
+        self.assertEqual(self.runner.first_failure["gate"], "execute_Modules")
+        self.assertEqual(self.runner.first_failure["failureKind"], "test_failure")
+        self.assertEqual(self.runner.gates["disposable_simulator_provision"]["status"], "not_run")
+        self.assertEqual(self.runner.gates["disposable_simulator_cleanup"]["status"], "not_run")
+        self.assertEqual(self.runner.manifest["simulatorCleanupDisposition"]["status"], "not_required")
+        self.assertEqual(
+            self.runner.manifest["simulatorCleanupDisposition"]["workflowIdentity"],
+            self.runner._workflow_identity(),
+        )
+        self.assertEqual(self.runner.manifest["runState"], "failed")
+
+    def test_finalizer_does_not_infer_no_provision_from_missing_owner_evidence(self):
+        self._initialize_with_stage_state()
+        self.runner.first_failure = {
+            "gate": "execute_Modules", "exitCode": 1,
+            "failureKind": "test_failure", "message": "ambiguous provision evidence",
+        }
+        self.runner.gates["disposable_simulator_provision"] = {"status": "not_run"}
+        self.runner._save_stage_state()
+        workflow_outcomes = {
+            f"PIKADEX_{step}_STEP_OUTCOME": "success"
+            for step in ("VERIFICATION_ROOT", "XCODE", "PYTHON_TEST", "PREPARE", "CATALOG")
+        }
+        workflow_outcomes.update({
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "skipped",
+        })
+        with (
+            patch.dict(os.environ, workflow_outcomes),
+            patch.object(self.runner, "_cleanup_disposable_ui_simulator") as cleanup,
+            patch.object(self.runner, "_record_cache_action_outcomes", return_value=None),
+            patch.object(self.runner, "_source_database_integrity", return_value=None),
+            patch.object(self.runner, "_evidence_completeness", return_value=None),
+            patch.object(self.runner, "_release_failure_reserve", return_value=None),
+        ):
+            result = self.runner._finalize()
+
+        cleanup.assert_not_called()
+        self.assertEqual(result, 1)
+        self.assertEqual(self.runner.first_failure["gate"], "execute_Modules")
+        self.assertNotIn("simulatorCleanupDisposition", self.runner.manifest)
+        self.assertEqual(self.runner.gates["disposable_simulator_cleanup"]["status"], "failed")
+        self.assertEqual(self.runner.gates["disposable_simulator_cleanup"]["failureKind"], "simulator_cleanup_not_admitted")
+
+    def test_no_provision_disposition_rejects_conflicting_cleanup_workflow_outcome(self):
+        self._initialize_with_stage_state()
+        self.runner.first_failure = {
+            "gate": "execute_Modules", "exitCode": 1,
+            "failureKind": "test_failure", "message": "app execution failed before provisioning",
+        }
+        self.runner.manifest["workflowStepOutcomes"] = {
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "success",
+        }
+
+        self.assertFalse(self.runner._record_never_provisioned_cleanup())
+        self.assertNotIn("simulatorCleanupDisposition", self.runner.manifest)
+
+    def test_no_provision_disposition_rejects_inventory_content(self):
+        self._initialize_with_stage_state()
+        self.runner.first_failure = {
+            "gate": "execute_Modules", "exitCode": 1,
+            "failureKind": "test_failure", "message": "app execution failed before provisioning",
+        }
+        self.runner.manifest["workflowStepOutcomes"] = {
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "skipped",
+        }
+        inventory = self.runner.evidence / "inventory"
+        inventory.mkdir(exist_ok=True)
+        (inventory / "unrelated.json").write_text("unclassified evidence\n", encoding="utf-8")
+
+        self.assertFalse(self.runner._record_never_provisioned_cleanup())
+        self.assertNotIn("simulatorCleanupDisposition", self.runner.manifest)
+
+    def test_no_provision_disposition_rejects_dangling_inventory_symlink(self):
+        self._initialize_with_stage_state()
+        self.runner.first_failure = {
+            "gate": "execute_Modules", "exitCode": 1,
+            "failureKind": "test_failure", "message": "app execution failed before provisioning",
+        }
+        self.runner.manifest["workflowStepOutcomes"] = {
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "skipped",
+        }
+        inventory = self.runner.evidence / "inventory"
+        inventory.symlink_to(self.runner.evidence / "missing-inventory", target_is_directory=True)
+
+        self.assertFalse(self.runner._record_never_provisioned_cleanup())
+        self.assertNotIn("simulatorCleanupDisposition", self.runner.manifest)
+
+    def test_no_provision_disposition_rejects_nonempty_ownership_pointer(self):
+        self._initialize_with_stage_state()
+        self.runner.first_failure = {
+            "gate": "execute_Modules", "exitCode": 1,
+            "failureKind": "test_failure", "message": "app execution failed before provisioning",
+        }
+        self.runner.manifest["workflowStepOutcomes"] = {
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "skipped",
+        }
+        self.runner.manifest["uiSimulatorOwnership"] = {
+            "state": "creating", "deviceIdentifier": None,
+        }
+
+        self.assertFalse(self.runner._record_never_provisioned_cleanup())
+        self.assertNotIn("simulatorCleanupDisposition", self.runner.manifest)
+
+    def test_no_provision_disposition_rejects_missing_persisted_gate_record(self):
+        self._initialize_with_stage_state()
+        self.runner.first_failure = {
+            "gate": "execute_Modules", "exitCode": 1,
+            "failureKind": "test_failure", "message": "app execution failed before provisioning",
+        }
+        self.runner.manifest["workflowStepOutcomes"] = {
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "skipped",
+        }
+        self.runner.manifest["gates"].pop("disposable_simulator_provision")
+
+        self.assertFalse(self.runner._record_never_provisioned_cleanup())
+        self.assertNotIn("simulatorCleanupDisposition", self.runner.manifest)
+
     def test_finalizer_fails_late_cleanup_without_retrying_simulator_commands(self):
         self._initialize_with_stage_state()
+        self.runner.gates["disposable_simulator_provision"].update({
+            "status": "passed", "exitCode": 0, "failureKind": None,
+        })
+        self.runner.manifest["uiSimulatorOwnership"] = {
+            "path": "inventory/ui-simulator-ownership.json",
+            "ownerToken": "owner-token", "state": "created",
+            "deviceIdentifier": "B3DFF729-23BC-4A48-91D4-6DF11BDA04F4",
+        }
         self.runner.first_failure = {
             "gate": "execute_Modules",
             "exitCode": 1,
