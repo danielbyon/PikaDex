@@ -1973,6 +1973,11 @@ class VerificationRunner:
             raise GateFailure("Simulator inventory does not contain a devices map", 2, "infrastructure_unavailable")
         return inventory
 
+    def _verified_simulator_inventory(self, log: Path) -> dict:
+        inventory = self._simulator_inventory(log)
+        self._simulator_inventory_identities(inventory)
+        return inventory
+
     @staticmethod
     def _devices_with_identifier(inventory: dict, identifier: str) -> list[tuple[str, dict]]:
         matches = []
@@ -2232,7 +2237,9 @@ class VerificationRunner:
                 "simulator_ownership_incomplete",
             )
         if state == "deleted":
-            remaining = self._devices_with_identifier(self._simulator_inventory(log), record["deviceIdentifier"])
+            remaining = self._devices_with_identifier(
+                self._verified_simulator_inventory(log), record["deviceIdentifier"]
+            )
             if remaining:
                 raise GateFailure(
                     "Ownership evidence marks the disposable simulator deleted, but it is still present",
@@ -2241,7 +2248,7 @@ class VerificationRunner:
                 )
             return
 
-        inventory = self._simulator_inventory(log)
+        inventory = self._verified_simulator_inventory(log)
         identifier = record["deviceIdentifier"]
         matches = self._devices_with_identifier(inventory, identifier)
         if not matches and state == "deleting":
@@ -2249,12 +2256,20 @@ class VerificationRunner:
             record["deletedAt"] = utc_now()
             self._write_ui_simulator_ownership(record)
             return
+        if state == "deleting":
+            raise GateFailure(
+                "Disposable simulator deletion was already started and the device remains; refusing to retry an ambiguous delete",
+                2,
+                "simulator_cleanup_ambiguous",
+            )
         self._verify_owned_simulator_identity(record, inventory, require_booted=False)
         record["state"] = "deleting"
         record["deleteStartedAt"] = utc_now()
         self._write_ui_simulator_ownership(record)
         self._run_simulator_command(["delete", identifier], log, timeout=300)
-        remaining = self._devices_with_identifier(self._simulator_inventory(log), identifier)
+        remaining = self._devices_with_identifier(
+            self._verified_simulator_inventory(log), identifier
+        )
         if remaining:
             raise GateFailure("Disposable simulator remains after deletion; retained ownership proof is preserved", 2, "simulator_cleanup")
         record["state"] = "deleted"

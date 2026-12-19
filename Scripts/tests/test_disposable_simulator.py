@@ -523,10 +523,11 @@ class DisposableSimulatorLifecycleTests(unittest.TestCase):
         self.simulator_state["duplicateIdentifier"] = True
 
         with patch.object(verification.subprocess, "run", side_effect=self._fake_simulator_command):
-            with self.assertRaisesRegex(verification.GateFailure, "resolved to 2 devices"):
+            with self.assertRaisesRegex(verification.GateFailure, "duplicate device identifiers"):
                 self.runner._cleanup_disposable_ui_simulator(self.log)
 
         self.assertFalse(any(call[:1] == ["delete"] for call in self.simulator_state["calls"]))
+        self.assertTrue(self.runner.ui_simulator_owner_path.exists())
 
     def test_cleanup_refuses_creation_intent_without_a_matching_new_device(self):
         self._provision()

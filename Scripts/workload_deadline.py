@@ -25,9 +25,43 @@ GUARD_SECONDS = 75
 API = "https://api.github.com/repos/danielbyon/PikaDex/actions/runs/{run}/attempts/{attempt}/jobs?per_page=100"
 GROUP_DRAIN_SECONDS = 1.0
 GROUP_KILL_WAIT_SECONDS = 2.0
+PROCESS_GROUP_LOOKUP_TIMEOUT_SECONDS = 5.0
+MAX_SUPERVISED_PROCESS_GROUPS = 2
+MAX_CLEANUP_PASSES = 2
+FINAL_CLEANUP_MEMBERSHIP_CHECKS = MAX_SUPERVISED_PROCESS_GROUPS
 
 
-def remaining_minutes(jobs: list[dict], identity: dict, now: datetime) -> int:
+def supervisor_cleanup_reserve_seconds(
+    terminate_grace_seconds: float = 5.0,
+) -> float:
+    """Bound both cleanup attempts, including their slowest identity checks."""
+    group_lookups = MAX_SUPERVISED_PROCESS_GROUPS * PROCESS_GROUP_LOOKUP_TIMEOUT_SECONDS
+    # A grace/kill polling condition can overrun its window by one full lookup
+    # pass. The finalizer may make one bounded retry after a cleanup error.
+    one_pass = (
+        group_lookups
+        + terminate_grace_seconds + group_lookups
+        + group_lookups
+        + GROUP_KILL_WAIT_SECONDS + group_lookups
+        + group_lookups
+        + GROUP_DRAIN_SECONDS
+    )
+    # If the first cleanup attempt fails, the supervisor's finally block
+    # performs one fresh membership pass before its single retry.
+    return (
+        MAX_CLEANUP_PASSES * one_pass
+        + FINAL_CLEANUP_MEMBERSHIP_CHECKS * PROCESS_GROUP_LOOKUP_TIMEOUT_SECONDS
+    )
+
+
+SUPERVISOR_CLEANUP_RESERVE_SECONDS = supervisor_cleanup_reserve_seconds()
+
+
+def remaining_minutes(
+    jobs: list[dict], identity: dict, now: datetime, minimum_minutes: int = 0,
+) -> int:
+    if minimum_minutes < 0:
+        raise ValueError("minimum cleanup time must not be negative")
     if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError("runner timestamp must include timezone")
     job = bound_job(jobs, identity)
@@ -36,7 +70,21 @@ def remaining_minutes(jobs: list[dict], identity: dict, now: datetime) -> int:
     if elapsed < -CLOCK_SKEW_SECONDS:
         raise ValueError("runner clock precedes GitHub job start")
     remaining = WORKLOAD_SECONDS - max(0, elapsed) - GUARD_SECONDS
-    return positive_minutes(remaining, "workload deadline reached")
+    minutes = positive_minutes(remaining, "workload deadline reached")
+    if minimum_minutes and minutes < minimum_minutes:
+        raise ValueError("insufficient workload time for the bounded cleanup phase")
+    return minutes
+
+
+def workload_guard_minutes(
+    jobs: list[dict], identity: dict, now: datetime, *,
+    minimum_minutes: int = 0, maximum_minutes: int | None = None,
+) -> int:
+    """Apply the workflow's admission floor and step cap to job-start time."""
+    if maximum_minutes is not None and maximum_minutes < 1:
+        raise ValueError("maximum workload minutes must be positive")
+    minutes = remaining_minutes(jobs, identity, now, minimum_minutes)
+    return min(minutes, maximum_minutes) if maximum_minutes is not None else minutes
 
 
 def remaining_evidence_minutes(
@@ -98,6 +146,21 @@ def positive_minutes(remaining: float, error: str) -> int:
     return minutes
 
 
+def expected_job_head_sha(event_name: str, workflow_sha: str, event_payload: dict | None = None) -> str:
+    """Resolve the commit SHA reported by Actions Jobs for this event."""
+    if event_name != "pull_request":
+        return workflow_sha
+    if not isinstance(event_payload, dict):
+        raise ValueError("pull request event payload is missing")
+    try:
+        head_sha = event_payload["pull_request"]["head"]["sha"]
+    except (KeyError, TypeError) as error:
+        raise ValueError("pull request head SHA is missing") from error
+    if not isinstance(head_sha, str) or len(head_sha) != 40 or any(c not in "0123456789abcdef" for c in head_sha):
+        raise ValueError("pull request head SHA is malformed")
+    return head_sha
+
+
 def monotonic_workload_deadline(
     job_started_at: str,
     now_wall: datetime,
@@ -115,6 +178,25 @@ def monotonic_workload_deadline(
     return now_monotonic + remaining
 
 
+def supervisor_workload_deadline(
+    job_started_at: str,
+    now_wall: datetime,
+    now_monotonic: float,
+    scheduled_step_deadline: float,
+) -> float:
+    """Stop early enough to finish owned-group cleanup before either cutoff."""
+    if not math.isfinite(now_monotonic) or not math.isfinite(scheduled_step_deadline):
+        raise ValueError("app-step monotonic deadline is malformed")
+    job_deadline = monotonic_workload_deadline(
+        job_started_at, now_wall, now_monotonic
+    )
+    cleanup_deadline = scheduled_step_deadline - SUPERVISOR_CLEANUP_RESERVE_SECONDS
+    deadline = min(job_deadline, cleanup_deadline)
+    if deadline <= now_monotonic:
+        raise TimeoutError("insufficient app-step budget for supervisor cleanup reserve")
+    return deadline
+
+
 def active_process_group_members(process_group_id: int) -> list[int] | None:
     try:
         result = subprocess.run(
@@ -122,7 +204,7 @@ def active_process_group_members(process_group_id: int) -> list[int] | None:
             check=True,
             capture_output=True,
             text=True,
-            timeout=5,
+            timeout=PROCESS_GROUP_LOOKUP_TIMEOUT_SECONDS,
             start_new_session=True,
         )
     except (OSError, subprocess.SubprocessError):
@@ -159,7 +241,12 @@ def process_group_active(process: subprocess.Popen) -> bool:
     if members is None:
         raise RuntimeError("process group membership lookup failed")
     if leader_status is None and process.pid not in members:
-        raise RuntimeError("live process-group leader was absent from membership lookup")
+        # The leader may exit between WNOWAIT and the membership snapshot.
+        # Recheck while retaining the unreaped Popen identity before rejecting
+        # the snapshot or allowing later cleanup to classify the group.
+        leader_status = observed_returncode_without_reaping(process)
+        if leader_status is None:
+            raise RuntimeError("live process-group leader was absent from membership lookup")
     # A running or unreaped (zombie) Popen leader pins its PID and process-group
     # identity. The caller may signal that group only while this handle owns it.
     return bool(members)
@@ -261,7 +348,7 @@ def signal_owned_group(process: subprocess.Popen, signum: int) -> None:
     signal_group(process.pid, signum)
 
 
-def _process_group_wrapper(command: list[str]) -> int:
+def _process_group_wrapper(command: list[str], child_status_fd: int | None = None) -> int:
     def record_signal(_signum, _frame):
         return None
 
@@ -272,6 +359,17 @@ def _process_group_wrapper(command: list[str]) -> int:
     try:
         child = subprocess.Popen(command)
         child_status = child.wait()
+        reported_status = child_status if child_status >= 0 else 128 - child_status
+        status_write_failed = False
+        if child_status_fd is not None:
+            try:
+                payload = f"{reported_status}\n".encode("ascii")
+                if os.write(child_status_fd, payload) != len(payload):
+                    status_write_failed = True
+            except OSError:
+                status_write_failed = True
+            finally:
+                os.close(child_status_fd)
         # Keep the process-group leader alive until command descendants exit.
         drain_deadline = time.monotonic() + GROUP_DRAIN_SECONDS
         lookup_failure_deadline = None
@@ -299,7 +397,9 @@ def _process_group_wrapper(command: list[str]) -> int:
             # The outer supervisor can then verify membership and escalate to
             # KILL without targeting a retired numeric process-group ID.
             time.sleep(0.05)
-        return child_status if child_status >= 0 else 128 - child_status
+        if status_write_failed:
+            return 125
+        return reported_status
     finally:
         for signum, handler in old_handlers.items():
             signal.signal(signum, handler)
@@ -383,12 +483,62 @@ def supervise_processes(
     forced_shutdown = False
     completion_notification_error = None
     residual_groups = [False, False]
+    status_read_fd = status_write_fd = None
+    verifier_status_buffer = bytearray()
+    verifier_status = None
+
+    def refresh_verifier_status() -> None:
+        nonlocal verifier_status
+        if status_read_fd is None or verifier_status is not None:
+            return
+        try:
+            data = os.read(status_read_fd, 64)
+        except BlockingIOError:
+            return
+        except OSError:
+            verifier_status = 125
+            return
+        if not data:
+            verifier_status = 125
+            return
+        verifier_status_buffer.extend(data)
+        if len(verifier_status_buffer) > 64 or b"\n" not in verifier_status_buffer:
+            if len(verifier_status_buffer) > 64:
+                verifier_status = 125
+            return
+        line, separator, remainder = verifier_status_buffer.partition(b"\n")
+        if not separator or remainder:
+            verifier_status = 125
+            return
+        try:
+            verifier_status = int(line.decode("ascii"))
+        except (UnicodeError, ValueError):
+            verifier_status = 125
+
+    def close_status_pipe() -> None:
+        nonlocal status_read_fd, status_write_fd
+        for descriptor_name in ("status_read_fd", "status_write_fd"):
+            descriptor = status_read_fd if descriptor_name == "status_read_fd" else status_write_fd
+            if descriptor is not None:
+                try:
+                    os.close(descriptor)
+                except OSError:
+                    pass
+                if descriptor_name == "status_read_fd":
+                    status_read_fd = None
+                else:
+                    status_write_fd = None
+
     try:
+        status_read_fd, status_write_fd = os.pipe()
+        os.set_blocking(status_read_fd, False)
         verifier_argv = [
             sys.executable,
             __file__,
             "--process-group-wrapper",
             json.dumps(verifier_command),
+            "--child-status-fd",
+            str(status_write_fd),
         ]
         if interrupted or time.monotonic() >= deadline_monotonic:
             deadline_reached = not interrupted
@@ -403,20 +553,24 @@ def supervise_processes(
                 "observer_residual_group": False,
                 "forced_shutdown": False,
             }
-        verifier = subprocess.Popen(verifier_argv, start_new_session=True)
+        verifier = subprocess.Popen(
+            verifier_argv, start_new_session=True, pass_fds=(status_write_fd,)
+        )
+        os.close(status_write_fd)
+        status_write_fd = None
         processes.append(verifier)
         bind_owned_session_leader(verifier)
         if interrupted or time.monotonic() >= deadline_monotonic:
             deadline_reached = not interrupted
-            observed_status = observed_returncode_without_reaping(verifier)
-            verifier_timed_out = deadline_reached and observed_status is None
+            refresh_verifier_status()
+            verifier_timed_out = deadline_reached and verifier_status is None
             residual_groups[0] = process_group_active(verifier)
             forced_shutdown = stop_process_groups(
                 [verifier], terminate_grace_seconds, poll_seconds
             )
-            verifier_status = verifier._pokedex_exit_status
+            refresh_verifier_status()
             return {
-                "verifier_status": verifier_status,
+                "verifier_status": verifier_status if verifier_status is not None else 125,
                 "observer_status": 125,
                 "deadline_reached": deadline_reached,
                 "verifier_timed_out": verifier_timed_out,
@@ -435,15 +589,15 @@ def supervise_processes(
         # Include factory and serialization time in the admission decision.
         if interrupted or time.monotonic() >= deadline_monotonic:
             deadline_reached = not interrupted
-            observed_status = observed_returncode_without_reaping(verifier)
-            verifier_timed_out = deadline_reached and observed_status is None
+            refresh_verifier_status()
+            verifier_timed_out = deadline_reached and verifier_status is None
             residual_groups[0] = process_group_active(verifier)
             forced_shutdown = stop_process_groups(
                 [verifier], terminate_grace_seconds, poll_seconds
             )
-            verifier_status = verifier._pokedex_exit_status
+            refresh_verifier_status()
             return {
-                "verifier_status": verifier_status,
+                "verifier_status": verifier_status if verifier_status is not None else 125,
                 "observer_status": 125,
                 "deadline_reached": deadline_reached,
                 "verifier_timed_out": verifier_timed_out,
@@ -456,14 +610,21 @@ def supervise_processes(
         processes.append(observer)
         bind_owned_session_leader(observer)
         while True:
+            refresh_verifier_status()
             if interrupted:
                 residual_groups = [process_group_active(process) for process in processes]
                 forced_shutdown = stop_process_groups(processes, terminate_grace_seconds, poll_seconds)
                 break
-            verifier_status = observed_returncode_without_reaping(verifier)
-            if verifier_status is not None and not getattr(verifier, "_pokedex_group_retired", False):
+            verifier_wrapper_status = observed_returncode_without_reaping(verifier)
+            if verifier_wrapper_status is not None and not getattr(verifier, "_pokedex_group_retired", False):
                 if not process_group_active(verifier):
-                    verifier_status = reap_verified_group_leader(verifier, verifier_status)
+                    # The nonblocking status read at the top of this loop can
+                    # race the wrapper's final write. Once the wrapper group is
+                    # verified empty, read that terminal status before fallback.
+                    refresh_verifier_status()
+                    reap_verified_group_leader(verifier, verifier_wrapper_status)
+                    if verifier_status is None:
+                        verifier_status = 125
                     if completion_record is not None and completion_binding is not None:
                         try:
                             publish_verifier_completion(
@@ -475,7 +636,9 @@ def supervise_processes(
                     forced_shutdown = stop_process_groups(
                         [verifier], terminate_grace_seconds, poll_seconds
                     ) or forced_shutdown
-                    verifier_status = verifier._pokedex_exit_status
+                    refresh_verifier_status()
+                    if verifier_status is None:
+                        verifier_status = 125
                     if completion_record is not None and completion_binding is not None:
                         try:
                             publish_verifier_completion(
@@ -484,7 +647,8 @@ def supervise_processes(
                         except OSError as error:
                             completion_notification_error = f"{type(error).__name__}: {error}"
             observer_status = observed_returncode_without_reaping(observer)
-            if verifier_status is not None and observer_status is not None:
+            verifier_group_retired = getattr(verifier, "_pokedex_group_retired", False)
+            if verifier_status is not None and verifier_group_retired and observer_status is not None:
                 if interrupted:
                     residual_groups = [process_group_active(process) for process in processes]
                     forced_shutdown = stop_process_groups(processes, terminate_grace_seconds, poll_seconds)
@@ -509,10 +673,16 @@ def supervise_processes(
                 terminate_grace_seconds,
                 poll_seconds,
             ) or forced_shutdown
+        refresh_verifier_status()
         if not getattr(verifier, "_pokedex_group_retired", False):
-            verifier_status = reap_verified_group_leader(verifier, verifier_status)
-        else:
-            verifier_status = verifier._pokedex_exit_status
+            verifier_wrapper_status = observed_returncode_without_reaping(verifier)
+            if verifier_wrapper_status is None:
+                if verifier_status is None:
+                    verifier_status = 125
+            else:
+                reap_verified_group_leader(verifier, verifier_wrapper_status)
+        if verifier_status is None:
+            verifier_status = 125
         if not getattr(observer, "_pokedex_group_retired", False):
             observer_status = reap_verified_group_leader(observer, observer_status)
         else:
@@ -542,6 +712,7 @@ def supervise_processes(
             if cleanup_targets:
                 stop_process_groups(cleanup_targets, terminate_grace_seconds, poll_seconds)
         finally:
+            close_status_pipe()
             for signum, handler in old_handlers.items():
                 signal.signal(signum, handler)
         if membership_uncertain:
@@ -554,14 +725,17 @@ def run_app_supervisor() -> int:
     identity = {
         "run_id": os.environ["GITHUB_RUN_ID"],
         "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
-        "head_sha": os.environ["GITHUB_SHA"],
+        "head_sha": os.environ["PIKADEX_JOB_HEAD_SHA"],
         "job_id": os.environ["PIKADEX_JOB_ID"],
         "started_at": os.environ["PIKADEX_JOB_STARTED_AT"],
     }
     job = bound_job(fetch_jobs(identity), identity)
     now_wall = datetime.now(timezone.utc)
-    deadline = monotonic_workload_deadline(
-        job["started_at"], now_wall, time.monotonic()
+    deadline = supervisor_workload_deadline(
+        job["started_at"],
+        now_wall,
+        time.monotonic(),
+        float(os.environ["PIKADEX_APP_STEP_DEADLINE_MONOTONIC"]),
     )
     build_root = os.environ["PIKADEX_RELEASE_BUILD_ROOT"]
     rendezvous_root = Path(tempfile.mkdtemp(
@@ -657,31 +831,54 @@ def main() -> int:
         parser = argparse.ArgumentParser()
         parser.add_argument("--evidence", action="store_true")
         parser.add_argument("--max-minutes", type=int)
+        parser.add_argument("--minimum-minutes", type=int, default=0)
         parser.add_argument("--reserve-minutes", type=int, default=0)
         parser.add_argument("--supervise-app", action="store_true")
+        parser.add_argument("--emit-step-deadline", action="store_true")
         parser.add_argument("--process-group-wrapper")
+        parser.add_argument("--child-status-fd", type=int)
         mode = parser.parse_args()
         if mode.process_group_wrapper is not None:
-            return _process_group_wrapper(json.loads(mode.process_group_wrapper))
+            return _process_group_wrapper(
+                json.loads(mode.process_group_wrapper), mode.child_status_fd
+            )
+        if mode.child_status_fd is not None:
+            raise ValueError("child-status-fd requires process-group-wrapper")
         if mode.supervise_app:
-            if mode.evidence or mode.max_minutes is not None or mode.reserve_minutes:
+            if (mode.evidence or mode.max_minutes is not None or mode.reserve_minutes
+                    or mode.minimum_minutes or mode.emit_step_deadline):
                 raise ValueError("supervise-app cannot be combined with guard options")
             return run_app_supervisor()
+        if mode.emit_step_deadline and mode.evidence:
+            raise ValueError("step deadline output is only valid for workload guards")
         if mode.max_minutes is not None and mode.max_minutes < 1:
             raise ValueError("max-minutes must be positive")
+        if mode.minimum_minutes < 0:
+            raise ValueError("minimum-minutes must not be negative")
+        if mode.evidence and mode.minimum_minutes:
+            raise ValueError("minimum-minutes is only valid for workload guards")
         if mode.reserve_minutes < 0 or (mode.reserve_minutes and not mode.evidence):
             raise ValueError("reserve-minutes is only valid for evidence guards")
-        identity = {"run_id": os.environ["GITHUB_RUN_ID"], "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"], "head_sha": os.environ["GITHUB_SHA"]}
+        identity = {"run_id": os.environ["GITHUB_RUN_ID"], "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"], "head_sha": os.environ["PIKADEX_JOB_HEAD_SHA"]}
         identity["job_id"] = os.environ["PIKADEX_JOB_ID"]
         identity["started_at"] = os.environ["PIKADEX_JOB_STARTED_AT"]
         jobs = fetch_jobs(identity)
         now = datetime.now(timezone.utc)
-        minutes = (remaining_evidence_minutes(jobs, identity, now, mode.reserve_minutes) if mode.evidence
-                   else remaining_minutes(jobs, identity, now))
-        if mode.max_minutes is not None:
-            minutes = min(minutes, mode.max_minutes)
+        if mode.evidence:
+            minutes = remaining_evidence_minutes(jobs, identity, now, mode.reserve_minutes)
+            if mode.max_minutes is not None:
+                minutes = min(minutes, mode.max_minutes)
+        else:
+            minutes = workload_guard_minutes(
+                jobs, identity, now,
+                minimum_minutes=mode.minimum_minutes,
+                maximum_minutes=mode.max_minutes,
+            )
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write(f"minutes={minutes}\n")
+            if mode.emit_step_deadline:
+                scheduled_deadline = time.monotonic() + minutes * 60
+                output.write(f"step_deadline_monotonic={scheduled_deadline:.9f}\n")
         return 0
     except Exception as error:
         print(f"workload deadline guard failed: {error}", file=sys.stderr)
