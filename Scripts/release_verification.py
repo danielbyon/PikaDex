@@ -9,6 +9,7 @@ import datetime as dt
 import errno
 import hashlib
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -56,6 +57,7 @@ XCODE_OFFLINE_FLAGS = [
 ]
 SOURCE_DATABASE_RELATIVE = Path("Modules/PokedexCore/Resources/Database/Pokedex.sqlite")
 DATABASE_SIDECARS = ("-wal", "-shm", "-journal")
+SIMULATOR_CLEANUP_COMPLETION_RESERVE_SECONDS = 60.0
 PYTHON_REGRESSION_TEST_MODULES = (
     "Scripts.tests.test_release_verification_inventory",
     "Scripts.tests.test_capture_enumeration_xcresult",
@@ -78,6 +80,10 @@ class GateFailure(RuntimeError):
         super().__init__(message)
         self.exit_code = max(1, min(int(exit_code), 255))
         self.failure_kind = failure_kind
+
+
+class _CleanupCommandNotStarted(GateFailure):
+    """Mark a cleanup refusal that happened before a simulator command was invoked."""
 
 
 def utc_now() -> str:
@@ -1963,14 +1969,35 @@ class VerificationRunner:
         self._check_ui_separation(record)
         return record
 
-    def _simulator_inventory(self, log: Path) -> dict:
-        output = self._run_simulator_command(["list", "devices", "--json"], log)
+    def _simulator_inventory(
+        self, log: Path, *, deadline_monotonic: float | None = None,
+        reserve_after_seconds: float = 0.0,
+    ) -> dict:
+        if deadline_monotonic is None:
+            output = self._run_simulator_command(["list", "devices", "--json"], log)
+        else:
+            output = self._run_cleanup_simulator_command(
+                ["list", "devices", "--json"], log, deadline_monotonic,
+                max_timeout_seconds=180.0,
+                reserve_after_seconds=reserve_after_seconds,
+            )
         try:
             inventory = json.loads(output)
         except json.JSONDecodeError as error:
             raise GateFailure(f"Simulator inventory is invalid JSON: {error}", 2, "infrastructure_unavailable") from error
         if not isinstance(inventory, dict) or not isinstance(inventory.get("devices"), dict):
             raise GateFailure("Simulator inventory does not contain a devices map", 2, "infrastructure_unavailable")
+        return inventory
+
+    def _verified_simulator_inventory(
+        self, log: Path, *, deadline_monotonic: float | None = None,
+        reserve_after_seconds: float = 0.0,
+    ) -> dict:
+        inventory = self._simulator_inventory(
+            log, deadline_monotonic=deadline_monotonic,
+            reserve_after_seconds=reserve_after_seconds,
+        )
+        self._simulator_inventory_identities(inventory)
         return inventory
 
     @staticmethod
@@ -2023,7 +2050,10 @@ class VerificationRunner:
                 )
         return identities
 
-    def _recover_disposable_ui_simulator_creation(self, record: dict, log: Path) -> str:
+    def _recover_disposable_ui_simulator_creation(
+        self, record: dict, log: Path, *, deadline_monotonic: float | None = None,
+        reserve_after_seconds: float = 0.0,
+    ) -> str:
         device_record = record.get("device")
         baseline = record.get("preexistingDevices")
         if not isinstance(device_record, dict) or not isinstance(baseline, list):
@@ -2056,7 +2086,10 @@ class VerificationRunner:
             if identity["name"] == expected[0]:
                 raise GateFailure("Disposable simulator name was already present before creation", 2, "simulator_ownership_incomplete")
 
-        identities = self._simulator_inventory_identities(self._simulator_inventory(log))
+        identities = self._simulator_inventory_identities(self._simulator_inventory(
+            log, deadline_monotonic=deadline_monotonic,
+            reserve_after_seconds=reserve_after_seconds,
+        ))
         same_name = [identity for identity in identities if identity["name"] == expected[0]]
         candidates = [
             identity
@@ -2199,7 +2232,39 @@ class VerificationRunner:
         record["state"] = "booted"
         self._write_ui_simulator_ownership(record)
 
-    def _cleanup_disposable_ui_simulator(self, log: Path) -> None:
+    def _cleanup_simulator_time_remaining(self, deadline_monotonic: float) -> float:
+        remaining = deadline_monotonic - time.monotonic()
+        if not math.isfinite(remaining) or remaining <= 0:
+            raise GateFailure("Simulator cleanup deadline was reached", 2, "simulator_cleanup_not_admitted")
+        return remaining
+
+    def _run_cleanup_simulator_command(
+        self, arguments: list[str], log: Path, deadline_monotonic: float, *,
+        max_timeout_seconds: float, reserve_after_seconds: float = 0.0,
+        require_full_timeout: bool = False,
+    ) -> str:
+        """Run one cleanup command only while its result and required follow-up can fit."""
+        try:
+            remaining = self._cleanup_simulator_time_remaining(deadline_monotonic)
+        except GateFailure as error:
+            raise _CleanupCommandNotStarted(str(error), error.exit_code, error.failure_kind) from error
+        available = remaining - reserve_after_seconds
+        if available <= 0:
+            raise _CleanupCommandNotStarted("Insufficient time remains to verify simulator cleanup", 2,
+                                            "simulator_cleanup_not_admitted")
+        timeout = min(max_timeout_seconds, available)
+        if require_full_timeout and timeout < max_timeout_seconds:
+            raise _CleanupCommandNotStarted("Insufficient time remains for the bounded simulator operation", 2,
+                                            "simulator_cleanup_not_admitted")
+        output = self._run_simulator_command(arguments, log, timeout=timeout)
+        if time.monotonic() + reserve_after_seconds > deadline_monotonic:
+            raise GateFailure("Simulator cleanup command completed after its deadline", 2,
+                              "simulator_cleanup_not_admitted")
+        return output
+
+    def _cleanup_disposable_ui_simulator(
+        self, log: Path, *, deadline_monotonic: float | None = None,
+    ) -> None:
         if not self._requires_disposable_ui_simulator():
             return
         owner_path = self.ui_simulator_owner_path
@@ -2223,7 +2288,9 @@ class VerificationRunner:
                 "simulator_ownership_invalid",
             )
         if state == "creating":
-            self._recover_disposable_ui_simulator_creation(record, log)
+            self._recover_disposable_ui_simulator_creation(
+                record, log, deadline_monotonic=deadline_monotonic,
+            )
             state = record.get("state")
         if not record.get("deviceIdentifier"):
             raise GateFailure(
@@ -2232,7 +2299,12 @@ class VerificationRunner:
                 "simulator_ownership_incomplete",
             )
         if state == "deleted":
-            remaining = self._devices_with_identifier(self._simulator_inventory(log), record["deviceIdentifier"])
+            remaining = self._devices_with_identifier(
+                self._verified_simulator_inventory(
+                    log, deadline_monotonic=deadline_monotonic,
+                    reserve_after_seconds=SIMULATOR_CLEANUP_COMPLETION_RESERVE_SECONDS,
+                ), record["deviceIdentifier"]
+            )
             if remaining:
                 raise GateFailure(
                     "Ownership evidence marks the disposable simulator deleted, but it is still present",
@@ -2241,7 +2313,11 @@ class VerificationRunner:
                 )
             return
 
-        inventory = self._simulator_inventory(log)
+        delete_and_verify_reserve = 300.0 + 180.0 + SIMULATOR_CLEANUP_COMPLETION_RESERVE_SECONDS
+        inventory = self._verified_simulator_inventory(
+            log, deadline_monotonic=deadline_monotonic,
+            reserve_after_seconds=delete_and_verify_reserve if deadline_monotonic is not None else 0.0,
+        )
         identifier = record["deviceIdentifier"]
         matches = self._devices_with_identifier(inventory, identifier)
         if not matches and state == "deleting":
@@ -2249,14 +2325,46 @@ class VerificationRunner:
             record["deletedAt"] = utc_now()
             self._write_ui_simulator_ownership(record)
             return
+        if state == "deleting":
+            raise GateFailure(
+                "Disposable simulator deletion was already started and the device remains; refusing to retry an ambiguous delete",
+                2,
+                "simulator_cleanup_ambiguous",
+            )
         self._verify_owned_simulator_identity(record, inventory, require_booted=False)
+        if deadline_monotonic is not None:
+            if self._cleanup_simulator_time_remaining(deadline_monotonic) < delete_and_verify_reserve:
+                raise GateFailure("Insufficient time remains for deletion and absence verification", 2,
+                                  "simulator_cleanup_not_admitted")
+        prior_record = dict(record)
         record["state"] = "deleting"
         record["deleteStartedAt"] = utc_now()
         self._write_ui_simulator_ownership(record)
-        self._run_simulator_command(["delete", identifier], log, timeout=300)
-        remaining = self._devices_with_identifier(self._simulator_inventory(log), identifier)
+        if deadline_monotonic is None:
+            self._run_simulator_command(["delete", identifier], log, timeout=300)
+        else:
+            try:
+                self._run_cleanup_simulator_command(
+                    ["delete", identifier], log, deadline_monotonic,
+                    max_timeout_seconds=300.0,
+                    reserve_after_seconds=180.0 + SIMULATOR_CLEANUP_COMPLETION_RESERVE_SECONDS,
+                    require_full_timeout=True,
+                )
+            except _CleanupCommandNotStarted:
+                record.clear()
+                record.update(prior_record)
+                self._write_ui_simulator_ownership(record)
+                raise
+        remaining = self._devices_with_identifier(
+            self._verified_simulator_inventory(
+                log, deadline_monotonic=deadline_monotonic,
+                reserve_after_seconds=SIMULATOR_CLEANUP_COMPLETION_RESERVE_SECONDS,
+            ), identifier
+        )
         if remaining:
             raise GateFailure("Disposable simulator remains after deletion; retained ownership proof is preserved", 2, "simulator_cleanup")
+        if deadline_monotonic is not None:
+            self._cleanup_simulator_time_remaining(deadline_monotonic)
         record["state"] = "deleted"
         record["deletedAt"] = utc_now()
         self._write_ui_simulator_ownership(record)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -13,7 +14,8 @@ import textwrap
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -130,6 +132,119 @@ class EnumerationResultSelectionTests(unittest.TestCase):
             )
 
         self.assertIn("reason=enumerate_Modules_gate_not_reached", outcome)
+
+    def test_run_bound_completion_releases_missing_and_incomplete_marker_waits(self) -> None:
+        binding = {"run_id": "42", "run_attempt": "2", "job_id": "99", "head_sha": "a" * 40}
+        record = self.root / "verifier-completion.json"
+        record.write_text(json.dumps({**binding, "verifier_pid": 1234, "verifier_status": 7}))
+        self.assertIsNone(CAPTURE._wait_for_modules_gate(
+            self.build_root, 1234, 1, completion_record=record, completion_binding=binding
+        ))
+
+        marker = self.logs / "enumerate_Modules.exit"
+        marker.write_text("in_progress\n", encoding="ascii")
+        with self.assertRaisesRegex(CAPTURE.CaptureProblem, "gate_incomplete"):
+            CAPTURE._wait_for_modules_gate(
+                self.build_root, 1234, 1, completion_record=record, completion_binding=binding
+            )
+
+    def test_run_bound_completion_rejects_mismatched_binding(self) -> None:
+        record = self.root / "verifier-completion.json"
+        record.write_text(json.dumps({"run_id": "old", "verifier_pid": 1234, "verifier_status": 1}))
+        with self.assertRaisesRegex(CAPTURE.CaptureProblem, "completion_record_mismatch"):
+            CAPTURE._wait_for_modules_gate(
+                self.build_root, 1234, 1,
+                completion_record=record,
+                completion_binding={"run_id": "new"},
+            )
+
+    def test_run_bound_completion_rejects_null_and_boolean_status(self) -> None:
+        binding = {"run_id": "42", "run_attempt": "2"}
+        record = self.root / "verifier-completion.json"
+        for payload in (
+            "null",
+            json.dumps({**binding, "verifier_pid": 1234, "verifier_status": True}),
+        ):
+            with self.subTest(payload=payload):
+                record.write_text(payload, encoding="utf-8")
+                with self.assertRaisesRegex(CAPTURE.CaptureProblem, "completion_record_invalid"):
+                    CAPTURE._wait_for_modules_gate(
+                        self.build_root, 1234, 1,
+                        completion_record=record,
+                        completion_binding=binding,
+                    )
+
+    def test_completion_record_final_gate_reread_uses_remaining_wait(self) -> None:
+        binding = {"run_id": "42"}
+        record = self.root / "verifier-completion.json"
+        record.write_text(json.dumps({
+            **binding, "verifier_pid": 1234, "verifier_status": 7,
+        }), encoding="utf-8")
+        clock = SimpleNamespace(monotonic=Mock(side_effect=[10.0, 10.05, 10.1, 10.9]))
+        with patch.object(CAPTURE, "_read_gate_exit", side_effect=[
+            ("not_run", None), ("completed", 7),
+        ]) as read_gate, patch.object(CAPTURE, "time", clock):
+            self.assertEqual(CAPTURE._wait_for_modules_gate(
+                self.build_root, 1234, 1,
+                completion_record=record,
+                completion_binding=binding,
+            ), 7)
+        self.assertLessEqual(read_gate.call_args_list[1].kwargs["retry_seconds"], 0.1)
+
+    def test_completion_record_options_must_be_paired(self) -> None:
+        with self.assertRaisesRegex(CAPTURE.CaptureProblem, "observer_arguments_invalid"):
+            CAPTURE._wait_for_modules_gate(
+                self.build_root, 1234, 1,
+                completion_record=self.root / "verifier-completion.json",
+            )
+
+    def test_cli_rejects_non_object_completion_binding_before_polling(self) -> None:
+        with patch.object(CAPTURE.sys, "argv", [
+            str(HELPER_PATH), str(self.build_root), "--watch-verifier-pid", "1234",
+            "--completion-record", str(self.root / "verifier-completion.json"),
+            "--completion-binding-json", "[]",
+        ]), patch.object(CAPTURE, "append_status", return_value=True), \
+                patch.object(CAPTURE, "_wait_for_modules_gate") as wait_for_gate:
+            self.assertEqual(CAPTURE.main(), 1)
+        wait_for_gate.assert_not_called()
+
+    def test_summary_process_stays_in_observer_process_group(self) -> None:
+        process = Mock()
+        process.stdout = Mock()
+        process.stdout.fileno.return_value = 7
+        process.wait.return_value = 0
+        with patch.object(CAPTURE.subprocess, "Popen", return_value=process) as popen, \
+                patch.object(CAPTURE.select, "select", return_value=([process.stdout], [], [])), \
+                patch.object(CAPTURE.os, "read", side_effect=[b'{"title":"summary"}', b""]):
+            self.assertEqual(CAPTURE._summary_title(self.root / "result.xcresult"), ("summary", True))
+        self.assertNotIn("start_new_session", popen.call_args.kwargs)
+
+    def test_summary_process_cleanup_signals_only_its_child(self) -> None:
+        process = Mock()
+        process.poll.return_value = None
+        with patch.object(CAPTURE.os, "killpg") as kill_group:
+            CAPTURE._stop_summary_process(process)
+        process.kill.assert_called_once_with()
+        kill_group.assert_not_called()
+
+    def test_completed_gate_marker_takes_precedence_over_mismatched_completion(self) -> None:
+        (self.logs / "enumerate_Modules.exit").write_text("0\n", encoding="ascii")
+        record = self.root / "verifier-completion.json"
+        record.write_text("malformed")
+        self.assertEqual(CAPTURE._wait_for_modules_gate(
+            self.build_root, 1234, 1,
+            completion_record=record,
+            completion_binding={"run_id": "current"},
+        ), 0)
+
+    def test_pid_disappearance_rereads_terminal_gate_before_missing_classification(self) -> None:
+        marker = self.logs / "enumerate_Modules.exit"
+        marker.write_text("not_run\n", encoding="ascii")
+        with patch.object(CAPTURE, "_process_is_running", return_value=False), \
+                patch.object(CAPTURE, "_read_gate_exit", side_effect=[("not_run", None), ("completed", 7)]):
+            self.assertEqual(CAPTURE._wait_for_modules_gate(
+                self.build_root, 4567, 1, poll_seconds=0.001
+            ), 7)
 
     def test_empty_or_partial_marker_reads_retry_until_terminal_status(self) -> None:
         marker = self.logs / "enumerate_Modules.exit"
@@ -462,45 +577,50 @@ class EnumerationResultSelectionTests(unittest.TestCase):
         self.assertEqual(sentinel.read_text(encoding="utf-8"), "existing artifact\n")
 
     def test_workflow_wrapper_returns_the_canonical_verifier_status(self) -> None:
-        workflow = (REPOSITORY_ROOT / ".github" / "workflows" / "ci.yml").read_text(
-            encoding="utf-8"
-        )
+        from Scripts import workload_deadline
+
+        workflow = (REPOSITORY_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         step = workflow.split("      - name: Build app and run canonical suites\n", 1)[1]
-        run_block = step.split("        run: |\n", 1)[1].split("      # Publish the staged", 1)[0]
-        shell = textwrap.dedent(run_block)
-        scripts = self.root / "workflow-fixture" / "Scripts"
-        scripts.mkdir(parents=True)
-        verifier = scripts / "ci_catalog_verification.py"
-        verifier.write_text(
-            "import os, sys\n"
-            "if sys.argv[1:] != ['app']:\n"
-            "    raise SystemExit(2)\n"
-            "raise SystemExit(int(os.environ['CANONICAL_STATUS']))\n",
-            encoding="utf-8",
-        )
-        observer = scripts / "capture_enumeration_xcresult.py"
-        observer.write_text(
-            "import os, sys\n"
-            "sys.exit(int(os.environ['OBSERVER_STATUS']))\n",
-            encoding="utf-8",
-        )
-        environment = os.environ.copy()
-        environment["PIKADEX_RELEASE_BUILD_ROOT"] = str(self.build_root)
-        for canonical_status, observer_status in ((0, 0), (2, 0), (65, 0), (0, 7)):
-            with self.subTest(canonical_status=canonical_status, observer_status=observer_status):
-                environment["CANONICAL_STATUS"] = str(canonical_status)
-                environment["OBSERVER_STATUS"] = str(observer_status)
-                result = subprocess.run(
-                    ["bash", "-c", shell],
-                    cwd=scripts.parent,
-                    env=environment,
-                    text=True,
-                    capture_output=True,
-                    timeout=10,
-                )
-                self.assertEqual(result.returncode, canonical_status, result.stderr)
-                if observer_status:
-                    self.assertIn("Enumeration result observer failed", result.stdout)
+        self.assertIn("run: python3 Scripts/workload_deadline.py --supervise-app", step)
+        identity = {"run_id": "42", "run_attempt": "1", "head_sha": "a" * 40,
+                    "job_id": "99", "started_at": "2026-12-18T00:00:00Z"}
+        job = {"id": 99, "name": "macos", "run_id": 42, "run_attempt": 1,
+               "head_sha": "a" * 40, "started_at": identity["started_at"]}
+        context = {"schemaVersion": 1, "repository": "danielbyon/PikaDex", "runId": "42",
+                   "runAttempt": "1", "jobId": "99", "jobName": "macos",
+                   "jobHeadSha": "a" * 40, "eventSha": "a" * 40,
+                   "workflowSha": "b" * 40, "workflowName": "CI",
+                   "startedAt": identity["started_at"]}
+        env = {"GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": "a" * 40,
+               "GITHUB_REPOSITORY": "danielbyon/PikaDex", "GITHUB_WORKFLOW_SHA": "b" * 40,
+               "GITHUB_WORKFLOW": "CI", "GITHUB_EVENT_NAME": "push",
+               "PIKADEX_JOB_ID": "99", "PIKADEX_JOB_HEAD_SHA": "a" * 40,
+               "PIKADEX_JOB_STARTED_AT": identity["started_at"],
+               "PIKADEX_JOB_CONTEXT_JSON": json.dumps(context),
+               "PIKADEX_APP_STEP_DEADLINE_MONOTONIC": str(
+                   time.monotonic() + workload_deadline.WORKLOAD_SECONDS - workload_deadline.GUARD_SECONDS
+               ),
+               "PIKADEX_RELEASE_BUILD_ROOT": str(self.build_root), "RUNNER_TEMP": str(self.root)}
+        with patch.dict(os.environ, env, clear=True):
+            os.environ.pop("PIKADEX_JOB_CONTEXT_JSON")
+            with self.assertRaisesRegex(ValueError, "job context is missing"):
+                workload_deadline.job_context_from_environment()
+        for canonical_status, observer_status, expected in ((0, 0, 0), (2, 0, 2), (65, 0, 65), (0, 7, 0)):
+            with self.subTest(canonical_status=canonical_status, observer_status=observer_status), \
+                    patch.dict(os.environ, env, clear=False), \
+                    patch.object(workload_deadline, "fetch_jobs", return_value=[job]), \
+                    patch.object(
+                        workload_deadline,
+                        "monotonic_workload_deadline",
+                        side_effect=lambda *_: time.monotonic() + workload_deadline.WORKLOAD_SECONDS,
+                    ), \
+                    patch.object(workload_deadline, "supervise_processes", return_value={
+                        "verifier_status": canonical_status, "observer_status": observer_status,
+                        "deadline_reached": False, "verifier_timed_out": False,
+                        "interrupted": False, "verifier_residual_group": False,
+                        "observer_residual_group": False, "forced_shutdown": False,
+                    }):
+                    self.assertEqual(workload_deadline.run_app_supervisor(), expected)
 
 
 if __name__ == "__main__":

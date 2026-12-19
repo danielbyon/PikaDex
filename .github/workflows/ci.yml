@@ -19,18 +19,109 @@ permissions:
 jobs:
   macos:
     runs-on: xcode-27
-    timeout-minutes: 150
+    timeout-minutes: 160
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       PIKADEX_CACHE_FORCED: ${{ github.event_name == 'workflow_dispatch' && inputs.force_database_regeneration }}
     steps:
+      - name: Verify job workload budget
+        id: initial_budget
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import datetime, json, math, os, urllib.request
+          run, attempt = (os.environ[k] for k in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
+          workflow_sha = os.environ["GITHUB_SHA"]
+          workflow_definition_sha = os.environ.get("GITHUB_WORKFLOW_SHA")
+          repository = os.environ.get("GITHUB_REPOSITORY")
+          workflow_name = os.environ.get("GITHUB_WORKFLOW")
+          if repository != "danielbyon/PikaDex" or not workflow_definition_sha or not workflow_name:
+              raise SystemExit("workflow identity is missing or unexpected")
+          expected_head = workflow_sha
+          if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+              event_path = os.environ.get("GITHUB_EVENT_PATH")
+              if not event_path:
+                  raise SystemExit("pull request event payload is missing")
+              try:
+                  with open(event_path, encoding="utf-8") as event_file:
+                      event = json.load(event_file)
+                  expected_head = event["pull_request"]["head"]["sha"]
+              except (OSError, KeyError, TypeError, json.JSONDecodeError):
+                  raise SystemExit("pull request head SHA is missing or malformed")
+              if not isinstance(expected_head, str) or len(expected_head) != 40 or any(c not in "0123456789abcdef" for c in expected_head):
+                  raise SystemExit("pull request head SHA is malformed")
+          url = f"https://api.github.com/repos/danielbyon/PikaDex/actions/runs/{run}/attempts/{attempt}/jobs?per_page=100"
+          request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "PikaDex-CI-deadline-guard"})
+          with urllib.request.urlopen(request, timeout=5) as response:
+              if response.status != 200:
+                  raise SystemExit("Jobs API unavailable")
+              payload = json.load(response)
+          jobs = [j for j in payload.get("jobs", []) if j.get("name") == "macos"]
+          if payload.get("total_count") != len(payload.get("jobs", [])) or len(jobs) != 1:
+              raise SystemExit("ambiguous or incomplete macos job identity")
+          job = jobs[0]
+          if (str(job.get("run_id")) != run or str(job.get("run_attempt")) != attempt
+                  or job.get("head_sha") != expected_head or not job.get("id")
+                  or job.get("name") != "macos" or job.get("workflow_name") != workflow_name):
+              raise SystemExit("macos job identity mismatch")
+          started_at = job.get("started_at")
+          if not isinstance(started_at, str) or not started_at:
+              raise SystemExit("macos job start timestamp is missing or malformed")
+          try:
+              started = datetime.datetime.fromisoformat(started_at.replace("Z", "+00:00"))
+          except ValueError:
+              raise SystemExit("macos job start timestamp is malformed")
+          now = datetime.datetime.now(datetime.timezone.utc)
+          if started.tzinfo is None:
+              raise SystemExit("macos job start timestamp has no timezone")
+          elapsed = (now - started.astimezone(datetime.timezone.utc)).total_seconds()
+          if elapsed < -15:
+              raise SystemExit("runner clock precedes GitHub job start")
+          # Reserve this step's one-minute hard timeout plus clock/dispatch margin.
+          remaining = math.floor((150 * 60 - max(0, elapsed) - 75) / 60)
+          if remaining < 1:
+              raise SystemExit("workload deadline reached")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"started_at={job['started_at']}\n")
+              output.write(f"job_id={job['id']}\n")
+              output.write(f"head_sha={expected_head}\n")
+              output.write(f"workflow_sha={workflow_sha}\n")
+              output.write(f"minutes={remaining}\n")
+              context = {
+                  "schemaVersion": 1, "repository": repository, "runId": run,
+                  "runAttempt": attempt, "jobId": str(job["id"]), "jobName": job["name"],
+                  "jobHeadSha": expected_head, "eventSha": workflow_sha,
+                  "workflowSha": workflow_definition_sha, "workflowName": workflow_name,
+                  "startedAt": started_at,
+              }
+              output.write(f"job_context={json.dumps(context, separators=(',', ':'))}\n")
+          PY
+
       - name: Check out source
+        id: checkout_source
+        if: ${{ steps.initial_budget.outcome == 'success' && steps.initial_budget.outputs.minutes != '' }}
+        timeout-minutes: ${{ fromJSON(steps.initial_budget.outputs.minutes) }}
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
 
+      - name: Guard verifier ownership setup
+        id: guard_root
+        timeout-minutes: 1
+        if: always() && steps.checkout_source.outcome == 'success'
+        env:
+          PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
+          PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
+          PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
+        shell: bash
+        run: python3 Scripts/workload_deadline.py
+
       - name: Establish release verifier ownership marker
         id: verifier_root
+        if: ${{ always() && steps.guard_root.outcome == 'success' && steps.guard_root.outputs.minutes != '' }}
+        timeout-minutes: ${{ fromJSON(steps.guard_root.outputs.minutes) }}
         env:
           PIKADEX_RELEASE_BUILD_ROOT: ${{ runner.temp }}/PikaDex-A2
         shell: bash
@@ -83,8 +174,22 @@ jobs:
             ( set -o noclobber; printf '%s\n' "$marker_text" > "$marker" )
           fi
 
+      - name: Guard Xcode selection
+        id: guard_xcode
+        timeout-minutes: 1
+        if: always() && steps.verifier_root.outcome == 'success'
+        env:
+          PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
+          PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
+          PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
+        shell: bash
+        run: python3 Scripts/workload_deadline.py
+
       - name: Verify Xcode 27.2
         id: verify_xcode
+        if: ${{ always() && steps.guard_xcode.outcome == 'success' && steps.guard_xcode.outputs.minutes != '' }}
+        timeout-minutes: ${{ fromJSON(steps.guard_xcode.outputs.minutes) }}
         shell: bash
         run: |
           test -d "$DEVELOPER_DIR"
@@ -93,36 +198,96 @@ jobs:
           test "$(xcodebuild -version | sed -n '2p')" = "Build version 27B52"
           xcrun swift --version
 
+      - name: Guard Python verifier tests
+        id: guard_python
+        timeout-minutes: 1
+        if: always() && steps.verify_xcode.outcome == 'success'
+        env:
+          PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
+          PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
+          PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
+        shell: bash
+        run: python3 Scripts/workload_deadline.py
+
       - name: Run release verifier Python tests
         id: python_tests
+        if: ${{ always() && steps.guard_python.outcome == 'success' && steps.guard_python.outputs.minutes != '' }}
+        timeout-minutes: ${{ fromJSON(steps.guard_python.outputs.minutes) }}
         run: python3 -m Scripts.run_python_regression_tests
+
+      - name: Guard catalog preparation
+        id: guard_prepare
+        timeout-minutes: 1
+        if: always() && steps.python_tests.outcome == 'success'
+        env:
+          PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
+          PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
+          PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
+        shell: bash
+        run: python3 Scripts/workload_deadline.py
 
       - name: Prepare catalog cache fingerprint
         id: cache_fingerprint
+        if: ${{ always() && steps.guard_prepare.outcome == 'success' && steps.guard_prepare.outputs.minutes != '' }}
+        timeout-minutes: ${{ fromJSON(steps.guard_prepare.outputs.minutes) }}
         env:
           PIKADEX_RELEASE_BUILD_ROOT: ${{ runner.temp }}/PikaDex-A2
           PIKADEX_SIMULATOR_DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.0
           PIKADEX_PYTHON_TEST_STEP_OUTCOME: ${{ steps.python_tests.outcome }}
         run: python3 Scripts/ci_catalog_verification.py prepare
 
+      - name: Guard catalog cache restore
+        id: guard_cache_restore
+        timeout-minutes: 1
+        continue-on-error: true
+        if: >-
+          always() &&
+          steps.cache_fingerprint.outcome == 'success' &&
+          steps.cache_fingerprint.outputs.cache_usable == 'true' &&
+          env.PIKADEX_CACHE_FORCED != 'true'
+        env:
+          PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
+          PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
+          PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
+        shell: bash
+        run: python3 Scripts/workload_deadline.py --max-minutes 10
+
       - name: Restore catalog cache
         id: catalog_cache_restore
         if: >-
+          steps.guard_cache_restore.outcome == 'success' &&
+          steps.guard_cache_restore.outputs.minutes != '' &&
           steps.cache_fingerprint.outcome == 'success' &&
           steps.cache_fingerprint.outputs.cache_usable == 'true' &&
           env.PIKADEX_CACHE_FORCED != 'true'
         uses: actions/cache/restore@v6
         continue-on-error: true
-        timeout-minutes: 10
+        timeout-minutes: ${{ fromJSON(steps.guard_cache_restore.outputs.minutes) }}
         env:
           SEGMENT_DOWNLOAD_TIMEOUT_MINS: "5"
         with:
           path: build/ci-catalog-cache/payload
           key: ${{ steps.cache_fingerprint.outputs.key }}
 
+      - name: Guard catalog verification
+        id: guard_catalog
+        timeout-minutes: 1
+        if: always() && steps.cache_fingerprint.outcome == 'success'
+        env:
+          PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
+          PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
+          PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
+        shell: bash
+        run: python3 Scripts/workload_deadline.py
+
       - name: Verify or generate catalog
         id: catalog_stage
-        if: always() && steps.cache_fingerprint.outcome == 'success'
+        if: ${{ always() && steps.guard_catalog.outcome == 'success' && steps.guard_catalog.outputs.minutes != '' && steps.cache_fingerprint.outcome == 'success' }}
+        timeout-minutes: ${{ fromJSON(steps.guard_catalog.outputs.minutes) }}
         env:
           PIKADEX_RELEASE_BUILD_ROOT: ${{ runner.temp }}/PikaDex-A2
           PIKADEX_SIMULATOR_DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.0
@@ -132,9 +297,30 @@ jobs:
           PIKADEX_CACHE_MATCHED_KEY: ${{ steps.catalog_cache_restore.outputs.cache-matched-key }}
         run: python3 Scripts/ci_catalog_verification.py catalog
 
+      - name: Guard catalog cache save
+        id: guard_cache_save
+        timeout-minutes: 1
+        continue-on-error: true
+        if: >-
+          always() &&
+          steps.cache_fingerprint.outcome == 'success' &&
+          steps.cache_fingerprint.outputs.cache_usable == 'true' &&
+          steps.catalog_stage.outcome == 'success' &&
+          steps.catalog_stage.outputs.cache_save_eligible == 'true' &&
+          env.PIKADEX_CACHE_FORCED != 'true'
+        env:
+          PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
+          PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
+          PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
+        shell: bash
+        run: python3 Scripts/workload_deadline.py --max-minutes 10
+
       - name: Save verified catalog cache
         id: catalog_cache_save
         if: >-
+          steps.guard_cache_save.outcome == 'success' &&
+          steps.guard_cache_save.outputs.minutes != '' &&
           always() &&
           steps.cache_fingerprint.outcome == 'success' &&
           steps.cache_fingerprint.outputs.cache_usable == 'true' &&
@@ -143,19 +329,38 @@ jobs:
           env.PIKADEX_CACHE_FORCED != 'true'
         uses: actions/cache/save@v6
         continue-on-error: true
-        timeout-minutes: 10
+        timeout-minutes: ${{ fromJSON(steps.guard_cache_save.outputs.minutes) }}
         with:
           path: build/ci-catalog-cache/payload
           key: ${{ steps.cache_fingerprint.outputs.key }}
 
+
+      - name: Guard catalog-stage evidence upload
+        id: guard_catalog_upload
+        timeout-minutes: 1
+        continue-on-error: true
+        if: >-
+          always() &&
+          steps.cache_fingerprint.outcome == 'success' &&
+          steps.catalog_stage.outcome == 'success'
+        env:
+          PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
+          PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
+          PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
+        shell: bash
+        run: python3 Scripts/workload_deadline.py --max-minutes 5
+
       - name: Upload catalog-stage qualification evidence
         if: >-
+          steps.guard_catalog_upload.outcome == 'success' &&
+          steps.guard_catalog_upload.outputs.minutes != '' &&
           always() &&
           steps.cache_fingerprint.outcome == 'success' &&
           steps.catalog_stage.outcome == 'success'
         uses: actions/upload-artifact@v7
         continue-on-error: true
-        timeout-minutes: 5
+        timeout-minutes: ${{ fromJSON(steps.guard_catalog_upload.outputs.minutes) }}
         with:
           name: pikadex-catalog-stage-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -169,39 +374,51 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Guard canonical app verification
+        id: guard_app
+        timeout-minutes: 1
+        if: always() && steps.checkout_source.outcome == 'success'
+        env:
+          PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
+          PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
+          PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
+        shell: bash
+        run: python3 Scripts/workload_deadline.py --emit-step-deadline
+
       - name: Build app and run canonical suites
         id: app_stage
-        if: always()
+        if: ${{ always() && steps.guard_app.outcome == 'success' && steps.guard_app.outputs.minutes != '' }}
+        timeout-minutes: ${{ fromJSON(steps.guard_app.outputs.minutes) }}
         env:
           PIKADEX_RELEASE_BUILD_ROOT: ${{ runner.temp }}/PikaDex-A2
           PIKADEX_SIMULATOR_DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.0
+          PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
+          PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
+          PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
+          PIKADEX_APP_STEP_DEADLINE_MONOTONIC: ${{ steps.guard_app.outputs.step_deadline_monotonic }}
         shell: bash
-        run: |
-          set +e
-          python3 Scripts/ci_catalog_verification.py app &
-          verifier_pid=$!
-          python3 Scripts/capture_enumeration_xcresult.py "$PIKADEX_RELEASE_BUILD_ROOT" \
-            --watch-verifier-pid "$verifier_pid" \
-            --wait-timeout-seconds 7200 \
-            --max-files 10000 \
-            --max-bytes 536870912 \
-            --copy-timeout-seconds 45 &
-          observer_pid=$!
-
-          wait "$verifier_pid"
-          verifier_status=$?
-          wait "$observer_pid"
-          observer_status=$?
-          if [ "$observer_status" -ne 0 ]; then
-            printf '::error::Enumeration result observer failed with status %s; canonical verifier status is %s\n' "$observer_status" "$verifier_status"
-          fi
-          exit "$verifier_status"
+        run: python3 Scripts/workload_deadline.py --supervise-app
 
       # Publish the staged enumeration result and sample surviving processes before cleanup.
-      - name: Capture hosted simulator diagnostics
-        if: always()
+      - name: Guard hosted simulator diagnostics
+        id: guard_capture
+        timeout-minutes: 1
         continue-on-error: true
-        timeout-minutes: 5
+        if: always() && steps.checkout_source.outcome == 'success'
+        env:
+          PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
+          PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
+          PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
+        shell: bash
+        run: python3 Scripts/workload_deadline.py --evidence --max-minutes 1 --reserve-minutes 5
+
+      - name: Capture hosted simulator diagnostics
+        if: ${{ always() && steps.guard_capture.outcome == 'success' && steps.guard_capture.outputs.minutes != '' }}
+        continue-on-error: true
+        timeout-minutes: ${{ fromJSON(steps.guard_capture.outputs.minutes) }}
         shell: bash
         run: |
           set +e
@@ -246,9 +463,44 @@ jobs:
           python3 -m Scripts.capture_simulator_failure snapshot "$build_root" \
             "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')"
 
+      - name: Guard early simulator cleanup
+        id: guard_cleanup
+        timeout-minutes: 1
+        continue-on-error: true
+        if: always() && steps.checkout_source.outcome == 'success'
+        env:
+          PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
+          PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
+          PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
+        shell: bash
+        run: python3 Scripts/workload_deadline.py --minimum-minutes 15 --max-minutes 14 --emit-step-deadline
+
+      - name: Clean disposable simulator
+        id: cleanup_simulator
+        if: ${{ always() && steps.checkout_source.outcome == 'success' && steps.guard_cleanup.outcome == 'success' && steps.guard_cleanup.outputs.minutes != '' }}
+        timeout-minutes: ${{ fromJSON(steps.guard_cleanup.outputs.minutes) }}
+        env:
+          PIKADEX_RELEASE_BUILD_ROOT: ${{ runner.temp }}/PikaDex-A2
+          PIKADEX_SIMULATOR_CLEANUP_DEADLINE_MONOTONIC: ${{ steps.guard_cleanup.outputs.step_deadline_monotonic }}
+        run: python3 Scripts/ci_catalog_verification.py cleanup
+
+      - name: Guard evidence finalization
+        id: guard_finalize
+        timeout-minutes: 1
+        if: always() && steps.checkout_source.outcome == 'success'
+        env:
+          PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
+          PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
+          PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
+        shell: bash
+        run: python3 Scripts/workload_deadline.py --evidence --max-minutes 2 --reserve-minutes 3
+
       - name: Finalize verification evidence
         id: finalize_verification
-        if: always()
+        if: ${{ always() && steps.guard_finalize.outcome == 'success' && steps.guard_finalize.outputs.minutes != '' }}
+        timeout-minutes: ${{ fromJSON(steps.guard_finalize.outputs.minutes) }}
         env:
           PIKADEX_RELEASE_BUILD_ROOT: ${{ runner.temp }}/PikaDex-A2
           PIKADEX_CACHE_RESTORE_OUTCOME: ${{ steps.catalog_cache_restore.outcome }}
@@ -263,18 +515,46 @@ jobs:
           PIKADEX_PREPARE_STEP_OUTCOME: ${{ steps.cache_fingerprint.outcome }}
           PIKADEX_CATALOG_STEP_OUTCOME: ${{ steps.catalog_stage.outcome }}
           PIKADEX_APP_STEP_OUTCOME: ${{ steps.app_stage.outcome }}
+          PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME: ${{ steps.cleanup_simulator.outcome }}
         run: python3 Scripts/ci_catalog_verification.py finalize
 
-      - name: Collect simulator failure logs
-        if: always()
+      - name: Guard simulator failure log collection
+        id: guard_collect
+        timeout-minutes: 1
         continue-on-error: true
+        if: always() && steps.checkout_source.outcome == 'success'
+        env:
+          PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
+          PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
+          PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
+        shell: bash
+        run: python3 Scripts/workload_deadline.py --evidence --max-minutes 1 --reserve-minutes 2
+
+      - name: Collect simulator failure logs
+        if: ${{ always() && steps.guard_collect.outcome == 'success' && steps.guard_collect.outputs.minutes != '' }}
+        continue-on-error: true
+        timeout-minutes: ${{ fromJSON(steps.guard_collect.outputs.minutes) }}
         shell: bash
         run: |
           python3 -m Scripts.capture_simulator_failure collect "${RUNNER_TEMP}/PikaDex-A2" \
             "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')"
 
+      - name: Guard final evidence upload
+        id: guard_upload
+        timeout-minutes: 1
+        if: always() && steps.checkout_source.outcome == 'success'
+        env:
+          PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}
+          PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}
+          PIKADEX_JOB_HEAD_SHA: ${{ steps.initial_budget.outputs.head_sha }}
+          PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}
+        shell: bash
+        run: python3 Scripts/workload_deadline.py --evidence --max-minutes 2
+
       - name: Upload verification evidence
-        if: always()
+        if: ${{ always() && steps.guard_upload.outcome == 'success' && steps.guard_upload.outputs.minutes != '' }}
+        timeout-minutes: ${{ fromJSON(steps.guard_upload.outputs.minutes) }}
         uses: actions/upload-artifact@v7
         with:
           name: pikadex-a2-verification

@@ -4,12 +4,14 @@ from __future__ import annotations
 import hashlib
 import json
 import errno
+import math
 import os
 from pathlib import Path
 import shutil
 import stat
 import subprocess
 import sys
+import time
 
 if __package__:
     from . import catalog_cache
@@ -1618,6 +1620,245 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             with Path(output_path).open("a", encoding="utf-8") as output:
                 output.write(f"{name}={value}\n")
 
+    def _cleanup_disposable_simulator_with_deadline(self, log: Path) -> None:
+        """Run the existing exact-owner cleanup only with its full bounded phase available."""
+        raw_deadline = os.environ.get("PIKADEX_SIMULATOR_CLEANUP_DEADLINE_MONOTONIC")
+        try:
+            deadline = float(raw_deadline) if raw_deadline is not None else math.nan
+        except ValueError:
+            deadline = math.nan
+        remaining = deadline - time.monotonic()
+        if not math.isfinite(deadline) or remaining < 12 * 60:
+            raise release.GateFailure(
+                "Simulator cleanup was not admitted with its full 12-minute bounded phase",
+                2,
+                "simulator_cleanup_not_admitted",
+            )
+        self._cleanup_disposable_ui_simulator(
+            log, deadline_monotonic=deadline
+        )
+        if time.monotonic() >= deadline:
+            raise release.GateFailure(
+                "Simulator cleanup completed after its deadline", 2,
+                "simulator_cleanup_not_admitted",
+            )
+
+    def _validate_simulator_cleanup_receipt(self, log: Path) -> None:
+        """Validate the run-bound ownership record without touching CoreSimulator."""
+        if not self._requires_disposable_ui_simulator():
+            return
+        record = self._read_ui_simulator_ownership()
+        device_identifier = record.get("deviceIdentifier")
+        owner_token = record.get("ownerToken")
+        device = record.get("device")
+        try:
+            canonical_identifier = str(release.uuid.UUID(device_identifier))
+            device_identifier = str(release.uuid.UUID(device.get("identifier")))
+            release.uuid.UUID(owner_token)
+        except (ValueError, TypeError, AttributeError) as error:
+            raise release.GateFailure(
+                "Early simulator cleanup ownership identity is invalid",
+                2,
+                "simulator_cleanup_unverified",
+            ) from error
+        stage_info = self.ui_simulator_info
+        if not isinstance(stage_info, dict):
+            raise release.GateFailure(
+                "Early simulator cleanup stage identity is invalid",
+                2,
+                "simulator_cleanup_unverified",
+            )
+        expected = stage_info.get("identifier")
+        if expected is not None:
+            try:
+                expected = str(release.uuid.UUID(expected))
+            except (ValueError, TypeError, AttributeError) as error:
+                raise release.GateFailure(
+                    "Early simulator cleanup stage identity is invalid",
+                    2,
+                    "simulator_cleanup_unverified",
+                ) from error
+        destination = self.ui_simulator_destination
+        if destination:
+            prefix = "platform=iOS Simulator,id="
+            if not isinstance(destination, str) or not destination.startswith(prefix):
+                raise release.GateFailure(
+                    "Early simulator cleanup stage destination is invalid",
+                    2,
+                    "simulator_cleanup_unverified",
+                )
+            try:
+                destination_identifier = str(release.uuid.UUID(destination[len(prefix):]))
+            except (ValueError, TypeError, AttributeError) as error:
+                raise release.GateFailure(
+                    "Early simulator cleanup stage destination is invalid",
+                    2,
+                    "simulator_cleanup_unverified",
+                ) from error
+        else:
+            destination_identifier = None
+        workflow = self._workflow_identity()
+        if (
+            record.get("state") != "deleted"
+            or canonical_identifier != device_identifier
+            or (expected is not None and expected != canonical_identifier)
+            or (destination_identifier is not None and destination_identifier != canonical_identifier)
+            or not isinstance(self.ui_simulator_owner_token, str)
+            or owner_token != self.ui_simulator_owner_token
+            or record.get("task") != VERIFICATION_PURPOSE
+            or record.get("verificationRoot") != str(self.root)
+            or not self._workflow_identity_is_complete(workflow)
+            or record.get("workflowIdentity") != workflow
+        ):
+            raise release.GateFailure(
+                "Early simulator cleanup proof is missing, mismatched, or incomplete",
+                2,
+                "simulator_cleanup_unverified",
+            )
+        with log.open("a", encoding="utf-8") as output:
+            output.write("validated same-run deleted simulator ownership record; no simulator command issued\n")
+
+    def _record_never_provisioned_cleanup(self) -> bool:
+        """Record no cleanup requirement only when this run proves provisioning never started."""
+        workflow = self._workflow_identity()
+        provision = self.gates.get("disposable_simulator_provision")
+        cleanup = self.gates.get("disposable_simulator_cleanup")
+        persisted_gates = self.manifest.get("gates")
+        workflow_outcomes = self.manifest.get("workflowStepOutcomes", {})
+        app_outcome = workflow_outcomes.get("PIKADEX_APP_STEP_OUTCOME")
+        cleanup_outcome = workflow_outcomes.get("PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME")
+        provision_log = self.evidence / "logs" / "disposable_simulator_provision.log"
+        provision_exit = self.evidence / "logs" / "disposable_simulator_provision.exit"
+        cleanup_log = self.evidence / "logs" / "disposable_simulator_cleanup.log"
+        cleanup_exit = self.evidence / "logs" / "disposable_simulator_cleanup.exit"
+        owner_path = self.evidence / "inventory" / "ui-simulator-ownership.json"
+        existing_disposition = self.manifest.get("simulatorCleanupDisposition")
+        expected_disposition = {
+            "status": "not_required",
+            "reason": "disposable simulator provision gate remained not_run",
+            "workflowIdentity": workflow,
+        }
+        try:
+            provision_log_is_empty = (
+                provision_log.is_file() and not provision_log.is_symlink() and provision_log.stat().st_size == 0
+            )
+            cleanup_log_is_empty = (
+                cleanup_log.is_file() and not cleanup_log.is_symlink() and cleanup_log.stat().st_size == 0
+            )
+            provision_never_started = (
+                provision_exit.is_file() and not provision_exit.is_symlink()
+                and provision_exit.read_text(encoding="utf-8") == "not_run\n"
+            )
+            cleanup_never_started = (
+                cleanup_exit.is_file() and not cleanup_exit.is_symlink()
+                and cleanup_exit.read_text(encoding="utf-8") in {"not_run\n", "not_required\n"}
+            )
+            inventory_directory_empty = (
+                not owner_path.parent.is_symlink()
+                and (
+                    not owner_path.parent.exists()
+                or (
+                    owner_path.parent.is_dir()
+                    and next(owner_path.parent.iterdir(), None) is None
+                )
+                )
+            )
+        except (OSError, UnicodeError):
+            return False
+        if not (
+            self._workflow_identity_is_complete(workflow)
+            and self.manifest.get("workflowIdentity") == workflow
+            and isinstance(self.first_failure, dict)
+            and self.first_failure.get("gate") != "disposable_simulator_cleanup"
+            and app_outcome in {"failure", "cancelled", "skipped"}
+            and cleanup_outcome == "skipped"
+            and isinstance(provision, dict)
+            and provision == {"status": "not_run", "exitCode": None, "failureKind": None}
+            and isinstance(persisted_gates, dict)
+            and persisted_gates.get("disposable_simulator_provision") == provision
+            and provision_never_started
+            and provision_log_is_empty
+            and isinstance(cleanup, dict)
+            and cleanup == {"status": "not_run", "exitCode": None, "failureKind": None}
+            and persisted_gates.get("disposable_simulator_cleanup") == cleanup
+            and cleanup_never_started
+            and cleanup_log_is_empty
+            and self.manifest.get("uiSimulatorOwnership") is None
+            and inventory_directory_empty
+            and not owner_path.exists()
+            and not owner_path.is_symlink()
+            and self.ui_simulator_info == {}
+            and self.ui_simulator_destination == ""
+            and self.ui_simulator_owner_token is None
+        ):
+            return False
+        if existing_disposition is not None and existing_disposition != expected_disposition:
+            return False
+        self.manifest["simulatorCleanupDisposition"] = expected_disposition
+        return True
+
+    @staticmethod
+    def _cleanup_not_admitted(log: Path) -> None:
+        raise release.GateFailure(
+            "Early simulator cleanup was skipped or failed; finalization will not retry deletion",
+            2,
+            "simulator_cleanup_not_admitted",
+        )
+
+    def _finalize_simulator_cleanup(self) -> None:
+        name = "disposable_simulator_cleanup"
+        if not self._requires_disposable_ui_simulator():
+            return
+        record = self.gates.get(name)
+        if not isinstance(record, dict):
+            record = {"status": "pending"}
+            self.gates[name] = record
+        status = record.get("status")
+        if status == "not_run" and self._record_never_provisioned_cleanup():
+            return
+        if status == "passed":
+            try:
+                if os.environ.get("PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME") != "success":
+                    raise release.GateFailure(
+                        "Simulator cleanup step did not complete successfully",
+                        2,
+                        "simulator_cleanup_unverified",
+                    )
+                self._validate_simulator_cleanup_receipt(self.evidence / "logs" / f"{name}.log")
+            except (release.GateFailure, release.VerificationError, OSError) as error:
+                exit_code = error.exit_code if isinstance(error, release.GateFailure) else 2
+                failure_kind = (
+                    error.failure_kind if isinstance(error, release.GateFailure)
+                    else "simulator_cleanup_unverified"
+                )
+                record.update({
+                    "status": "failed",
+                    "exitCode": exit_code,
+                    "failureKind": failure_kind or "simulator_cleanup_unverified",
+                    "failure": str(error),
+                })
+                if self.first_failure is None:
+                    self.first_failure = {
+                        "gate": name,
+                        "exitCode": exit_code,
+                        "failureKind": record["failureKind"],
+                        "message": str(error),
+                    }
+                (self.evidence / "logs" / f"{name}.exit").write_text(
+                    f"{exit_code}\n", encoding="utf-8"
+                )
+            return
+        if status == "failed":
+            if self.first_failure is None:
+                self.first_failure = {
+                    "gate": name,
+                    "exitCode": int(record.get("exitCode") or 2),
+                    "failureKind": record.get("failureKind") or "simulator_cleanup_unverified",
+                    "message": record.get("failure") or "Simulator cleanup did not complete",
+                }
+            return
+        self._gate(name, self._cleanup_not_admitted)
+
     def _finalize(self) -> int:
         try:
             self._load_stage_state()
@@ -1639,9 +1880,13 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             "PIKADEX_PREPARE_STEP_OUTCOME",
             "PIKADEX_CATALOG_STEP_OUTCOME",
             "PIKADEX_APP_STEP_OUTCOME",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME",
         )
         workflow_outcomes = {name: os.environ.get(name, "unknown") for name in workflow_steps}
-        previous_failures = [name for name, outcome in workflow_outcomes.items() if outcome != "success"]
+        previous_failures = [
+            name for name, outcome in workflow_outcomes.items()
+            if outcome != "success" and name != "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME"
+        ]
         self.manifest["workflowStepOutcomes"] = {
             name: outcome for name, outcome in workflow_outcomes.items()
         }
@@ -1666,8 +1911,10 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                     "failureKind": "runner_error",
                     "message": f"Could not record cache action outcomes: {error}",
                 }
+        if "disposable_simulator_cleanup" in self.gates:
+            self._finalize_simulator_cleanup()
+            self._save_stage_state()
         for name, action in (
-            ("disposable_simulator_cleanup", self._cleanup_disposable_ui_simulator),
             ("source_database_integrity", self._source_database_integrity),
             ("evidence_completeness", self._evidence_completeness),
         ):
@@ -1690,6 +1937,18 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             return self._catalog()
         if stage == "app":
             return self._app()
+        if stage == "cleanup":
+            self._load_stage_state()
+            name = "disposable_simulator_cleanup"
+            if name not in self.gates:
+                if not self._requires_disposable_ui_simulator():
+                    print("No disposable simulator cleanup is required for this run", flush=True)
+                    return 0
+                raise release.VerificationError("No owned simulator cleanup is required for this run")
+            self._gate(name, self._cleanup_disposable_simulator_with_deadline)
+            self._save_stage_state()
+            record = self.gates[name]
+            return 0 if record.get("status") == "passed" else int(record.get("exitCode") or 2)
         if stage == "finalize":
             return self._finalize()
         raise release.VerificationError(f"Unknown CI verification stage: {stage}")
@@ -1697,7 +1956,7 @@ class CICatalogVerificationRunner(release.VerificationRunner):
 
 def main() -> int:
     if len(sys.argv) != 2:
-        print("Usage: ci_catalog_verification.py <prepare|catalog|app|finalize>", file=sys.stderr)
+        print("Usage: ci_catalog_verification.py <prepare|catalog|app|cleanup|finalize>", file=sys.stderr)
         return 2
     runner = CICatalogVerificationRunner()
     try:
