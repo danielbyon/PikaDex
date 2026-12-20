@@ -4148,6 +4148,209 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertFalse((self.runner.evidence / "inventory/ui-simulator-ownership.json").exists())
         self.assertEqual(self.runner.manifest["runState"], "failed")
 
+    def _write_completed_non_ui_inventories(self):
+        inventory = self.runner.evidence / "inventory"
+        inventory.mkdir(exist_ok=True)
+        for name in ("Modules", "PokedexTests", "PokedexConcurrencyTests"):
+            suite = next(suite for suite in self.runner.configuration["suites"] if suite["name"] == name)
+            gate = f"enumerate_{name}"
+            self.runner.gates[gate].update({"status": "passed", "exitCode": 0})
+            (self.runner.evidence / "logs" / f"{gate}.exit").write_text("0\n", encoding="utf-8")
+            record = {
+                "suite": name,
+                **{key: suite[key] for key in ("scheme", "platform", "targetName", "targetIdentifier")},
+                "compiledExecutableTests": ["ExampleTests/testCase"],
+                "compiledExecutableCount": 1,
+                "sourceReconciliation": {"passed": True},
+            }
+            self.runner.suite_records[name] = dict(record)
+            release_verification.atomic_json(inventory / f"{name}.json", record)
+            release_verification.atomic_json(inventory / f"{name}-enumeration.json", {
+                "errors": [],
+                "values": [{
+                    "kind": "plan", "name": name,
+                    "children": [{
+                        "kind": "target", "name": suite["targetName"],
+                        "children": [{
+                            "kind": "class", "name": "ExampleTests",
+                            "children": [{"kind": "test", "name": "testCase()"}],
+                        }],
+                    }],
+                }],
+            })
+        return inventory
+
+    def test_finalizer_accepts_noop_cleanup_with_completed_pre_ui_inventories(self):
+        self._initialize_with_stage_state()
+        inventory = self._write_completed_non_ui_inventories()
+        expected_files = {path.name: path.read_bytes() for path in inventory.iterdir()}
+        failure = {
+            "gate": "execute_PokedexConcurrencyTests", "exitCode": 65,
+            "failureKind": "test_failure", "message": "XCTest failed before simulator provisioning",
+        }
+        self.runner.gates[failure["gate"]].update({
+            "status": "failed", "exitCode": 65, "failureKind": "test_failure",
+        })
+        self.runner.first_failure = failure
+        self.runner._write_manifest()
+        self.runner._save_stage_state()
+        workflow_outcomes = {
+            f"PIKADEX_{step}_STEP_OUTCOME": "success"
+            for step in ("VERIFICATION_ROOT", "XCODE", "PYTHON_TEST", "PREPARE", "CATALOG")
+        }
+        workflow_outcomes.update({
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "success",
+        })
+
+        with (
+            patch.dict(os.environ, workflow_outcomes),
+            patch.object(self.runner, "_run_simulator_command") as simulator_command,
+            patch.object(self.runner, "_record_cache_action_outcomes", return_value=None),
+            patch.object(self.runner, "_source_database_integrity", return_value=None),
+            patch.object(self.runner, "_evidence_completeness", return_value=None),
+            patch.object(self.runner, "_release_failure_reserve", return_value=None),
+        ):
+            self.assertTrue(self.runner._gate(
+                "disposable_simulator_cleanup", self.runner._cleanup_disposable_ui_simulator
+            ))
+            self.assertEqual(self.runner.gates["disposable_simulator_cleanup"]["status"], "passed")
+            result = self.runner._finalize()
+
+        simulator_command.assert_not_called()
+        self.assertEqual(result, 65)
+        self.assertEqual(self.runner.first_failure, failure)
+        self.assertEqual(self.runner.manifest["runState"], "failed")
+        self.assertEqual(self.runner.gates["disposable_simulator_provision"]["status"], "not_run")
+        self.assertEqual(self.runner.gates["disposable_simulator_cleanup"]["status"], "passed")
+        self.assertEqual(self.runner.manifest["simulatorCleanupDisposition"], {
+            "status": "not_required",
+            "reason": "disposable simulator provision gate remained not_run",
+            "workflowIdentity": self.runner._workflow_identity(),
+        })
+        self.assertEqual(
+            (self.runner.evidence / "logs/disposable_simulator_cleanup.exit").read_text(encoding="utf-8"),
+            "0\n",
+        )
+        self.assertEqual({path.name: path.read_bytes() for path in inventory.iterdir()}, expected_files)
+
+    def test_never_provisioned_cleanup_rejects_unverified_suite_evidence(self):
+        self._initialize_with_stage_state()
+        inventory = self._write_completed_non_ui_inventories()
+        self.runner.first_failure = {
+            "gate": "execute_PokedexConcurrencyTests", "exitCode": 65, "failureKind": "test_failure",
+        }
+        self.runner.manifest["workflowStepOutcomes"] = {
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "skipped",
+        }
+        good = inventory / "Modules-enumeration.json"
+        baseline = good.read_bytes()
+        alternate = self.runner.evidence / "fixture-enumeration"
+        alternate.write_bytes(baseline)
+
+        for label, mutate in (
+            ("wrong suite", lambda: good.write_bytes((inventory / "PokedexTests-enumeration.json").read_bytes())),
+            ("malformed JSON", lambda: good.write_text("{", encoding="utf-8")),
+            ("missing pair member", lambda: None),
+            ("symbolic-link entry", lambda: good.symlink_to(alternate)),
+            ("directory entry", good.mkdir),
+        ):
+            with self.subTest(label=label):
+                good.unlink()
+                try:
+                    mutate()
+                    self.assertFalse(self.runner._record_never_provisioned_cleanup())
+                    self.assertNotIn("simulatorCleanupDisposition", self.runner.manifest)
+                finally:
+                    if good.is_dir() and not good.is_symlink():
+                        good.rmdir()
+                    elif good.exists() or good.is_symlink():
+                        good.unlink()
+                    good.write_bytes(baseline)
+
+        receipt = self.runner.evidence / "logs/enumerate_Modules.exit"
+        receipt.write_text("in_progress\n", encoding="utf-8")
+        self.assertFalse(self.runner._record_never_provisioned_cleanup())
+        self.assertNotIn("simulatorCleanupDisposition", self.runner.manifest)
+        receipt.write_text("0\n", encoding="utf-8")
+
+        self.runner.first_failure["gate"] = "execute_Modules"
+        self.assertFalse(self.runner._record_never_provisioned_cleanup())
+        self.assertNotIn("simulatorCleanupDisposition", self.runner.manifest)
+
+    def test_never_provisioned_cleanup_refuses_unprotected_inventory_evidence(self):
+        self._initialize_with_stage_state()
+        inventory = self._write_completed_non_ui_inventories()
+        self.runner.first_failure = {
+            "gate": "execute_PokedexConcurrencyTests", "exitCode": 65, "failureKind": "test_failure",
+        }
+        self.runner.manifest["workflowStepOutcomes"] = {
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "skipped",
+        }
+        logs = self.runner.evidence / "logs"
+        displaced = self.runner.evidence / "fixture-displaced-logs"
+        logs.rename(displaced)
+        logs.symlink_to(displaced, target_is_directory=True)
+        try:
+            with self.subTest(path="symlinked logs parent"):
+                self.assertFalse(self.runner._record_never_provisioned_cleanup())
+        finally:
+            logs.unlink()
+            displaced.rename(logs)
+            self.runner.manifest.pop("simulatorCleanupDisposition", None)
+
+        for path, write_bit in (
+            (inventory, 0o020),
+            (inventory / "Modules.json", 0o002),
+            (logs, 0o002),
+            (logs / "enumerate_Modules.exit", 0o020),
+        ):
+            with self.subTest(path=path.relative_to(self.runner.evidence)):
+                mode = path.stat().st_mode & 0o777
+                path.chmod(mode | write_bit)
+                try:
+                    self.assertFalse(self.runner._record_never_provisioned_cleanup())
+                    self.assertNotIn("simulatorCleanupDisposition", self.runner.manifest)
+                finally:
+                    path.chmod(mode)
+                    self.runner.manifest.pop("simulatorCleanupDisposition", None)
+
+    def test_finalizer_does_not_write_through_a_displaced_logs_directory(self):
+        self._initialize_with_stage_state()
+        self.runner.first_failure = {
+            "gate": "execute_PokedexConcurrencyTests", "exitCode": 65, "failureKind": "test_failure",
+        }
+        self.assertTrue(self.runner._gate(
+            "disposable_simulator_cleanup", self.runner._cleanup_disposable_ui_simulator
+        ))
+        self.runner._write_manifest()
+        self.runner._save_stage_state()
+        logs = self.runner.evidence / "logs"
+        displaced = self.root / "fixture-displaced-logs"
+        logs.rename(displaced)
+        logs.symlink_to(displaced, target_is_directory=True)
+        before = {path.name: path.read_bytes() for path in displaced.iterdir()}
+        manifest_path = self.runner.evidence / "manifest.json"
+        original_manifest = manifest_path.read_bytes()
+
+        with (
+            patch.dict(os.environ, {"PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "success"}),
+            patch.object(self.runner, "_run_simulator_command") as simulator_command,
+            patch.object(self.runner, "_source_database_integrity", return_value=None),
+            patch.object(self.runner, "_evidence_completeness", return_value=None),
+        ):
+            result = self.runner._finalize()
+
+        simulator_command.assert_not_called()
+        self.assertEqual(
+            {path.name: path.read_bytes() for path in displaced.iterdir()}, before,
+            "Finalization must not rewrite logs through a symbolic link",
+        )
+        self.assertEqual(manifest_path.read_bytes(), original_manifest)
+        self.assertEqual(result, 2)
+
     def test_finalizer_rejects_successful_noop_cleanup_with_missing_provision_receipt(self):
         self._initialize_with_stage_state()
         self.runner.first_failure = {

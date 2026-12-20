@@ -1777,6 +1777,98 @@ class CICatalogVerificationRunner(release.VerificationRunner):
         with log.open("a", encoding="utf-8") as output:
             output.write("validated same-run deleted simulator ownership record; no simulator command issued\n")
 
+    @staticmethod
+    def _is_protected_evidence_path(path: Path, *, directory: bool = False) -> bool:
+        information = path.lstat()
+        return (
+            information.st_uid == os.getuid()
+            and not information.st_mode & 0o022
+            and (
+                stat.S_ISDIR(information.st_mode) if directory
+                else stat.S_ISREG(information.st_mode) and information.st_nlink == 1
+            )
+        )
+
+    def _inventory_contains_only_completed_enumerations(self, directory: Path) -> bool:
+        """Recognize the verifier's evidence written before disposable UI provisioning."""
+        try:
+            if not self._is_protected_evidence_path(directory, directory=True):
+                return False
+        except FileNotFoundError:
+            return True
+        entries = {path.name: path for path in directory.iterdir()}
+        if not entries:
+            return True
+
+        order = {gate: index for index, (gate, _) in enumerate(self._suite_plan())}
+        failure = order.get(self.first_failure["gate"])
+        provision = order.get("disposable_simulator_provision")
+        if failure is None or provision is None:
+            return False
+        for suite in self.configuration["suites"]:
+            name = suite["name"]
+            paths = [entries.pop(f"{name}{suffix}.json", None) for suffix in ("", "-enumeration")]
+            if all(path is None for path in paths):
+                continue
+            gate_name = f"enumerate_{name}"
+            gate = self.gates.get(gate_name, {})
+            if (
+                suite.get("disposableSimulator") is True
+                or order.get(gate_name, len(order)) >= min(failure, provision)
+                or not isinstance(gate, dict)
+                or gate.get("status") != "passed"
+                or type(gate.get("exitCode")) is not int or gate["exitCode"] != 0
+                or gate.get("failureKind") is not None or gate.get("failure") is not None
+                or any(path is None or not self._is_protected_evidence_path(path) for path in paths)
+            ):
+                return False
+            receipt = self.evidence / "logs" / f"{gate_name}.exit"
+            if not self._is_protected_evidence_path(receipt) or receipt.read_text(encoding="utf-8") != "0\n":
+                return False
+
+            saved = self.suite_records.get(name)
+            if not isinstance(saved, dict):
+                return False
+            # Execution adds results to stage state, not to the enumeration files.
+            expected = {
+                key: value for key, value in saved.items()
+                if key not in {"executionStarted", "resultVerification"}
+            }
+            if "targets" in expected:
+                targets = expected["targets"]
+                if not isinstance(targets, list) or any(not isinstance(target, dict) for target in targets):
+                    return False
+                expected["targets"] = [
+                    {key: value for key, value in target.items() if key != "resultVerification"}
+                    for target in targets
+                ]
+            record, raw = (json.loads(path.read_text(encoding="utf-8")) for path in paths)
+            reconciliation = expected.get("sourceReconciliation")
+            if (
+                record != expected
+                or expected.get("suite") != name
+                or any(expected.get(key) != suite[key] for key in ("scheme", "platform", "targetName", "targetIdentifier"))
+                or not isinstance(reconciliation, dict)
+                or reconciliation.get("passed") is not True
+                or not isinstance(raw, dict)
+            ):
+                return False
+            plans = raw.get("values")
+            if (
+                not isinstance(plans, list) or len(plans) != 1
+                or not isinstance(plans[0], dict)
+                or plans[0].get("kind") != "plan" or plans[0].get("name") != suite["scheme"]
+            ):
+                return False
+            cases = release.extract_enumerated_tests(raw, expected.get("targets"))
+            if (
+                expected.get("compiledExecutableTests") != sorted(cases)
+                or type(expected.get("compiledExecutableCount")) is not int
+                or expected["compiledExecutableCount"] != len(cases)
+            ):
+                return False
+        return not entries
+
     def _record_never_provisioned_cleanup(self) -> bool:
         """Record no cleanup requirement only when this run proves provisioning never started."""
         workflow = self._workflow_identity()
@@ -1786,10 +1878,11 @@ class CICatalogVerificationRunner(release.VerificationRunner):
         workflow_outcomes = self.manifest.get("workflowStepOutcomes", {})
         app_outcome = workflow_outcomes.get("PIKADEX_APP_STEP_OUTCOME")
         cleanup_outcome = workflow_outcomes.get("PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME")
-        provision_log = self.evidence / "logs" / "disposable_simulator_provision.log"
-        provision_exit = self.evidence / "logs" / "disposable_simulator_provision.exit"
-        cleanup_log = self.evidence / "logs" / "disposable_simulator_cleanup.log"
-        cleanup_exit = self.evidence / "logs" / "disposable_simulator_cleanup.exit"
+        logs = self.evidence / "logs"
+        provision_log = logs / "disposable_simulator_provision.log"
+        provision_exit = logs / "disposable_simulator_provision.exit"
+        cleanup_log = logs / "disposable_simulator_cleanup.log"
+        cleanup_exit = logs / "disposable_simulator_cleanup.exit"
         owner_path = self.evidence / "inventory" / "ui-simulator-ownership.json"
         existing_disposition = self.manifest.get("simulatorCleanupDisposition")
         expected_disposition = {
@@ -1798,6 +1891,11 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             "workflowIdentity": workflow,
         }
         try:
+            if (
+                not self._is_protected_evidence_path(self.evidence, directory=True)
+                or not self._is_protected_evidence_path(logs, directory=True)
+            ):
+                return False
             provision_log_is_empty = (
                 provision_log.is_file() and not provision_log.is_symlink() and provision_log.stat().st_size == 0
             )
@@ -1815,16 +1913,6 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             cleanup_completed_without_owner = (
                 cleanup_exit.is_file() and not cleanup_exit.is_symlink()
                 and cleanup_exit.read_text(encoding="utf-8") == "0\n"
-            )
-            inventory_directory_empty = (
-                not owner_path.parent.is_symlink()
-                and (
-                    not owner_path.parent.exists()
-                or (
-                    owner_path.parent.is_dir()
-                    and next(owner_path.parent.iterdir(), None) is None
-                )
-                )
             )
         except (OSError, UnicodeError):
             return False
@@ -1861,13 +1949,18 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             and persisted_gates.get("disposable_simulator_cleanup") == cleanup
             and cleanup_log_is_empty
             and self.manifest.get("uiSimulatorOwnership") is None
-            and inventory_directory_empty
-            and not owner_path.exists()
-            and not owner_path.is_symlink()
             and self.ui_simulator_info == {}
             and self.ui_simulator_destination == ""
             and self.ui_simulator_owner_token is None
         ):
+            return False
+        try:
+            if (
+                not self._inventory_contains_only_completed_enumerations(owner_path.parent)
+                or owner_path.is_symlink() or owner_path.exists()
+            ):
+                return False
+        except (OSError, ValueError, KeyError, TypeError, RecursionError, release.VerificationError):
             return False
         if existing_disposition is not None and existing_disposition != expected_disposition:
             return False
@@ -1937,6 +2030,19 @@ class CICatalogVerificationRunner(release.VerificationRunner):
         self._gate(name, self._cleanup_not_admitted)
 
     def _finalize(self) -> int:
+        # Recovery may create missing evidence, but must not use a displaced logs directory.
+        try:
+            self._validate_root()
+            for directory in (self.evidence, self.evidence / "logs"):
+                try:
+                    protected = self._is_protected_evidence_path(directory, directory=True)
+                except FileNotFoundError:
+                    break
+                if not protected:
+                    raise release.VerificationError(f"Unsafe finalization evidence directory: {directory}")
+        except (OSError, release.VerificationError) as error:
+            print(f"Refusing to finalize through unsafe evidence: {error}", file=sys.stderr)
+            return 2
         try:
             self._load_stage_state()
         except Exception as error:
