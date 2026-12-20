@@ -32,6 +32,16 @@ MAX_CLEANUP_PASSES = 2
 FINAL_CLEANUP_MEMBERSHIP_CHECKS = MAX_SUPERVISED_PROCESS_GROUPS
 
 
+class ProcessGroupLookupFailure(RuntimeError):
+    """A privacy-safe category for an unusable process-group snapshot."""
+
+    def __init__(self, category: str) -> None:
+        if category not in {"timeout", "launch_or_exit", "malformed_output"}:
+            raise ValueError("unsupported process-group lookup failure category")
+        self.category = category
+        super().__init__(f"process-group lookup {category}")
+
+
 def supervisor_cleanup_reserve_seconds(
     terminate_grace_seconds: float = 5.0,
 ) -> float:
@@ -269,19 +279,21 @@ def active_process_group_members(process_group_id: int) -> list[int] | None:
             timeout=PROCESS_GROUP_LOOKUP_TIMEOUT_SECONDS,
             start_new_session=True,
         )
+    except subprocess.TimeoutExpired:
+        raise ProcessGroupLookupFailure("timeout") from None
     except (OSError, subprocess.SubprocessError):
-        return None
+        raise ProcessGroupLookupFailure("launch_or_exit") from None
     members = []
     for line in result.stdout.splitlines():
         if not line.strip():
             continue
         fields = line.split(None, 2)
         if len(fields) != 3:
-            return None
+            raise ProcessGroupLookupFailure("malformed_output") from None
         try:
             pid, group = int(fields[0]), int(fields[1])
         except ValueError:
-            return None
+            raise ProcessGroupLookupFailure("malformed_output") from None
         if group == process_group_id and not fields[2].startswith("Z"):
             members.append(pid)
     return members
@@ -435,15 +447,27 @@ def _process_group_wrapper(command: list[str], child_status_fd: int | None = Non
         # Keep the process-group leader alive until command descendants exit.
         drain_deadline = time.monotonic() + GROUP_DRAIN_SECONDS
         lookup_failure_deadline = None
+        lookup_failure_category = None
         term_sent = False
         while True:
-            members = active_process_group_members(os.getpgrp())
+            try:
+                members = active_process_group_members(os.getpgrp())
+            except ProcessGroupLookupFailure as error:
+                members = None
+                lookup_failure_category = error.category
+            else:
+                lookup_failure_category = None
             if members is None:
                 if lookup_failure_deadline is None:
                     lookup_failure_deadline = time.monotonic() + GROUP_DRAIN_SECONDS
                 elif time.monotonic() >= lookup_failure_deadline:
                     # Do not signal a group whose membership cannot be checked.
                     # Exit nonzero so the parent records cleanup as uncertain.
+                    if lookup_failure_category is not None:
+                        print(
+                            f"process-group lookup {lookup_failure_category}",
+                            file=sys.stderr,
+                        )
                     return 125
                 time.sleep(0.05)
                 continue

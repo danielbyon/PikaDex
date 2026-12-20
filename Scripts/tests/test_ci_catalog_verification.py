@@ -703,6 +703,41 @@ class CICatalogVerificationStageTests(unittest.TestCase):
                 workload_deadline.stop_process_groups([leader], 0, 0.01)
             kill_group.assert_not_called()
 
+    def test_process_group_lookup_reports_only_fixed_failure_categories(self):
+        from subprocess import CalledProcessError, TimeoutExpired
+        from types import SimpleNamespace
+
+        cases = (
+            (TimeoutExpired(["ps"], 5), "timeout"),
+            (FileNotFoundError("private path must not escape"), "launch_or_exit"),
+            (CalledProcessError(2, ["ps"], stderr="private output must not escape"), "launch_or_exit"),
+            (None, "malformed_output"),
+        )
+        for failure, expected_category in cases:
+            with self.subTest(category=expected_category, failure=type(failure).__name__ if failure else "malformed"):
+                with patch.object(
+                    workload_deadline.subprocess,
+                    "run",
+                    side_effect=failure if failure is not None else None,
+                    return_value=SimpleNamespace(stdout="malformed"),
+                ):
+                    with self.assertRaises(workload_deadline.ProcessGroupLookupFailure) as raised:
+                        workload_deadline.active_process_group_members(12345)
+                self.assertEqual(raised.exception.category, expected_category)
+                self.assertEqual(str(raised.exception), f"process-group lookup {expected_category}")
+                self.assertIsNone(raised.exception.__cause__)
+                self.assertTrue(raised.exception.__suppress_context__)
+
+    def test_process_group_lookup_keeps_valid_empty_snapshot_distinct(self):
+        from types import SimpleNamespace
+
+        with patch.object(
+            workload_deadline.subprocess,
+            "run",
+            return_value=SimpleNamespace(stdout=""),
+        ):
+            self.assertEqual(workload_deadline.active_process_group_members(12345), [])
+
     def test_leader_exit_between_waitid_and_membership_snapshot_is_rechecked(self):
         from types import SimpleNamespace
 
@@ -954,12 +989,22 @@ class CICatalogVerificationStageTests(unittest.TestCase):
                     process.wait(timeout=5)
 
     def test_wrapper_bounds_unavailable_membership_without_group_signal(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+
+        diagnostic = StringIO()
         with patch.object(workload_deadline, "GROUP_DRAIN_SECONDS", 0.02), \
-                patch.object(workload_deadline, "active_process_group_members", return_value=None), \
-                patch.object(workload_deadline, "signal_group") as signal_group:
+                patch.object(
+                    workload_deadline,
+                    "active_process_group_members",
+                    side_effect=workload_deadline.ProcessGroupLookupFailure("timeout"),
+                ), \
+                patch.object(workload_deadline, "signal_group") as signal_group, \
+                redirect_stderr(diagnostic):
             status = workload_deadline._process_group_wrapper([sys.executable, "-c", "pass"])
         self.assertEqual(status, 125)
         signal_group.assert_not_called()
+        self.assertEqual(diagnostic.getvalue(), "process-group lookup timeout\n")
 
     def test_supervisor_reports_membership_uncertainty_as_failure(self):
         import time
@@ -1695,6 +1740,85 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertEqual(manifest["runState"], "failed")
         self.assertEqual(manifest["firstFailure"]["gate"], "app")
         self.assertEqual(manifest["workflowStepOutcomes"]["PIKADEX_APP_STEP_OUTCOME"], "failure")
+
+    def test_supervisor_cli_failure_reaches_existing_finalizer_step_outcome(self):
+        from contextlib import redirect_stderr
+        from datetime import datetime, timezone
+        from io import StringIO
+        import time
+
+        self._initialize_with_stage_state()
+        real_supervise = workload_deadline.supervise_processes
+        real_members = workload_deadline.active_process_group_members
+        lookup_failed = False
+
+        def fail_first_owned_lookup(group_id):
+            nonlocal lookup_failed
+            if not lookup_failed:
+                lookup_failed = True
+                raise workload_deadline.ProcessGroupLookupFailure("timeout")
+            return real_members(group_id)
+
+        def supervise_fixture_children(_verifier_command, _observer_factory, deadline, **kwargs):
+            return real_supervise(
+                [sys.executable, "-c", "pass"],
+                lambda _pid: [sys.executable, "-c", "pass"],
+                deadline,
+                terminate_grace_seconds=0.05,
+                poll_seconds=0.01,
+                completion_record=kwargs.get("completion_record"),
+                completion_binding=kwargs.get("completion_binding"),
+            )
+
+        started_at = datetime.now(timezone.utc).isoformat()
+        identity = {"run_id": "123456789", "run_attempt": "3", "head_sha": "a" * 40}
+        diagnostic = StringIO()
+        with (
+            patch.dict(os.environ, {
+                "RUNNER_TEMP": self.temporary_directory.name,
+                "PIKADEX_APP_STEP_DEADLINE_MONOTONIC": str(time.monotonic() + 600),
+            }),
+            patch.object(
+                workload_deadline,
+                "job_context_from_environment",
+                return_value=(identity, {"started_at": started_at}),
+            ),
+            patch.object(workload_deadline, "supervise_processes", side_effect=supervise_fixture_children),
+            patch.object(
+                workload_deadline,
+                "active_process_group_members",
+                side_effect=fail_first_owned_lookup,
+            ),
+            patch.object(sys, "argv", ["workload_deadline.py", "--supervise-app"]),
+            redirect_stderr(diagnostic),
+        ):
+            app_exit_code = workload_deadline.main()
+
+        self.assertTrue(lookup_failed)
+        self.assertEqual(app_exit_code, 2)
+        self.assertIn("process-group lookup timeout", diagnostic.getvalue())
+
+        app_step_outcome = "success" if app_exit_code == 0 else "failure"
+        outcomes = {
+            "PIKADEX_VERIFICATION_ROOT_STEP_OUTCOME": "success",
+            "PIKADEX_XCODE_STEP_OUTCOME": "success",
+            "PIKADEX_PYTHON_TEST_STEP_OUTCOME": "success",
+            "PIKADEX_PREPARE_STEP_OUTCOME": "success",
+            "PIKADEX_CATALOG_STEP_OUTCOME": "success",
+            "PIKADEX_APP_STEP_OUTCOME": app_step_outcome,
+        }
+        with (
+            patch.dict(os.environ, outcomes),
+            patch.object(self.runner, "_source_database_integrity", new=lambda _log: None),
+            patch.object(self.runner, "_evidence_completeness", new=lambda _log: None),
+        ):
+            finalizer_exit_code = self.runner._finalize()
+
+        manifest = json.loads((self.runner.evidence / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(finalizer_exit_code, 1)
+        self.assertEqual(manifest["runState"], "failed")
+        self.assertEqual(manifest["firstFailure"]["gate"], "app")
+        self.assertEqual(manifest["workflowStepOutcomes"]["PIKADEX_APP_STEP_OUTCOME"], app_step_outcome)
 
     def test_finalizer_does_not_pass_cancelled_or_skipped_app_stages(self):
         for app_outcome in ("cancelled", "skipped"):
