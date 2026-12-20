@@ -3902,6 +3902,89 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         )
         self.assertEqual(self.runner.manifest["runState"], "failed")
 
+    def test_finalizer_accepts_successful_noop_cleanup_before_provision(self):
+        self._initialize_with_stage_state()
+        self.runner.first_failure = {
+            "gate": "execute_Modules", "exitCode": 1,
+            "failureKind": "test_failure", "message": "app failed before simulator provisioning",
+        }
+        self.runner._save_stage_state()
+        workflow_outcomes = {
+            f"PIKADEX_{step}_STEP_OUTCOME": "success"
+            for step in ("VERIFICATION_ROOT", "XCODE", "PYTHON_TEST", "PREPARE", "CATALOG")
+        }
+        workflow_outcomes.update({
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "success",
+        })
+
+        with (
+            patch.dict(os.environ, workflow_outcomes),
+            patch.object(self.runner, "_run_simulator_command") as simulator_command,
+            patch.object(self.runner, "_record_cache_action_outcomes", return_value=None),
+            patch.object(self.runner, "_source_database_integrity", return_value=None),
+            patch.object(self.runner, "_evidence_completeness", return_value=None),
+            patch.object(self.runner, "_release_failure_reserve", return_value=None),
+        ):
+            self.assertTrue(self.runner._gate(
+                "disposable_simulator_cleanup", self.runner._cleanup_disposable_ui_simulator
+            ))
+            self.assertEqual(self.runner.gates["disposable_simulator_cleanup"]["status"], "passed")
+            self.assertEqual(
+                (self.runner.evidence / "logs/disposable_simulator_cleanup.exit").read_text(encoding="utf-8"),
+                "0\n",
+            )
+            result = self.runner._finalize()
+
+        simulator_command.assert_not_called()
+        self.assertEqual(result, 1)
+        self.assertEqual(self.runner.first_failure["gate"], "execute_Modules")
+        self.assertEqual(self.runner.first_failure["failureKind"], "test_failure")
+        self.assertEqual(self.runner.gates["disposable_simulator_cleanup"]["status"], "passed")
+        self.assertEqual(self.runner.manifest["simulatorCleanupDisposition"]["status"], "not_required")
+        self.assertIsNone(self.runner.manifest.get("uiSimulatorOwnership"))
+        self.assertFalse((self.runner.evidence / "inventory/ui-simulator-ownership.json").exists())
+        self.assertEqual(self.runner.manifest["runState"], "failed")
+
+    def test_finalizer_rejects_successful_noop_cleanup_with_missing_provision_receipt(self):
+        self._initialize_with_stage_state()
+        self.runner.first_failure = {
+            "gate": "execute_Modules", "exitCode": 1,
+            "failureKind": "test_failure", "message": "app failed before simulator provisioning",
+        }
+        self.runner._save_stage_state()
+        workflow_outcomes = {
+            f"PIKADEX_{step}_STEP_OUTCOME": "success"
+            for step in ("VERIFICATION_ROOT", "XCODE", "PYTHON_TEST", "PREPARE", "CATALOG")
+        }
+        workflow_outcomes.update({
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "success",
+        })
+
+        with (
+            patch.dict(os.environ, workflow_outcomes),
+            patch.object(self.runner, "_run_simulator_command") as simulator_command,
+            patch.object(self.runner, "_record_cache_action_outcomes", return_value=None),
+            patch.object(self.runner, "_source_database_integrity", return_value=None),
+            patch.object(self.runner, "_evidence_completeness", return_value=None),
+            patch.object(self.runner, "_release_failure_reserve", return_value=None),
+        ):
+            self.assertTrue(self.runner._gate(
+                "disposable_simulator_cleanup", self.runner._cleanup_disposable_ui_simulator
+            ))
+            (self.runner.evidence / "logs/disposable_simulator_provision.exit").unlink()
+            result = self.runner._finalize()
+
+        simulator_command.assert_not_called()
+        self.assertEqual(result, 1)
+        self.assertEqual(self.runner.first_failure["gate"], "execute_Modules")
+        self.assertNotIn("simulatorCleanupDisposition", self.runner.manifest)
+        self.assertEqual(self.runner.gates["disposable_simulator_cleanup"]["status"], "failed")
+        self.assertEqual(
+            self.runner.gates["disposable_simulator_cleanup"]["failureKind"], "simulator_cleanup_unverified"
+        )
+
     def test_finalizer_does_not_infer_no_provision_from_missing_owner_evidence(self):
         self._initialize_with_stage_state()
         self.runner.first_failure = {

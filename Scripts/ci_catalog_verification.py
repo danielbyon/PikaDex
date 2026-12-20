@@ -1812,6 +1812,10 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                 cleanup_exit.is_file() and not cleanup_exit.is_symlink()
                 and cleanup_exit.read_text(encoding="utf-8") in {"not_run\n", "not_required\n"}
             )
+            cleanup_completed_without_owner = (
+                cleanup_exit.is_file() and not cleanup_exit.is_symlink()
+                and cleanup_exit.read_text(encoding="utf-8") == "0\n"
+            )
             inventory_directory_empty = (
                 not owner_path.parent.is_symlink()
                 and (
@@ -1824,23 +1828,37 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             )
         except (OSError, UnicodeError):
             return False
+        cleanup_not_run = cleanup == {"status": "not_run", "exitCode": None, "failureKind": None}
+        cleanup_passed_without_owner = (
+            isinstance(cleanup, dict)
+            and cleanup.get("status") == "passed"
+            and type(cleanup.get("exitCode")) is int
+            and cleanup["exitCode"] == 0
+            and cleanup.get("failureKind") is None
+            and cleanup.get("failure") is None
+            and cleanup.get("simulatorObservation") == {"unavailable": "VerificationError"}
+            and set(cleanup).issubset({
+                "status", "startedAt", "finishedAt", "exitCode", "failureKind", "simulatorObservation",
+            })
+        )
+        cleanup_outcome_is_unstarted = cleanup_not_run and cleanup_outcome == "skipped" and cleanup_never_started
+        cleanup_outcome_is_noop = (
+            cleanup_passed_without_owner and cleanup_outcome == "success" and cleanup_completed_without_owner
+        )
         if not (
             self._workflow_identity_is_complete(workflow)
             and self.manifest.get("workflowIdentity") == workflow
             and isinstance(self.first_failure, dict)
             and self.first_failure.get("gate") != "disposable_simulator_cleanup"
             and app_outcome in {"failure", "cancelled", "skipped"}
-            and cleanup_outcome == "skipped"
             and isinstance(provision, dict)
             and provision == {"status": "not_run", "exitCode": None, "failureKind": None}
             and isinstance(persisted_gates, dict)
             and persisted_gates.get("disposable_simulator_provision") == provision
             and provision_never_started
             and provision_log_is_empty
-            and isinstance(cleanup, dict)
-            and cleanup == {"status": "not_run", "exitCode": None, "failureKind": None}
+            and (cleanup_outcome_is_unstarted or cleanup_outcome_is_noop)
             and persisted_gates.get("disposable_simulator_cleanup") == cleanup
-            and cleanup_never_started
             and cleanup_log_is_empty
             and self.manifest.get("uiSimulatorOwnership") is None
             and inventory_directory_empty
@@ -1873,7 +1891,7 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             record = {"status": "pending"}
             self.gates[name] = record
         status = record.get("status")
-        if status == "not_run" and self._record_never_provisioned_cleanup():
+        if status in {"not_run", "passed"} and self._record_never_provisioned_cleanup():
             return
         if status == "passed":
             try:
