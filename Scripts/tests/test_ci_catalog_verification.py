@@ -1719,6 +1719,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
 
     def test_finalizer_records_app_step_failure_even_with_valid_stage_state(self):
         self._initialize_with_stage_state()
+        output_path = self.root / "finalizer-output.txt"
 
         outcomes = {
             "PIKADEX_VERIFICATION_ROOT_STEP_OUTCOME": "success",
@@ -1729,7 +1730,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             "PIKADEX_APP_STEP_OUTCOME": "failure",
         }
         with (
-            patch.dict(os.environ, outcomes),
+            patch.dict(os.environ, {**outcomes, "GITHUB_OUTPUT": str(output_path)}),
             patch.object(self.runner, "_source_database_integrity", new=lambda _log: None),
             patch.object(self.runner, "_evidence_completeness", new=lambda _log: None),
         ):
@@ -1740,6 +1741,139 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertEqual(manifest["runState"], "failed")
         self.assertEqual(manifest["firstFailure"]["gate"], "app")
         self.assertEqual(manifest["workflowStepOutcomes"]["PIKADEX_APP_STEP_OUTCOME"], "failure")
+        outputs = dict(line.split("=", 1) for line in output_path.read_text(encoding="utf-8").splitlines())
+        self.assertEqual(outputs["terminal_run_state"], "failed")
+        self.assertEqual(outputs["terminal_run_id"], self.runner._workflow_identity()["runId"])
+        self.assertEqual(outputs["terminal_run_attempt"], self.runner._workflow_identity()["runAttempt"])
+        self.assertEqual(outputs["terminal_workflow_ref"], self.runner._workflow_identity()["workflowRef"])
+        self.assertEqual(outputs["terminal_workflow_sha"], self.runner._workflow_identity()["workflowSha"])
+
+    def test_terminal_evidence_output_rejects_invalid_or_stale_persisted_state(self):
+        self._initialize_with_stage_state()
+        identity = self.runner._workflow_identity()
+        output_path = self.root / "terminal-output.txt"
+        terminal = {
+            "task": ci_verification.VERIFICATION_PURPOSE,
+            "workflowIdentity": identity,
+            "runState": "failed",
+            "firstFailure": {"gate": "app", "exitCode": 1},
+            "finishedAt": "2026-12-18T10:00:00+00:00",
+            "gates": {},
+            "suites": {},
+        }
+
+        invalid_cases = {
+            "in_progress": {**terminal, "runState": "in_progress"},
+            "stale_run": {**terminal, "workflowIdentity": {**identity, "runId": "123456788"}},
+            "malformed_finish_time": {**terminal, "finishedAt": "not-a-time"},
+        }
+        for name, manifest in invalid_cases.items():
+            with self.subTest(name=name):
+                output_path.write_text("", encoding="utf-8")
+                self.runner.manifest = manifest
+                state = {
+                    "schemaVersion": ci_verification.STAGE_STATE_SCHEMA_VERSION,
+                    "task": ci_verification.VERIFICATION_PURPOSE,
+                    "runnerRoot": str(self.runner.root),
+                    "workflow": identity,
+                    "manifest": manifest,
+                }
+                (self.runner.evidence / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+                self.runner.stage_state_path.write_text(json.dumps(state), encoding="utf-8")
+                with (
+                    patch.dict(os.environ, {"GITHUB_OUTPUT": str(output_path)}),
+                    self.assertRaises(release_verification.VerificationError),
+                ):
+                    self.runner._publish_terminal_evidence_output()
+                self.assertEqual(output_path.read_text(encoding="utf-8"), "")
+
+        output_path.write_text("", encoding="utf-8")
+        self.runner.manifest = terminal
+        (self.runner.evidence / "manifest.json").write_text(json.dumps(terminal), encoding="utf-8")
+        self.runner.stage_state_path.write_text(
+            json.dumps({
+                "schemaVersion": ci_verification.STAGE_STATE_SCHEMA_VERSION,
+                "task": ci_verification.VERIFICATION_PURPOSE,
+                "runnerRoot": str(self.runner.root),
+                "workflow": identity,
+                "manifest": {**terminal, "runState": "in_progress"},
+            }),
+            encoding="utf-8",
+        )
+        with (
+            patch.dict(os.environ, {"GITHUB_OUTPUT": str(output_path)}),
+            self.assertRaises(release_verification.VerificationError),
+        ):
+            self.runner._publish_terminal_evidence_output()
+        self.assertEqual(output_path.read_text(encoding="utf-8"), "")
+
+        output_path.write_text("", encoding="utf-8")
+        (self.runner.evidence / "manifest.json").write_text("{", encoding="utf-8")
+        with (
+            patch.dict(os.environ, {"GITHUB_OUTPUT": str(output_path)}),
+            self.assertRaises(release_verification.VerificationError),
+        ):
+            self.runner._publish_terminal_evidence_output()
+        self.assertEqual(output_path.read_text(encoding="utf-8"), "")
+
+    def test_terminal_evidence_output_accepts_matching_passed_manifest(self):
+        self._initialize_with_stage_state()
+        identity = self.runner._workflow_identity()
+        output_path = self.root / "terminal-output.txt"
+        manifest = {
+            "task": ci_verification.VERIFICATION_PURPOSE,
+            "workflowIdentity": identity,
+            "runState": "passed",
+            "firstFailure": None,
+            "finishedAt": "2026-12-18T10:00:00+00:00",
+            "gates": {},
+            "suites": {},
+        }
+        self.runner.manifest = manifest
+        state = {
+            "schemaVersion": ci_verification.STAGE_STATE_SCHEMA_VERSION,
+            "task": ci_verification.VERIFICATION_PURPOSE,
+            "runnerRoot": str(self.runner.root),
+            "workflow": identity,
+            "manifest": manifest,
+        }
+        (self.runner.evidence / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        self.runner.stage_state_path.write_text(json.dumps(state), encoding="utf-8")
+
+        with patch.dict(os.environ, {"GITHUB_OUTPUT": str(output_path)}):
+            self.runner._publish_terminal_evidence_output()
+
+        outputs = dict(line.split("=", 1) for line in output_path.read_text(encoding="utf-8").splitlines())
+        self.assertEqual(outputs["terminal_run_state"], "passed")
+        self.assertEqual(outputs["terminal_run_id"], identity["runId"])
+
+    def test_finalizer_does_not_publish_upload_eligibility_before_stage_state_persists(self):
+        self._initialize_with_stage_state()
+        output_path = self.root / "interrupted-finalizer-output.txt"
+        outcomes = {
+            f"PIKADEX_{step}_STEP_OUTCOME": "success"
+            for step in ("VERIFICATION_ROOT", "XCODE", "PYTHON_TEST", "PREPARE", "CATALOG", "APP", "SIMULATOR_CLEANUP")
+        }
+        save_stage_state = self.runner._save_stage_state
+
+        def interrupt_after_terminal_manifest_write():
+            if self.runner.manifest.get("finishedAt"):
+                raise OSError("simulated interruption")
+            save_stage_state()
+
+        with (
+            patch.dict(os.environ, {**outcomes, "GITHUB_OUTPUT": str(output_path)}),
+            patch.object(self.runner, "_source_database_integrity", return_value=None),
+            patch.object(self.runner, "_evidence_completeness", return_value=None),
+            patch.object(self.runner, "_save_stage_state", side_effect=interrupt_after_terminal_manifest_write),
+            self.assertRaises(OSError),
+        ):
+            self.runner._finalize()
+        self.assertFalse(output_path.exists())
+        manifest = json.loads((self.runner.evidence / "manifest.json").read_text(encoding="utf-8"))
+        state = json.loads(self.runner.stage_state_path.read_text(encoding="utf-8"))
+        self.assertIn(manifest["runState"], {"passed", "failed"})
+        self.assertNotEqual(state["manifest"], manifest)
 
     def test_supervisor_cli_failure_reaches_existing_finalizer_step_outcome(self):
         from contextlib import redirect_stderr
@@ -3322,6 +3456,13 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertIn("always()", upload_step)
         self.assertIn("if-no-files-found: error", upload_step)
         self.assertIn("path: ${{ runner.temp }}/PikaDex-A2/evidence/", upload_step)
+        self.assertIn("steps.finalize_verification.outputs.terminal_run_state == 'passed'", upload_step)
+        self.assertIn("steps.finalize_verification.outputs.terminal_run_state == 'failed'", upload_step)
+        self.assertIn("steps.finalize_verification.outputs.terminal_run_id == github.run_id", upload_step)
+        self.assertIn("steps.finalize_verification.outputs.terminal_run_attempt == github.run_attempt", upload_step)
+        self.assertIn("steps.finalize_verification.outputs.terminal_workflow_ref == github.workflow_ref", upload_step)
+        self.assertIn("steps.finalize_verification.outputs.terminal_workflow_sha == github.workflow_sha", upload_step)
+        self.assertNotIn("steps.finalize_verification.outcome == 'success'", upload_step)
         finalizer_step = workflow[finalize:].split("      - name: Guard simulator failure log collection", 1)[0]
         self.assertNotIn("continue-on-error", finalizer_step)
         self.assertIn("continue-on-error: true", workflow[collect:upload])

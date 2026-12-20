@@ -6,6 +6,7 @@ import json
 import errno
 import math
 import os
+from datetime import datetime
 from pathlib import Path
 import shutil
 import stat
@@ -1620,6 +1621,64 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             with Path(output_path).open("a", encoding="utf-8") as output:
                 output.write(f"{name}={value}\n")
 
+    def _publish_terminal_evidence_output(self) -> None:
+        """Expose upload eligibility only after matching terminal files are persisted."""
+        output_path = os.environ.get("GITHUB_OUTPUT")
+        if not output_path:
+            return
+
+        identity = self._workflow_identity()
+        if not self._workflow_identity_is_complete(identity):
+            raise release.VerificationError("Terminal evidence has no complete current workflow identity")
+        try:
+            persisted_manifest = json.loads(
+                (self.evidence / "manifest.json").read_text(encoding="utf-8")
+            )
+            persisted_state = json.loads(self.stage_state_path.read_text(encoding="utf-8"))
+            if not isinstance(persisted_manifest, dict) or not isinstance(persisted_state, dict):
+                raise release.VerificationError("Persisted terminal evidence is not a JSON object")
+            finished_at = persisted_manifest.get("finishedAt")
+            finished = datetime.fromisoformat(finished_at.replace("Z", "+00:00"))
+        except (OSError, UnicodeError, json.JSONDecodeError, AttributeError, TypeError, ValueError) as error:
+            raise release.VerificationError("Persisted terminal evidence could not be validated") from error
+
+        run_state = persisted_manifest.get("runState") if isinstance(persisted_manifest, dict) else None
+        first_failure = persisted_manifest.get("firstFailure")
+        if (
+            persisted_manifest != self.manifest
+            or persisted_manifest.get("task") != VERIFICATION_PURPOSE
+            or persisted_manifest.get("workflowIdentity") != identity
+            or run_state not in {"passed", "failed"}
+            or not isinstance(persisted_manifest.get("gates"), dict)
+            or not isinstance(persisted_manifest.get("suites"), dict)
+            or (run_state == "passed" and first_failure is not None)
+            or (run_state == "failed" and (
+                not isinstance(first_failure, dict)
+                or not isinstance(first_failure.get("gate"), str)
+                or type(first_failure.get("exitCode")) is not int
+            ))
+            or finished.tzinfo is None
+            or finished.utcoffset() is None
+            or persisted_state.get("schemaVersion") != STAGE_STATE_SCHEMA_VERSION
+            or persisted_state.get("task") != VERIFICATION_PURPOSE
+            or persisted_state.get("runnerRoot") != str(self.root)
+            or persisted_state.get("workflow") != identity
+            or persisted_state.get("manifest") != persisted_manifest
+        ):
+            raise release.VerificationError("Persisted terminal evidence is stale, incomplete, or mismatched")
+
+        values = (
+            ("terminal_run_state", run_state),
+            ("terminal_run_id", identity["runId"]),
+            ("terminal_run_attempt", identity["runAttempt"]),
+            ("terminal_workflow_ref", identity["workflowRef"]),
+            ("terminal_workflow_sha", identity["workflowSha"]),
+        )
+        if any("\n" in value or "\r" in value for _, value in values):
+            raise release.VerificationError("Terminal evidence workflow identity is not safe for step output")
+        with Path(output_path).open("a", encoding="utf-8") as output:
+            output.writelines(f"{name}={value}\n" for name, value in values)
+
     def _cleanup_disposable_simulator_with_deadline(self, log: Path) -> None:
         """Run the existing exact-owner cleanup only with its full bounded phase available."""
         raw_deadline = os.environ.get("PIKADEX_SIMULATOR_CLEANUP_DEADLINE_MONOTONIC")
@@ -1927,6 +1986,7 @@ class CICatalogVerificationRunner(release.VerificationRunner):
         self.manifest["firstFailure"] = self.first_failure
         self._write_manifest()
         self._save_stage_state()
+        self._publish_terminal_evidence_output()
         print(f"Verification {'failed' if self.first_failure else 'passed'}; evidence: {self.evidence}", flush=True)
         return int(self.first_failure["exitCode"]) if self.first_failure else 0
 

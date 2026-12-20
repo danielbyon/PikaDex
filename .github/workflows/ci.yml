@@ -553,7 +553,13 @@ jobs:
         run: python3 Scripts/workload_deadline.py --evidence --max-minutes 2
 
       - name: Upload verification evidence
-        if: ${{ always() && steps.guard_upload.outcome == 'success' && steps.guard_upload.outputs.minutes != '' }}
+        if: >-
+          ${{ always() && steps.guard_upload.outcome == 'success' && steps.guard_upload.outputs.minutes != '' &&
+          (steps.finalize_verification.outputs.terminal_run_state == 'passed' || steps.finalize_verification.outputs.terminal_run_state == 'failed') &&
+          steps.finalize_verification.outputs.terminal_run_id == github.run_id &&
+          steps.finalize_verification.outputs.terminal_run_attempt == github.run_attempt &&
+          steps.finalize_verification.outputs.terminal_workflow_ref == github.workflow_ref &&
+          steps.finalize_verification.outputs.terminal_workflow_sha == github.workflow_sha }}
         timeout-minutes: ${{ fromJSON(steps.guard_upload.outputs.minutes) }}
         uses: actions/upload-artifact@v7
         with:
