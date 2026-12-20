@@ -1,4 +1,6 @@
+import contextlib
 import hashlib
+import io
 import json
 import os
 import signal
@@ -7,7 +9,10 @@ import subprocess
 import sys
 from pathlib import Path
 import tempfile
+import textwrap
 import unittest
+import urllib.error
+import urllib.request
 from unittest.mock import Mock, patch
 
 from Scripts import ci_catalog_verification as ci_verification
@@ -1107,6 +1112,14 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertNotIn("wait \"$verifier_pid\"", supervisor)
         initial = blocks["Verify job workload budget"]
         self.assertIn("timeout-minutes: 1", initial)
+        self.assertIn(
+            "permissions:\n  contents: read\n\njobs:\n  macos:\n    permissions:\n      actions: read\n      contents: read",
+            workflow,
+        )
+        self.assertEqual(workflow.count("GITHUB_TOKEN: ${{ github.token }}"), 1)
+        self.assertIn("GITHUB_TOKEN: ${{ github.token }}", initial)
+        self.assertIn('"Authorization": f"Bearer {token}"', initial)
+        self.assertIn("urllib.request.build_opener(RejectRedirects())", initial)
         self.assertIn('("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")', initial)
         self.assertIn('workflow_sha = os.environ["GITHUB_SHA"]', initial)
         self.assertIn('workflow_definition_sha = os.environ.get("GITHUB_WORKFLOW_SHA")', initial)
@@ -1161,6 +1174,195 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertIn("continue-on-error: true", blocks["Upload catalog-stage qualification evidence"])
         self.assertIn("continue-on-error: true", blocks["Collect simulator failure logs"])
         self.assertIn("always()", blocks["Finalize verification evidence"])
+
+    def _run_initial_budget_inline_step(self, token, opener_behavior):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text(
+            encoding="utf-8"
+        )
+        start = workflow.index("      - name: Verify job workload budget")
+        end = workflow.index("\n      - name:", start + 1)
+        step = workflow[start:end]
+        shell_lines = step.split("        run: |\n", 1)[1].splitlines()
+        self.assertEqual(shell_lines[0].strip(), "python3 - <<'PY'")
+        heredoc_end = next(index for index, line in enumerate(shell_lines[1:], 1)
+                           if line.strip() == "PY")
+        script = textwrap.dedent("\n".join(shell_lines[1:heredoc_end]))
+        token_value = token
+        expected_head = "a" * 40
+        merge_sha = "b" * 40
+        event = {"pull_request": {"head": {"sha": expected_head}}}
+        output = self.root / "initial-budget-output"
+        event_path = self.root / "initial-budget-event.json"
+        self.root.mkdir(parents=True, exist_ok=True)
+        event_path.write_text(json.dumps(event), encoding="utf-8")
+        environment = {
+            "GITHUB_RUN_ID": "50123456789",
+            "GITHUB_RUN_ATTEMPT": "2",
+            "GITHUB_SHA": merge_sha,
+            "GITHUB_WORKFLOW_SHA": "c" * 40,
+            "GITHUB_REPOSITORY": "danielbyon/PikaDex",
+            "GITHUB_WORKFLOW": "PikaDex CI",
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_EVENT_PATH": str(event_path),
+            "GITHUB_OUTPUT": str(output),
+        }
+        if token_value is not None:
+            environment["GITHUB_TOKEN"] = token_value
+        requests = []
+        redirect_handlers = []
+
+        class Response(io.BytesIO):
+            status = 200
+
+        class FakeOpener:
+            def open(self, request, timeout):
+                requests.append((request, timeout))
+                response = opener_behavior(request, timeout, redirect_handlers)
+                return Response(response) if isinstance(response, bytes) else response
+
+        def build_fake_opener(handler):
+            redirect_handlers.append(handler)
+            return FakeOpener()
+
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        exit_reason = None
+        with (
+            patch.dict(os.environ, environment, clear=True),
+            patch("urllib.request.build_opener", side_effect=build_fake_opener),
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(stderr),
+        ):
+            try:
+                exec(compile(script, "ci.yml:initial_budget", "exec"), {"__name__": "__main__"})
+            except SystemExit as error:
+                exit_reason = error.code
+        contents = output.read_text(encoding="utf-8") if output.exists() else ""
+        return exit_reason, contents, stdout.getvalue(), stderr.getvalue(), requests, redirect_handlers
+
+    def test_initial_budget_inline_step_authenticates_exact_response(self):
+        token = "synthetic-read-token"
+
+        def respond(request, timeout, _handlers):
+            from datetime import datetime, timedelta, timezone
+
+            payload = {
+                "total_count": 1,
+                "jobs": [{
+                    "id": 987654321,
+                    "run_id": 50123456789,
+                    "run_attempt": 2,
+                    "name": "macos",
+                    "workflow_name": "PikaDex CI",
+                    "head_sha": "a" * 40,
+                    "started_at": (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat(),
+                }],
+            }
+            return json.dumps(payload).encode("utf-8")
+
+        exit_reason, contents, stdout, stderr, requests, handlers = self._run_initial_budget_inline_step(
+            token, respond
+        )
+        self.assertIsNone(exit_reason)
+        self.assertEqual(len(requests), 1)
+        request, timeout = requests[0]
+        self.assertEqual(
+            request.full_url,
+            "https://api.github.com/repos/danielbyon/PikaDex/actions/runs/50123456789/attempts/2/jobs?per_page=100",
+        )
+        self.assertEqual(request.get_header("Authorization"), f"Bearer {token}")
+        self.assertEqual(timeout, 5)
+        self.assertEqual(len(handlers), 1)
+        self.assertGreater(int(next(line.split("=", 1)[1] for line in contents.splitlines()
+                                    if line.startswith("minutes="))), 0)
+        self.assertIn("job_id=987654321\n", contents)
+        context = json.loads(next(line.split("=", 1)[1] for line in contents.splitlines()
+                                  if line.startswith("job_context=")))
+        self.assertEqual(context["jobHeadSha"], "a" * 40)
+        self.assertEqual(context["eventSha"], "b" * 40)
+        self.assertNotIn(token, contents + stdout + stderr)
+
+    def test_initial_budget_inline_step_rejects_missing_or_rejected_token_without_fallback(self):
+        calls = []
+
+        def should_not_open(request, timeout, _handlers):
+            calls.append((request, timeout))
+            return Response(b"{}")
+
+        exit_reason, contents, stdout, stderr, requests, handlers = self._run_initial_budget_inline_step(
+            None, should_not_open
+        )
+        self.assertEqual(exit_reason, "GitHub API credential is missing or malformed")
+        self.assertEqual(requests, [])
+        self.assertEqual(handlers, [])
+        self.assertEqual(contents, "")
+        self.assertEqual(calls, [])
+
+        token = "synthetic-read-token"
+
+        def reject(request, timeout, _handlers):
+            raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", {}, io.BytesIO(token.encode()))
+
+        exit_reason, contents, stdout, stderr, requests, _handlers = self._run_initial_budget_inline_step(
+            token, reject
+        )
+        self.assertEqual(exit_reason, "Jobs API request failed")
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0][0].get_header("Authorization"), f"Bearer {token}")
+        self.assertEqual(contents, "")
+        self.assertIn("jobs_api_failure=http_error", stderr)
+        self.assertNotIn(token, contents + stdout + stderr)
+
+    def test_initial_budget_inline_step_rejects_identity_mismatch_without_fallback(self):
+        def mismatched(request, timeout, _handlers):
+            from datetime import datetime, timezone
+
+            payload = {
+                "total_count": 1,
+                "jobs": [{
+                    "id": 987654321,
+                    "run_id": 50123456789,
+                    "run_attempt": 2,
+                    "name": "macos",
+                    "workflow_name": "PikaDex CI",
+                    "head_sha": "d" * 40,
+                    "started_at": datetime.now(timezone.utc).isoformat(),
+                }],
+            }
+            return json.dumps(payload).encode("utf-8")
+
+        token = "synthetic-read-token"
+        exit_reason, contents, stdout, stderr, requests, _handlers = self._run_initial_budget_inline_step(
+            token, mismatched
+        )
+        self.assertEqual(exit_reason, "macos job identity mismatch")
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0][0].get_header("Authorization"), f"Bearer {token}")
+        self.assertEqual(contents, "")
+        self.assertNotIn(token, contents + stdout + stderr)
+
+    def test_initial_budget_inline_step_rejects_redirect_before_following(self):
+        token = "synthetic-read-token"
+
+        def redirect(request, timeout, handlers):
+            self.assertEqual(len(handlers), 1)
+            handler = handlers[0]
+            self.assertLess(handler.handler_order, urllib.request.HTTPRedirectHandler.handler_order)
+            self.assertEqual(request.get_header("Authorization"), f"Bearer {token}")
+            handler.http_error_302(
+                request, io.BytesIO(), 302, "Found", {"Location": "https://attacker.invalid/jobs"}
+            )
+            self.fail("redirect handler returned instead of rejecting")
+
+        exit_reason, contents, stdout, stderr, requests, handlers = self._run_initial_budget_inline_step(
+            token, redirect
+        )
+        self.assertEqual(exit_reason, "Jobs API request failed")
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(len(handlers), 1)
+        self.assertIn("jobs_api_failure=redirect_rejected", stderr)
+        self.assertNotIn("attacker.invalid", contents + stdout + stderr)
+        self.assertNotIn(token, contents + stdout + stderr)
 
     def setUp(self):
         self.temporary_directory = tempfile.TemporaryDirectory(
