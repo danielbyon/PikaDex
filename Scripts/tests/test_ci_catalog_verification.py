@@ -1,19 +1,1369 @@
+import contextlib
 import hashlib
+import io
 import json
 import os
+import signal
 import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
+import textwrap
 import unittest
-from unittest.mock import patch
+import urllib.error
+import urllib.request
+from unittest.mock import Mock, patch
 
 from Scripts import ci_catalog_verification as ci_verification
 from Scripts import pokemon_reference_verification as reference_verification
 from Scripts import release_verification
+from Scripts import workload_deadline
 from Scripts.tests.fixtures.reference_database import create_reference_database
 
 
 class CICatalogVerificationStageTests(unittest.TestCase):
+    def test_job_head_binding_separates_pr_source_from_merge_sha(self):
+        source_sha = "a" * 40
+        merge_sha = "b" * 40
+        payload = {"pull_request": {"head": {"sha": source_sha}}}
+        self.assertEqual(
+            workload_deadline.expected_job_head_sha("pull_request", merge_sha, payload),
+            source_sha,
+        )
+        self.assertEqual(
+            workload_deadline.expected_job_head_sha("push", merge_sha, None), merge_sha
+        )
+        for invalid in (None, {}, {"pull_request": {}},
+                        {"pull_request": {"head": {"sha": "short"}}}):
+            with self.subTest(payload=invalid), self.assertRaises(ValueError):
+                workload_deadline.expected_job_head_sha("pull_request", merge_sha, invalid)
+
+    def test_job_head_binding_rejects_conflicting_api_job_sha(self):
+        from datetime import datetime, timezone
+
+        expected = "a" * 40
+        merge = "b" * 40
+        identity = {"run_id": "42", "run_attempt": "1", "head_sha": expected}
+        job = {"id": 9, "name": "macos", "run_id": 42, "run_attempt": 1,
+               "head_sha": merge, "started_at": "2026-12-18T00:00:00Z"}
+        with self.assertRaisesRegex(ValueError, "head_sha"):
+            workload_deadline.remaining_minutes(
+                [job], identity, datetime(2026, 12, 18, 0, 1, tzinfo=timezone.utc)
+            )
+
+    def test_workload_deadline_uses_exact_job_identity_and_conservative_minutes(self):
+        from datetime import datetime, timezone
+
+        identity = {"run_id": "42", "run_attempt": "3", "head_sha": "a" * 40}
+        jobs = [{"name": "macos", "run_id": 42, "run_attempt": 3,
+                 "head_sha": "a" * 40, "started_at": "2026-12-17T00:00:00Z"}]
+        now = datetime(2026, 12, 17, 0, 1, 1, tzinfo=timezone.utc)
+        self.assertEqual(workload_deadline.remaining_minutes(jobs, identity, now), 147)
+        for changed in ({**jobs[0], "head_sha": "b" * 40},
+                        {**jobs[0], "run_attempt": 2}):
+            with self.assertRaises(ValueError):
+                workload_deadline.remaining_minutes([changed], identity, now)
+        with self.assertRaises(ValueError):
+            workload_deadline.remaining_minutes(jobs * 2, identity, now)
+
+    def test_actual_cleanup_guard_before_at_after_admission_and_test_ceiling(self):
+        from datetime import datetime, timedelta, timezone
+
+        identity = {"run_id": "42", "run_attempt": "1", "head_sha": "a" * 40}
+        started = datetime(2026, 12, 17, 0, 0, tzinfo=timezone.utc)
+        jobs = [{"name": "macos", "run_id": 42, "run_attempt": 1,
+                 "head_sha": "a" * 40, "started_at": started.isoformat()}]
+        threshold_seconds = (
+            workload_deadline.WORKLOAD_SECONDS - workload_deadline.GUARD_SECONDS - 15 * 60
+        )
+        before = started + timedelta(seconds=threshold_seconds - 1)
+        at = started + timedelta(seconds=threshold_seconds)
+        after = started + timedelta(seconds=threshold_seconds + 1)
+        for instant in (before, at):
+            with self.subTest(instant=instant):
+                self.assertEqual(
+                    workload_deadline.workload_guard_minutes(
+                        jobs, identity, instant, minimum_minutes=15, maximum_minutes=14
+                    ),
+                    14,
+                )
+        with self.assertRaisesRegex(ValueError, "insufficient workload time"):
+            workload_deadline.workload_guard_minutes(
+                jobs, identity, after, minimum_minutes=15, maximum_minutes=14
+            )
+        with self.assertRaises(TimeoutError):
+            workload_deadline.workload_guard_minutes(
+                jobs,
+                identity,
+                started + timedelta(seconds=workload_deadline.WORKLOAD_SECONDS),
+                minimum_minutes=15,
+                maximum_minutes=14,
+            )
+
+    def test_workload_deadline_fails_closed_at_expiry_and_clock_skew(self):
+        from datetime import datetime, timezone
+
+        identity = {"run_id": "42", "run_attempt": "1", "head_sha": "a" * 40}
+        jobs = [{"name": "macos", "run_id": 42, "run_attempt": 1,
+                 "head_sha": "a" * 40, "started_at": "2026-12-17T00:00:00Z"}]
+        with self.assertRaises(TimeoutError):
+            workload_deadline.remaining_minutes(jobs, identity, datetime(2026, 12, 17, 2, 30, tzinfo=timezone.utc))
+        with self.assertRaises(ValueError):
+            workload_deadline.remaining_minutes(jobs, identity, datetime(2026, 12, 16, 23, 58, 44, tzinfo=timezone.utc))
+        with self.assertRaises(ValueError):
+            workload_deadline.remaining_minutes(jobs, identity, datetime(2026, 12, 16, 23, 59, 44, tzinfo=timezone.utc))
+        with self.assertRaisesRegex(ValueError, "include timezone"):
+            workload_deadline.remaining_minutes(jobs, identity, datetime(2026, 12, 17, 0, 1))
+        with self.assertRaisesRegex(ValueError, "include timezone"):
+            workload_deadline.remaining_evidence_minutes(jobs, identity, datetime(2026, 12, 17, 0, 1))
+        with self.assertRaises(ValueError):
+            workload_deadline.remaining_evidence_minutes(
+                jobs, identity, datetime(2026, 12, 16, 23, 59, 44, tzinfo=timezone.utc)
+            )
+
+    def test_evidence_deadline_is_shared_and_floored_from_job_start(self):
+        from datetime import datetime, timezone
+
+        identity = {"run_id": "42", "run_attempt": "1", "head_sha": "a" * 40}
+        jobs = [{"name": "macos", "run_id": 42, "run_attempt": 1,
+                 "head_sha": "a" * 40, "started_at": "2026-12-17T00:00:00Z"}]
+        now = datetime(2026, 12, 17, 2, 30, tzinfo=timezone.utc)
+        self.assertEqual(workload_deadline.remaining_evidence_minutes(jobs, identity, now), 8)
+        self.assertEqual(
+            workload_deadline.remaining_evidence_minutes(jobs, identity, now, reserve_minutes=5),
+            3,
+        )
+        with self.assertRaises(TimeoutError):
+            workload_deadline.remaining_evidence_minutes(
+                jobs, identity, datetime(2026, 12, 17, 2, 40, tzinfo=timezone.utc)
+            )
+
+    def test_evidence_reservations_keep_finalization_and_upload_headroom(self):
+        from datetime import datetime, timedelta, timezone
+
+        identity = {"run_id": "42", "run_attempt": "1", "head_sha": "a" * 40}
+        jobs = [{"name": "macos", "run_id": 42, "run_attempt": 1,
+                 "head_sha": "a" * 40, "started_at": "2026-12-17T00:00:00Z"}]
+        start = datetime(2026, 12, 17, 0, 0, tzinfo=timezone.utc)
+        workload_end = start + timedelta(minutes=150)
+        self.assertEqual(workload_deadline.remaining_evidence_minutes(
+            jobs, identity, workload_end, reserve_minutes=5
+        ), 3)
+        self.assertEqual(workload_deadline.remaining_evidence_minutes(
+            jobs, identity, workload_end + timedelta(minutes=3), reserve_minutes=3
+        ), 2)
+        self.assertEqual(workload_deadline.remaining_evidence_minutes(
+            jobs, identity, workload_end + timedelta(minutes=5), reserve_minutes=2
+        ), 1)
+        self.assertEqual(workload_deadline.remaining_evidence_minutes(
+            jobs, identity, workload_end + timedelta(minutes=6)
+        ), 2)
+
+    def test_workload_deadline_rejects_changed_job_binding_and_malformed_time(self):
+        from datetime import datetime, timezone
+
+        identity = {
+            "run_id": "42", "run_attempt": "1", "head_sha": "a" * 40,
+            "job_id": "99", "started_at": "2026-12-17T00:00:00Z",
+        }
+        job = {"id": 99, "name": "macos", "run_id": 42, "run_attempt": 1,
+               "head_sha": "a" * 40, "started_at": "2026-12-17T00:00:00Z"}
+        now = datetime(2026, 12, 17, 0, 1, tzinfo=timezone.utc)
+        self.assertGreater(workload_deadline.remaining_minutes([job], identity, now), 0)
+        with self.assertRaisesRegex(ValueError, "id"):
+            workload_deadline.remaining_minutes([{**job, "id": 100}], identity, now)
+        with self.assertRaisesRegex(ValueError, "start timestamp changed"):
+            workload_deadline.remaining_minutes(
+                [{**job, "started_at": "2026-12-17T00:00:01Z"}], identity, now
+            )
+        with self.assertRaises(ValueError):
+            workload_deadline.remaining_minutes(
+                [{**job, "started_at": "not-a-timestamp"}],
+                {**identity, "started_at": "not-a-timestamp"}, now,
+            )
+
+    def test_monotonic_deadline_is_anchored_to_github_job_start(self):
+        from datetime import datetime, timezone
+
+        deadline = workload_deadline.monotonic_workload_deadline(
+            "2026-12-17T00:00:00Z",
+            datetime(2026, 12, 17, 0, 1, tzinfo=timezone.utc),
+            100.0,
+        )
+        self.assertEqual(deadline, 100.0 + 150 * 60 - 60 - workload_deadline.GUARD_SECONDS)
+        with self.assertRaises(TimeoutError):
+            workload_deadline.monotonic_workload_deadline(
+                "2026-12-17T00:00:00Z",
+                datetime(2026, 12, 17, 2, 30, tzinfo=timezone.utc),
+                200.0,
+            )
+        with self.assertRaises(ValueError):
+            workload_deadline.monotonic_workload_deadline(
+                "2026-12-17T00:00:00Z",
+                datetime(2026, 12, 16, 23, 59, 44, tzinfo=timezone.utc),
+                200.0,
+            )
+
+    def test_supervisor_deadline_precedes_rounded_step_timeout_by_cleanup_reserve(self):
+        from datetime import datetime, timezone
+
+        job_start = "2026-12-17T00:00:00Z"
+        now_wall = datetime(2026, 12, 17, 0, 10, tzinfo=timezone.utc)
+        scheduled_step_deadline = 10_000.0 + 138 * 60
+        deadline = workload_deadline.supervisor_workload_deadline(
+            job_start,
+            now_wall,
+            10_000.0,
+            scheduled_step_deadline,
+        )
+        self.assertEqual(
+            deadline,
+            min(
+                workload_deadline.monotonic_workload_deadline(
+                    job_start, now_wall, 10_000.0
+                ),
+                scheduled_step_deadline
+                - workload_deadline.SUPERVISOR_CLEANUP_RESERVE_SECONDS,
+            ),
+        )
+        self.assertEqual(
+            scheduled_step_deadline - deadline,
+            workload_deadline.SUPERVISOR_CLEANUP_RESERVE_SECONDS,
+        )
+        self.assertEqual(workload_deadline.SUPERVISOR_CLEANUP_RESERVE_SECONDS, 126.0)
+
+    def test_app_guard_exports_monotonic_timeout_cutoff(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output_path = Path(temporary_directory) / "github-output.txt"
+            context = {
+                "schemaVersion": 1, "repository": "danielbyon/PikaDex", "runId": "42",
+                "runAttempt": "1", "jobId": "99", "jobName": "macos",
+                "jobHeadSha": "b" * 40, "eventSha": "b" * 40,
+                "workflowSha": "c" * 40, "workflowName": "PikaDex CI",
+                "startedAt": "2026-12-17T00:00:00Z",
+            }
+            environment = {
+                "GITHUB_RUN_ID": "42",
+                "GITHUB_RUN_ATTEMPT": "1",
+                "GITHUB_REPOSITORY": "danielbyon/PikaDex",
+                "GITHUB_SHA": "b" * 40,
+                "GITHUB_WORKFLOW_SHA": "c" * 40,
+                "GITHUB_WORKFLOW": "PikaDex CI",
+                "GITHUB_EVENT_NAME": "push",
+                "PIKADEX_JOB_CONTEXT_JSON": json.dumps(context),
+                "PIKADEX_JOB_HEAD_SHA": "b" * 40,
+                "PIKADEX_JOB_ID": "99",
+                "PIKADEX_JOB_STARTED_AT": "2026-12-17T00:00:00Z",
+                "GITHUB_OUTPUT": str(output_path),
+            }
+            with patch.dict(os.environ, environment), \
+                    patch.object(sys, "argv", ["workload_deadline.py", "--emit-step-deadline"]), \
+                    patch.object(workload_deadline.urllib.request, "urlopen", side_effect=AssertionError("later guard must not call Jobs API")), \
+                    patch.object(workload_deadline, "remaining_minutes", return_value=2), \
+                    patch.object(workload_deadline.time, "monotonic", return_value=100.0):
+                self.assertEqual(workload_deadline.main(), 0)
+
+            self.assertEqual(
+                output_path.read_text(encoding="utf-8").splitlines(),
+                ["minutes=2", "step_deadline_monotonic=220.000000000"],
+            )
+
+    def test_job_context_binds_pr_head_event_and_workflow_shas(self):
+        context = {
+            "schemaVersion": 1, "repository": "danielbyon/PikaDex", "runId": "42",
+            "runAttempt": "2", "jobId": "99", "jobName": "macos",
+            "jobHeadSha": "a" * 40, "eventSha": "b" * 40,
+            "workflowSha": "c" * 40, "workflowName": "PikaDex CI",
+            "startedAt": "2026-12-17T00:00:00Z",
+        }
+        env = {
+            "GITHUB_REPOSITORY": "danielbyon/PikaDex", "GITHUB_RUN_ID": "42",
+            "GITHUB_RUN_ATTEMPT": "2", "GITHUB_SHA": "b" * 40,
+            "GITHUB_WORKFLOW_SHA": "c" * 40, "GITHUB_WORKFLOW": "PikaDex CI",
+            "GITHUB_EVENT_NAME": "pull_request", "PIKADEX_JOB_ID": "99",
+            "PIKADEX_JOB_HEAD_SHA": "a" * 40, "PIKADEX_JOB_STARTED_AT": context["startedAt"],
+        }
+        payload = {"pull_request": {"head": {"sha": "a" * 40}}}
+        identity, job = workload_deadline.job_context_identity(context, env, payload)
+        self.assertEqual(identity["head_sha"], "a" * 40)
+        self.assertEqual(job["started_at"], context["startedAt"])
+        for bad_context, bad_payload in (
+            ({**context, "runAttempt": "1"}, payload),
+            ({**context, "jobId": "100"}, payload),
+            ({**context, "jobName": "other"}, payload),
+            ({**context, "repository": "someone/else"}, payload),
+            ({**context, "eventSha": "d" * 40}, payload),
+            ({**context, "workflowSha": "d" * 40}, payload),
+            ({**context, "workflowName": "Other workflow"}, payload),
+            ({**context, "jobHeadSha": "not-a-sha"}, payload),
+            ({key: value for key, value in context.items() if key != "startedAt"}, payload),
+            (context, {"pull_request": {"head": {"sha": "d" * 40}}}),
+        ):
+            with self.subTest(context=bad_context), self.assertRaises(ValueError):
+                workload_deadline.job_context_identity(bad_context, env, bad_payload)
+
+    def test_missing_or_malformed_job_context_fails_closed(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(ValueError, "context is missing"):
+                workload_deadline.job_context_from_environment()
+        with patch.dict(os.environ, {"PIKADEX_JOB_CONTEXT_JSON": "{"}, clear=True):
+            with self.assertRaises(json.JSONDecodeError):
+                workload_deadline.job_context_from_environment()
+
+    def test_supervisor_deadline_fails_closed_at_8850_seconds_after_dispatch_delay(self):
+        from datetime import datetime, timezone
+
+        # At 8,850 seconds the guard can issue one rounded minute. The app
+        # step starts ten seconds after that cap was scheduled, leaving too
+        # little time for bounded supervisor cleanup.
+        guard_monotonic = 20_000.0
+        scheduled_step_deadline = guard_monotonic + 60
+        app_monotonic = guard_monotonic + 10
+        with self.assertRaisesRegex(TimeoutError, "cleanup reserve"):
+            workload_deadline.supervisor_workload_deadline(
+                "2026-12-17T00:00:00Z",
+                datetime(2026, 12, 17, 2, 27, 30, tzinfo=timezone.utc),
+                app_monotonic,
+                scheduled_step_deadline,
+            )
+
+    def test_supervisor_sends_term_before_deadline_and_preserves_exit_status(self):
+        import time
+
+        deadline = time.monotonic() + 0.15
+        cooperative = (
+            "import signal,time; "
+            "signal.signal(signal.SIGTERM, lambda *_: exit(0)); time.sleep(30)"
+        )
+        result = workload_deadline.supervise_processes(
+            [sys.executable, "-c", cooperative],
+            lambda _pid: [sys.executable, "-c", cooperative],
+            deadline,
+            terminate_grace_seconds=0.5,
+            poll_seconds=0.01,
+        )
+        self.assertTrue(result["deadline_reached"])
+        self.assertTrue(result["verifier_timed_out"])
+        self.assertFalse(result["forced_shutdown"])
+
+        failed = workload_deadline.supervise_processes(
+            [sys.executable, "-c", "raise SystemExit(7)"],
+            lambda _pid: [sys.executable, "-c", "raise SystemExit(0)"],
+            time.monotonic() + 5,
+            terminate_grace_seconds=0.1,
+            poll_seconds=0.01,
+        )
+        self.assertEqual(failed["verifier_status"], 7)
+        self.assertFalse(failed["deadline_reached"])
+
+    def test_supervisor_forces_term_ignoring_parent_and_stops_descendant(self):
+        import time
+
+        with tempfile.TemporaryDirectory(prefix="pikadex-process-tree-") as directory:
+            root = Path(directory)
+            child_pid = root / "child.pid"
+            parent_pid = root / "parent.pid"
+            term_marker = root / "child-term.txt"
+            ready_marker = root / "child-term-ready.txt"
+            child_code = (
+                "import os,signal,sys,time; "
+                f"open({str(child_pid)!r}, 'w').write(str(os.getpid())); "
+                f"signal.signal(signal.SIGTERM, lambda *_: (open({str(term_marker)!r}, 'w').close(), os._exit(0))); "
+                f"open({str(ready_marker)!r}, 'w').close(); "
+                "time.sleep(30)"
+            )
+            parent_code = (
+                "import os,signal,subprocess,sys,time; "
+                f"child=subprocess.Popen([sys.executable, '-c', {child_code!r}]); "
+                f"open({str(parent_pid)!r}, 'w').write(str(os.getpid())); "
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"
+            )
+
+            def observer_after_handler_ready(_pid):
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline and not ready_marker.exists():
+                    time.sleep(0.005)
+                if not ready_marker.exists():
+                    raise AssertionError("descendant TERM handler did not become ready")
+                return [sys.executable, "-c", "import time; time.sleep(30)"]
+
+            result = workload_deadline.supervise_processes(
+                [sys.executable, "-c", parent_code],
+                observer_after_handler_ready,
+                time.monotonic() + 0.25,
+                terminate_grace_seconds=0.2,
+                poll_seconds=0.01,
+            )
+            self.assertTrue(result["verifier_timed_out"])
+            self.assertTrue(result["forced_shutdown"])
+            self.assertTrue(term_marker.is_file())
+            self.assertTrue(parent_pid.is_file())
+            self.assertTrue(child_pid.is_file())
+            for pid_path in (parent_pid, child_pid):
+                pid = int(pid_path.read_text())
+                for _ in range(100):
+                    state = subprocess.run(
+                        ["ps", "-o", "stat=", "-p", str(pid)],
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    ).stdout.strip()
+                    if not state or state.startswith("Z"):
+                        break
+                    time.sleep(0.01)
+                self.assertTrue(not state or state.startswith("Z"), f"process {pid} remains alive: {state}")
+
+    def test_group_leader_cleans_descendant_after_workload_parent_exits(self):
+        import time
+
+        with tempfile.TemporaryDirectory(prefix="pikadex-orphaned-descendant-") as directory:
+            pid_file = Path(directory) / "descendant.pid"
+            child_code = (
+                "import os,signal,time; "
+                f"open({str(pid_file)!r}, 'w').write(str(os.getpid())); "
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"
+            )
+            parent_code = (
+                "import subprocess,sys; "
+                f"subprocess.Popen([sys.executable, '-c', {child_code!r}])"
+            )
+            result = workload_deadline.supervise_processes(
+                [sys.executable, "-c", parent_code],
+                lambda _pid: [sys.executable, "-c", "raise SystemExit(0)"],
+                time.monotonic() + 5,
+                terminate_grace_seconds=0.1,
+                poll_seconds=0.01,
+            )
+            self.assertEqual(result["verifier_status"], 0)
+            self.assertTrue(result["deadline_reached"])
+            self.assertFalse(result["verifier_timed_out"])
+            self.assertTrue(result["verifier_residual_group"])
+            pid = int(pid_file.read_text())
+            for _ in range(100):
+                state = subprocess.run(
+                    ["ps", "-o", "stat=", "-p", str(pid)],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+                if not state or state.startswith("Z"):
+                    break
+                time.sleep(0.01)
+            self.assertTrue(not state or state.startswith("Z"), f"descendant {pid} remains alive: {state}")
+
+    def test_supervisor_preserves_verifier_status_while_descendant_cleanup_runs(self):
+        import time
+
+        with tempfile.TemporaryDirectory(prefix="pikadex-verifier-status-pipe-") as directory:
+            pid_file = Path(directory) / "descendant.pid"
+            ready_file = Path(directory) / "descendant.ready"
+            descendant = (
+                "import os,signal,time\n"
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                f"open({str(pid_file)!r}, 'w').write(str(os.getpid()))\n"
+                f"open({str(ready_file)!r}, 'w').write('ready')\n"
+                "time.sleep(30)\n"
+            )
+            verifier = (
+                "import pathlib,subprocess,sys,time\n"
+                f"subprocess.Popen([sys.executable, '-c', {descendant!r}])\n"
+                f"ready=pathlib.Path({str(ready_file)!r})\n"
+                "deadline=time.monotonic()+2\n"
+                "while not ready.exists() and time.monotonic()<deadline:\n time.sleep(0.01)\n"
+                "if not ready.exists(): raise SystemExit(71)\n"
+                "raise SystemExit(7)\n"
+            )
+            result = workload_deadline.supervise_processes(
+                [sys.executable, "-c", verifier],
+                lambda _pid: [sys.executable, "-c", "import time; time.sleep(30)"],
+                time.monotonic() + 2.5,
+                terminate_grace_seconds=0.1,
+                poll_seconds=0.01,
+            )
+            self.assertEqual(result["verifier_status"], 7)
+            self.assertTrue(result["deadline_reached"])
+            self.assertFalse(result["verifier_timed_out"])
+            self.assertTrue(result["forced_shutdown"])
+            self.assertTrue(result["verifier_residual_group"])
+            pid = int(pid_file.read_text())
+            for _ in range(100):
+                state = subprocess.run(
+                    ["ps", "-o", "stat=", "-p", str(pid)],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+                if not state or state.startswith("Z"):
+                    break
+                time.sleep(0.01)
+            self.assertTrue(not state or state.startswith("Z"), f"descendant {pid} remains alive: {state}")
+
+    def test_supervisor_reports_successful_verifier_status_before_descendant_cleanup(self):
+        import time
+
+        with tempfile.TemporaryDirectory(prefix="pikadex-success-verifier-status-") as directory:
+            pid_file = Path(directory) / "descendant.pid"
+            ready_file = Path(directory) / "descendant.ready"
+            descendant = (
+                "import os,signal,time\n"
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                f"open({str(pid_file)!r}, 'w').write(str(os.getpid()))\n"
+                f"open({str(ready_file)!r}, 'w').write('ready')\n"
+                "time.sleep(30)\n"
+            )
+            verifier = (
+                "import pathlib,subprocess,sys,time\n"
+                f"subprocess.Popen([sys.executable, '-c', {descendant!r}])\n"
+                f"ready=pathlib.Path({str(ready_file)!r})\n"
+                "deadline=time.monotonic()+2\n"
+                "while not ready.exists() and time.monotonic()<deadline:\n time.sleep(0.01)\n"
+                "if not ready.exists(): raise SystemExit(71)\n"
+                "raise SystemExit(0)\n"
+            )
+            result = workload_deadline.supervise_processes(
+                [sys.executable, "-c", verifier],
+                lambda _pid: [sys.executable, "-c", "raise SystemExit(0)"],
+                time.monotonic() + 2.5,
+                terminate_grace_seconds=0.1,
+                poll_seconds=0.01,
+            )
+            self.assertEqual(result["verifier_status"], 0)
+            self.assertTrue(result["deadline_reached"])
+            self.assertFalse(result["verifier_timed_out"])
+            self.assertTrue(result["forced_shutdown"])
+            self.assertTrue(result["verifier_residual_group"])
+            pid = int(pid_file.read_text())
+            for _ in range(100):
+                state = subprocess.run(
+                    ["ps", "-o", "stat=", "-p", str(pid)],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+                if not state or state.startswith("Z"):
+                    break
+                time.sleep(0.01)
+            self.assertTrue(not state or state.startswith("Z"), f"process {pid} remains alive: {state}")
+
+    def test_supervisor_status_pipe_matches_signal_normalized_wrapper_status(self):
+        import time
+
+        result = workload_deadline.supervise_processes(
+            [sys.executable, "-c", "import os,signal; os.kill(os.getpid(), signal.SIGTERM)"],
+            lambda _pid: [sys.executable, "-c", "pass"],
+            time.monotonic() + 5,
+            terminate_grace_seconds=0.1,
+            poll_seconds=0.01,
+        )
+        self.assertEqual(result["verifier_status"], 128 + signal.SIGTERM)
+        self.assertFalse(result["deadline_reached"])
+        self.assertFalse(result["verifier_timed_out"])
+        self.assertFalse(result["verifier_residual_group"])
+
+    def test_supervisor_rereads_status_pipe_when_wrapper_exits_after_empty_read(self):
+        import time
+
+        original_pipe = os.pipe
+        original_read = os.read
+        original_observed = workload_deadline.observed_returncode_without_reaping
+        status_read_fd = None
+        initial_read_refused = False
+
+        def capture_supervisor_pipe():
+            nonlocal status_read_fd
+            descriptors = original_pipe()
+            if status_read_fd is None:
+                status_read_fd = descriptors[0]
+                # Restore the shared os module immediately so subprocess
+                # internals and unrelated pipes retain normal behavior.
+                workload_deadline.os.pipe = original_pipe
+            return descriptors
+
+        def delay_initial_status_read(fd, size):
+            nonlocal initial_read_refused
+            if fd == status_read_fd and not initial_read_refused:
+                initial_read_refused = True
+                raise BlockingIOError()
+            return original_read(fd, size)
+
+        def observe_wrapper_after_status_write(process):
+            if (initial_read_refused
+                    and "PIPE_RACE_VERIFIER" in repr(getattr(process, "args", ""))):
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    status = original_observed(process)
+                    if status is not None:
+                        return status
+                    time.sleep(0.001)
+                raise AssertionError("verifier wrapper did not exit after writing its status")
+            return original_observed(process)
+
+        with patch.object(workload_deadline.os, "pipe", side_effect=capture_supervisor_pipe), \
+                patch.object(workload_deadline.os, "read", side_effect=delay_initial_status_read), \
+                patch.object(
+                    workload_deadline,
+                    "observed_returncode_without_reaping",
+                    side_effect=observe_wrapper_after_status_write,
+                ):
+            result = workload_deadline.supervise_processes(
+                [sys.executable, "-c", "raise SystemExit(0) # PIPE_RACE_VERIFIER"],
+                lambda _pid: [sys.executable, "-c", "pass"],
+                time.monotonic() + 5,
+                terminate_grace_seconds=0.1,
+                poll_seconds=0.01,
+            )
+
+        self.assertTrue(initial_read_refused)
+        self.assertEqual(result["verifier_status"], 0)
+        self.assertFalse(result["deadline_reached"])
+        self.assertFalse(result["verifier_timed_out"])
+        self.assertFalse(result["verifier_residual_group"])
+
+    def test_supervisor_rereads_status_pipe_after_bounded_group_cleanup(self):
+        import time
+
+        original_pipe = os.pipe
+        original_read = os.read
+        original_observed = workload_deadline.observed_returncode_without_reaping
+        original_active = workload_deadline.process_group_active
+        original_stop = workload_deadline.stop_process_groups
+        status_read_fd = None
+        initial_read_refused = False
+        active_branch_forced = False
+
+        def capture_supervisor_pipe():
+            nonlocal status_read_fd
+            descriptors = original_pipe()
+            if status_read_fd is None:
+                status_read_fd = descriptors[0]
+                workload_deadline.os.pipe = original_pipe
+            return descriptors
+
+        def delay_initial_status_read(fd, size):
+            nonlocal initial_read_refused
+            if fd == status_read_fd and not initial_read_refused:
+                initial_read_refused = True
+                raise BlockingIOError()
+            return original_read(fd, size)
+
+        def observe_wrapper_after_status_write(process):
+            if (initial_read_refused
+                    and "PIPE_CLEANUP_RACE_VERIFIER" in repr(getattr(process, "args", ""))):
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    status = original_observed(process)
+                    if status is not None:
+                        return status
+                    time.sleep(0.001)
+                raise AssertionError("verifier wrapper did not exit after writing its status")
+            return original_observed(process)
+
+        def expose_active_cleanup_branch_once(process):
+            nonlocal active_branch_forced
+            if (not active_branch_forced
+                    and "PIPE_CLEANUP_RACE_VERIFIER" in repr(getattr(process, "args", ""))):
+                active_branch_forced = True
+                return True
+            return original_active(process)
+
+        with patch.object(workload_deadline.os, "pipe", side_effect=capture_supervisor_pipe), \
+                patch.object(workload_deadline.os, "read", side_effect=delay_initial_status_read), \
+                patch.object(
+                    workload_deadline,
+                    "observed_returncode_without_reaping",
+                    side_effect=observe_wrapper_after_status_write,
+                ), \
+                patch.object(
+                    workload_deadline,
+                    "process_group_active",
+                    side_effect=expose_active_cleanup_branch_once,
+                ), \
+                patch.object(
+                    workload_deadline,
+                    "stop_process_groups",
+                    side_effect=original_stop,
+                ):
+            result = workload_deadline.supervise_processes(
+                [sys.executable, "-c", "raise SystemExit(0) # PIPE_CLEANUP_RACE_VERIFIER"],
+                lambda _pid: [sys.executable, "-c", "pass"],
+                time.monotonic() + 5,
+                terminate_grace_seconds=0.1,
+                poll_seconds=0.01,
+            )
+
+        self.assertTrue(initial_read_refused)
+        self.assertTrue(active_branch_forced)
+        self.assertEqual(result["verifier_status"], 0)
+        self.assertFalse(result["deadline_reached"])
+        self.assertFalse(result["verifier_timed_out"])
+        self.assertFalse(result["verifier_residual_group"])
+
+    def test_reaped_group_leader_and_unavailable_lookup_fail_without_signaling(self):
+        leader = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+        self.assertEqual(leader.wait(timeout=5), 0)
+        with patch.object(workload_deadline, "active_process_group_members", return_value=None), \
+                patch.object(workload_deadline.os, "killpg") as kill_group:
+            with self.assertRaisesRegex(RuntimeError, "cleanup could not be verified"):
+                workload_deadline.stop_process_groups([leader], 0, 0.01)
+            kill_group.assert_not_called()
+
+    def test_process_group_lookup_reports_only_fixed_failure_categories(self):
+        from subprocess import CalledProcessError, TimeoutExpired
+        from types import SimpleNamespace
+
+        cases = (
+            (TimeoutExpired(["ps"], 5), "timeout"),
+            (FileNotFoundError("private path must not escape"), "launch_or_exit"),
+            (CalledProcessError(2, ["ps"], stderr="private output must not escape"), "launch_or_exit"),
+            (None, "malformed_output"),
+        )
+        for failure, expected_category in cases:
+            with self.subTest(category=expected_category, failure=type(failure).__name__ if failure else "malformed"):
+                with patch.object(
+                    workload_deadline.subprocess,
+                    "run",
+                    side_effect=failure if failure is not None else None,
+                    return_value=SimpleNamespace(stdout="malformed"),
+                ):
+                    with self.assertRaises(workload_deadline.ProcessGroupLookupFailure) as raised:
+                        workload_deadline.active_process_group_members(12345)
+                self.assertEqual(raised.exception.category, expected_category)
+                self.assertEqual(str(raised.exception), f"process-group lookup {expected_category}")
+                self.assertIsNone(raised.exception.__cause__)
+                self.assertTrue(raised.exception.__suppress_context__)
+
+    def test_process_group_lookup_keeps_valid_empty_snapshot_distinct(self):
+        from types import SimpleNamespace
+
+        with patch.object(
+            workload_deadline.subprocess,
+            "run",
+            return_value=SimpleNamespace(stdout=""),
+        ):
+            self.assertEqual(workload_deadline.active_process_group_members(12345), [])
+
+    def test_leader_exit_between_waitid_and_membership_snapshot_is_rechecked(self):
+        from types import SimpleNamespace
+
+        leader = SimpleNamespace(pid=4321, returncode=None, _pokedex_group_retired=False)
+        with patch.object(workload_deadline, "observed_returncode_without_reaping",
+                          side_effect=[None, 0]) as observe, \
+                patch.object(workload_deadline, "active_process_group_members", return_value=[]):
+            self.assertFalse(workload_deadline.process_group_active(leader))
+        self.assertEqual(observe.call_count, 2)
+
+    def test_owned_unreaped_session_allows_bounded_escalation_but_lookup_stays_failure(self):
+        import time
+
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"],
+            start_new_session=True,
+        )
+        workload_deadline.bind_owned_session_leader(child)
+        time.sleep(0.1)
+        real_signal = workload_deadline.signal_group
+        sent = []
+
+        def record_signal(pgid, signum):
+            sent.append((pgid, signum))
+            real_signal(pgid, signum)
+
+        try:
+            with patch.object(workload_deadline, "active_process_group_members", return_value=None), \
+                    patch.object(workload_deadline, "signal_group", side_effect=record_signal):
+                with self.assertRaisesRegex(RuntimeError, "could not be verified"):
+                    workload_deadline.stop_process_groups([child], 0.02, 0.01)
+            self.assertEqual([sig for _, sig in sent], [signal.SIGTERM, signal.SIGKILL])
+            self.assertTrue(all(pgid == child.pid for pgid, _ in sent))
+        finally:
+            child.wait(timeout=5)
+
+    def test_owned_group_refuses_signal_if_kernel_identity_check_fails(self):
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True)
+        workload_deadline.bind_owned_session_leader(child)
+        try:
+            with patch.object(workload_deadline.os, "getsid", side_effect=OSError("unavailable")), \
+                    patch.object(workload_deadline.os, "killpg") as kill_group:
+                with self.assertRaisesRegex(RuntimeError, "not currently verifiable"):
+                    workload_deadline.signal_owned_group(child, signal.SIGTERM)
+                kill_group.assert_not_called()
+        finally:
+            child.kill()
+            child.wait(timeout=5)
+
+    def test_exited_unreaped_leader_requires_fresh_os_identity_before_signal(self):
+        import time
+
+        child = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+        workload_deadline.bind_owned_session_leader(child)
+        try:
+            deadline = time.monotonic() + 5
+            while workload_deadline.observed_returncode_without_reaping(child) is None:
+                if time.monotonic() >= deadline:
+                    self.fail("child did not exit within the test bound")
+                time.sleep(0.01)
+            # Simulate an OS that can no longer verify the exited leader's IDs.
+            with patch.object(workload_deadline.os, "getpgid", side_effect=ProcessLookupError), \
+                    patch.object(workload_deadline.os, "killpg") as kill_group:
+                with self.assertRaisesRegex(RuntimeError, "not currently verifiable"):
+                    workload_deadline.signal_owned_group(child, signal.SIGTERM)
+                kill_group.assert_not_called()
+        finally:
+            if child.returncode is None:
+                child.wait(timeout=5)
+
+    def test_supervisor_does_not_start_children_after_deadline(self):
+        import time
+
+        with patch.object(workload_deadline.subprocess, "Popen") as popen:
+            result = workload_deadline.supervise_processes(
+                [sys.executable, "-c", "pass"], lambda _pid: self.fail("observer launched"),
+                time.monotonic() - 1,
+            )
+        popen.assert_not_called()
+        self.assertTrue(result["deadline_reached"])
+        self.assertEqual(result["verifier_status"], 125)
+
+    def test_supervisor_checks_deadline_after_verifier_before_observer(self):
+        import time
+
+        real_monotonic = time.monotonic
+        ticks = iter((10.0, 12.0))
+
+        def monotonic():
+            return next(ticks, real_monotonic())
+
+        observer_factory = Mock(side_effect=lambda _pid: [sys.executable, "-c", "pass"])
+        with patch.object(workload_deadline.time, "monotonic", side_effect=monotonic):
+            result = workload_deadline.supervise_processes(
+                [sys.executable, "-c", "import time; time.sleep(30)"], observer_factory, 11.0,
+                terminate_grace_seconds=0.1, poll_seconds=0.01,
+            )
+        observer_factory.assert_not_called()
+        self.assertTrue(result["deadline_reached"])
+        self.assertTrue(result["verifier_timed_out"])
+
+    def test_supervisor_checks_deadline_after_observer_factory_before_spawn(self):
+        import time
+
+        real_monotonic = time.monotonic
+        clock_offset = [0.0]
+        spawned = []
+        real_popen = subprocess.Popen
+
+        def capture_popen(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            argv = args[0] if args else kwargs.get("args", [])
+            if (isinstance(argv, (list, tuple)) and len(argv) >= 3
+                    and argv[1] == workload_deadline.__file__
+                    and argv[2] == "--process-group-wrapper"):
+                spawned.append(process)
+            return process
+
+        def make_observer(_pid):
+            clock_offset[0] = 10.0
+            return [sys.executable, "-c", "pass"]
+
+        with patch.object(workload_deadline.time, "monotonic",
+                          side_effect=lambda: real_monotonic() + clock_offset[0]), \
+                patch.object(workload_deadline.subprocess, "Popen", side_effect=capture_popen):
+            result = workload_deadline.supervise_processes(
+                [sys.executable, "-c", "import time; time.sleep(30)"],
+                make_observer,
+                real_monotonic() + 5,
+                terminate_grace_seconds=0.1,
+                poll_seconds=0.01,
+            )
+        self.assertEqual(len(spawned), 1, "observer must not spawn after factory consumes deadline")
+        self.assertEqual(result["observer_status"], 125)
+        self.assertTrue(result["deadline_reached"])
+        self.assertTrue(result["verifier_timed_out"])
+
+    def test_supervisor_interrupt_during_observer_factory_is_not_timeout(self):
+        import time
+
+        spawned = []
+        real_popen = subprocess.Popen
+
+        def capture_popen(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            argv = args[0] if args else kwargs.get("args", [])
+            if (isinstance(argv, (list, tuple)) and len(argv) >= 3
+                    and argv[1] == workload_deadline.__file__
+                    and argv[2] == "--process-group-wrapper"):
+                spawned.append(process)
+            return process
+
+        def interrupt_factory(_pid):
+            signal.raise_signal(signal.SIGINT)
+            return [sys.executable, "-c", "pass"]
+
+        try:
+            with patch.object(workload_deadline.subprocess, "Popen", side_effect=capture_popen):
+                result = workload_deadline.supervise_processes(
+                    [sys.executable, "-c", "import time; time.sleep(30)"],
+                    interrupt_factory,
+                    time.monotonic() + 10,
+                    terminate_grace_seconds=0.05,
+                    poll_seconds=0.01,
+                )
+            self.assertEqual(len(spawned), 1, "observer must not spawn after interruption")
+            self.assertTrue(result["interrupted"])
+            self.assertFalse(result["deadline_reached"])
+            self.assertFalse(result["verifier_timed_out"])
+        finally:
+            for process in spawned:
+                if process.poll() is None:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.wait(timeout=5)
+
+    def test_completion_notification_failure_preserves_known_verifier_failure(self):
+        import time
+
+        with tempfile.TemporaryDirectory(prefix="pikadex-completion-rendezvous-") as directory:
+            record = Path(directory) / "completion.json"
+            with patch.object(workload_deadline, "publish_verifier_completion",
+                              side_effect=OSError("synthetic notification failure")):
+                result = workload_deadline.supervise_processes(
+                    [sys.executable, "-c", "raise SystemExit(7)"],
+                    lambda _pid: [sys.executable, "-c", "raise SystemExit(0)"],
+                    time.monotonic() + 5,
+                    poll_seconds=0.01,
+                    completion_record=record,
+                    completion_binding={"run_id": "42", "run_attempt": "1", "job_id": "9"},
+                )
+            self.assertEqual(result["verifier_status"], 7)
+            self.assertEqual(result["observer_status"], 0)
+            self.assertIn("synthetic notification failure", result["completion_notification_error"])
+
+    def test_supervisor_cleans_safe_child_when_sibling_identity_is_refused(self):
+        import time
+
+        spawned = []
+        real_popen = subprocess.Popen
+        real_members = workload_deadline.active_process_group_members
+        real_signal_owned_group = workload_deadline.signal_owned_group
+
+        def capture_popen(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            argv = args[0] if args else kwargs.get("args", [])
+            if (isinstance(argv, (list, tuple)) and len(argv) >= 3
+                    and argv[1] == workload_deadline.__file__
+                    and argv[2] == "--process-group-wrapper"):
+                spawned.append(process)
+            return process
+
+        def members(process_id):
+            if spawned and process_id == spawned[0].pid:
+                return None
+            if len(spawned) > 1 and process_id == spawned[1].pid:
+                return [process_id] if spawned[1].poll() is None else []
+            return real_members(process_id)
+
+        def signal_owned(process, signum):
+            if spawned and process.pid == spawned[0].pid:
+                raise RuntimeError("test refuses verifier identity")
+            return real_signal_owned_group(process, signum)
+
+        try:
+            with patch.object(workload_deadline.subprocess, "Popen", side_effect=capture_popen), \
+                    patch.object(workload_deadline, "active_process_group_members", side_effect=members), \
+                    patch.object(workload_deadline, "signal_owned_group", side_effect=signal_owned), \
+                    patch.object(workload_deadline, "GROUP_KILL_WAIT_SECONDS", 0.05):
+                with self.assertRaisesRegex(RuntimeError, "cleanup could not be verified"):
+                    workload_deadline.supervise_processes(
+                        [sys.executable, "-c", "import time; time.sleep(30)"],
+                        lambda _pid: [sys.executable, "-c", "import time; time.sleep(30)"],
+                        time.monotonic() + 0.1,
+                        terminate_grace_seconds=0.05,
+                        poll_seconds=0.01,
+                    )
+            self.assertEqual(len(spawned), 2)
+            self.assertIsNotNone(spawned[1].poll(), "safe sibling must still be stopped")
+        finally:
+            for process in spawned:
+                if process.poll() is None:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.wait(timeout=5)
+
+    def test_wrapper_bounds_unavailable_membership_without_group_signal(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+
+        diagnostic = StringIO()
+        with patch.object(workload_deadline, "GROUP_DRAIN_SECONDS", 0.02), \
+                patch.object(
+                    workload_deadline,
+                    "active_process_group_members",
+                    side_effect=workload_deadline.ProcessGroupLookupFailure("timeout"),
+                ), \
+                patch.object(workload_deadline, "signal_group") as signal_group, \
+                redirect_stderr(diagnostic):
+            status = workload_deadline._process_group_wrapper([sys.executable, "-c", "pass"])
+        self.assertEqual(status, 125)
+        signal_group.assert_not_called()
+        self.assertEqual(diagnostic.getvalue(), "process-group lookup timeout\n")
+
+    def test_supervisor_reports_membership_uncertainty_as_failure(self):
+        import time
+
+        spawned = []
+        real_popen = subprocess.Popen
+        real_signal_group = workload_deadline.signal_group
+        signals = []
+
+        def capture_popen(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            argv = args[0] if args else kwargs.get("args", [])
+            if (isinstance(argv, (list, tuple)) and len(argv) >= 3
+                    and argv[1] == workload_deadline.__file__
+                    and argv[2] == "--process-group-wrapper"):
+                spawned.append(process)
+            return process
+
+        def record_signal(group_id, signum):
+            signals.append((group_id, signum))
+            return real_signal_group(group_id, signum)
+
+        with patch.object(workload_deadline, "active_process_group_members", return_value=None), \
+                patch.object(workload_deadline.subprocess, "Popen", side_effect=capture_popen), \
+                patch.object(workload_deadline, "signal_group", side_effect=record_signal), \
+                patch.object(workload_deadline, "GROUP_KILL_WAIT_SECONDS", 0.05):
+            try:
+                with self.assertRaisesRegex(RuntimeError, "could not be verified"):
+                    workload_deadline.supervise_processes(
+                        [sys.executable, "-c", "import time; time.sleep(30)"],
+                        lambda _pid: [sys.executable, "-c", "import time; time.sleep(30)"],
+                        time.monotonic() + 5,
+                        poll_seconds=0.01,
+                    )
+                self.assertTrue(signals)
+                self.assertTrue(all(group_id in {p.pid for p in spawned} for group_id, _ in signals))
+                self.assertIn(signal.SIGTERM, {signum for _, signum in signals})
+            finally:
+                for process in spawned:
+                    if process.poll() is None:
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        process.wait(timeout=5)
+
+    def test_ci_workflow_guards_every_workload_and_evidence_action(self):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text(
+            encoding="utf-8"
+        )
+        names = [line.strip()[len("- name: "):] for line in workflow.splitlines()
+                 if line.startswith("      - name: ")]
+        blocks = {}
+        for index, name in enumerate(names):
+            start = workflow.index(f"      - name: {name}")
+            next_start = (workflow.index("\n      - name:", start + 1)
+                          if index + 1 < len(names) else len(workflow))
+            blocks[name] = workflow[start:next_start]
+
+        guarded = {
+            "Establish release verifier ownership marker": ("Guard verifier ownership setup", "guard_root", False),
+            "Verify Xcode 27.2": ("Guard Xcode selection", "guard_xcode", False),
+            "Run release verifier Python tests": ("Guard Python verifier tests", "guard_python", False),
+            "Prepare catalog cache fingerprint": ("Guard catalog preparation", "guard_prepare", False),
+            "Restore catalog cache": ("Guard catalog cache restore", "guard_cache_restore", False),
+            "Verify or generate catalog": ("Guard catalog verification", "guard_catalog", False),
+            "Save verified catalog cache": ("Guard catalog cache save", "guard_cache_save", False),
+            "Upload catalog-stage qualification evidence": ("Guard catalog-stage evidence upload", "guard_catalog_upload", False),
+            "Build app and run canonical suites": ("Guard canonical app verification", "guard_app", False),
+            "Capture hosted simulator diagnostics": ("Guard hosted simulator diagnostics", "guard_capture", True),
+            "Clean disposable simulator": ("Guard early simulator cleanup", "guard_cleanup", False),
+            "Finalize verification evidence": ("Guard evidence finalization", "guard_finalize", True),
+            "Collect simulator failure logs": ("Guard simulator failure log collection", "guard_collect", True),
+            "Upload verification evidence": ("Guard final evidence upload", "guard_upload", True),
+        }
+        for action, (guard, guard_id, evidence) in guarded.items():
+            with self.subTest(action=action):
+                self.assertEqual(names.index(action) - 1, names.index(guard))
+                action_block = blocks[action]
+                guard_block = blocks[guard]
+                self.assertIn(f"id: {guard_id}", guard_block)
+                self.assertIn("Scripts/workload_deadline.py", guard_block)
+                self.assertEqual("--evidence" in guard_block, evidence)
+                self.assertIn(f"steps.{guard_id}.outcome == 'success'", action_block)
+                self.assertIn(f"steps.{guard_id}.outputs.minutes", action_block)
+                self.assertIn(f"fromJSON(steps.{guard_id}.outputs.minutes)", action_block)
+
+        self.assertIn("timeout-minutes: 160", workflow)
+        supervisor = blocks["Build app and run canonical suites"]
+        self.assertIn("run: python3 Scripts/workload_deadline.py --supervise-app", supervisor)
+        self.assertIn("PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}", supervisor)
+        self.assertIn("PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}", supervisor)
+        self.assertIn(
+            "PIKADEX_APP_STEP_DEADLINE_MONOTONIC: ${{ steps.guard_app.outputs.step_deadline_monotonic }}",
+            supervisor,
+        )
+        self.assertIn("run: python3 Scripts/workload_deadline.py --emit-step-deadline",
+                      blocks["Guard canonical app verification"])
+        self.assertEqual(workflow.count("--emit-step-deadline"), 2)
+        self.assertNotIn("wait \"$verifier_pid\"", supervisor)
+        initial = blocks["Verify job workload budget"]
+        self.assertIn("timeout-minutes: 1", initial)
+        self.assertIn(
+            "permissions:\n  contents: read\n\njobs:\n  macos:\n    permissions:\n      actions: read\n      contents: read",
+            workflow,
+        )
+        self.assertEqual(workflow.count("GITHUB_TOKEN: ${{ github.token }}"), 1)
+        self.assertIn("GITHUB_TOKEN: ${{ github.token }}", initial)
+        self.assertIn('"Authorization": f"Bearer {token}"', initial)
+        self.assertIn("urllib.request.build_opener(RejectRedirects())", initial)
+        self.assertIn('("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")', initial)
+        self.assertIn('workflow_sha = os.environ["GITHUB_SHA"]', initial)
+        self.assertIn('workflow_definition_sha = os.environ.get("GITHUB_WORKFLOW_SHA")', initial)
+        self.assertIn('output.write(f"job_context=', initial)
+        self.assertIn('expected_head = event["pull_request"]["head"]["sha"]', initial)
+        self.assertIn('job.get("head_sha") != expected_head', initial)
+        self.assertIn('output.write(f"workflow_sha={workflow_sha}\\n")', initial)
+        self.assertIn("started_at = job.get(\"started_at\")", initial)
+        self.assertIn("150 * 60 - max(0, elapsed) - 75", initial)
+        self.assertIn("not isinstance(started_at, str)", initial)
+        self.assertIn("output.write(f\"job_id={job['id']}\\n\")", initial)
+        checkout = blocks["Check out source"]
+        self.assertEqual(names.index("Check out source") - 1, names.index("Verify job workload budget"))
+        self.assertIn("steps.initial_budget.outcome == 'success'", checkout)
+        self.assertIn("steps.initial_budget.outputs.minutes", checkout)
+        self.assertIn("fromJSON(steps.initial_budget.outputs.minutes)", checkout)
+        for name, block in blocks.items():
+            if name.startswith("Guard ") and "Scripts/workload_deadline.py" in block:
+                self.assertIn("PIKADEX_JOB_ID: ${{ steps.initial_budget.outputs.job_id }}", block)
+                self.assertIn("PIKADEX_JOB_STARTED_AT: ${{ steps.initial_budget.outputs.started_at }}", block)
+                self.assertIn("PIKADEX_JOB_CONTEXT_JSON: ${{ steps.initial_budget.outputs.job_context }}", block)
+        self.assertIn("--max-minutes 10", blocks["Guard catalog cache restore"])
+        self.assertIn("--max-minutes 10", blocks["Guard catalog cache save"])
+        self.assertIn("--max-minutes 1 --reserve-minutes 5", blocks["Guard hosted simulator diagnostics"])
+        cleanup_guard = blocks["Guard early simulator cleanup"]
+        self.assertIn("--minimum-minutes 15 --max-minutes 14 --emit-step-deadline", cleanup_guard)
+        self.assertIn("PIKADEX_SIMULATOR_CLEANUP_DEADLINE_MONOTONIC", blocks["Clean disposable simulator"])
+        self.assertLess(names.index("Capture hosted simulator diagnostics"), names.index("Clean disposable simulator"))
+        self.assertLess(names.index("Clean disposable simulator"), names.index("Finalize verification evidence"))
+        self.assertLess(names.index("Finalize verification evidence"), names.index("Upload verification evidence"))
+        self.assertIn("--max-minutes 2 --reserve-minutes 3", blocks["Guard evidence finalization"])
+        self.assertIn("--max-minutes 1 --reserve-minutes 2", blocks["Guard simulator failure log collection"])
+        self.assertIn("--max-minutes 2", blocks["Guard final evidence upload"])
+        self.assertNotIn("continue-on-error", blocks["Guard evidence finalization"])
+        self.assertNotIn("continue-on-error", blocks["Finalize verification evidence"])
+        self.assertNotIn("continue-on-error", blocks["Guard final evidence upload"])
+        self.assertNotIn("continue-on-error", blocks["Upload verification evidence"])
+        for optional_guard in (
+            "Guard catalog cache restore",
+            "Guard catalog cache save",
+            "Guard catalog-stage evidence upload",
+            "Guard hosted simulator diagnostics",
+            "Guard simulator failure log collection",
+        ):
+            self.assertIn("continue-on-error: true", blocks[optional_guard])
+        self.assertIn("if-no-files-found: error", blocks["Upload verification evidence"])
+        self.assertIn("always()", blocks["Upload verification evidence"])
+        for name, block in blocks.items():
+            if name.startswith("Guard "):
+                self.assertIn("timeout-minutes: 1", block)
+        self.assertIn("continue-on-error: true", blocks["Save verified catalog cache"])
+        self.assertIn("continue-on-error: true", blocks["Upload catalog-stage qualification evidence"])
+        self.assertIn("continue-on-error: true", blocks["Collect simulator failure logs"])
+        self.assertIn("always()", blocks["Finalize verification evidence"])
+
+    def _run_initial_budget_inline_step(self, token, opener_behavior):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text(
+            encoding="utf-8"
+        )
+        start = workflow.index("      - name: Verify job workload budget")
+        end = workflow.index("\n      - name:", start + 1)
+        step = workflow[start:end]
+        shell_lines = step.split("        run: |\n", 1)[1].splitlines()
+        self.assertEqual(shell_lines[0].strip(), "python3 - <<'PY'")
+        heredoc_end = next(index for index, line in enumerate(shell_lines[1:], 1)
+                           if line.strip() == "PY")
+        script = textwrap.dedent("\n".join(shell_lines[1:heredoc_end]))
+        token_value = token
+        expected_head = "a" * 40
+        merge_sha = "b" * 40
+        event = {"pull_request": {"head": {"sha": expected_head}}}
+        output = self.root / "initial-budget-output"
+        event_path = self.root / "initial-budget-event.json"
+        self.root.mkdir(parents=True, exist_ok=True)
+        event_path.write_text(json.dumps(event), encoding="utf-8")
+        environment = {
+            "GITHUB_RUN_ID": "50123456789",
+            "GITHUB_RUN_ATTEMPT": "2",
+            "GITHUB_SHA": merge_sha,
+            "GITHUB_WORKFLOW_SHA": "c" * 40,
+            "GITHUB_REPOSITORY": "danielbyon/PikaDex",
+            "GITHUB_WORKFLOW": "PikaDex CI",
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_EVENT_PATH": str(event_path),
+            "GITHUB_OUTPUT": str(output),
+        }
+        if token_value is not None:
+            environment["GITHUB_TOKEN"] = token_value
+        requests = []
+        redirect_handlers = []
+
+        class Response(io.BytesIO):
+            status = 200
+
+        class FakeOpener:
+            def open(self, request, timeout):
+                requests.append((request, timeout))
+                response = opener_behavior(request, timeout, redirect_handlers)
+                return Response(response) if isinstance(response, bytes) else response
+
+        def build_fake_opener(handler):
+            redirect_handlers.append(handler)
+            return FakeOpener()
+
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        exit_reason = None
+        with (
+            patch.dict(os.environ, environment, clear=True),
+            patch("urllib.request.build_opener", side_effect=build_fake_opener),
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(stderr),
+        ):
+            try:
+                exec(compile(script, "ci.yml:initial_budget", "exec"), {"__name__": "__main__"})
+            except SystemExit as error:
+                exit_reason = error.code
+        contents = output.read_text(encoding="utf-8") if output.exists() else ""
+        return exit_reason, contents, stdout.getvalue(), stderr.getvalue(), requests, redirect_handlers
+
+    def test_initial_budget_inline_step_authenticates_exact_response(self):
+        token = "synthetic-read-token"
+
+        def respond(request, timeout, _handlers):
+            from datetime import datetime, timedelta, timezone
+
+            payload = {
+                "total_count": 1,
+                "jobs": [{
+                    "id": 987654321,
+                    "run_id": 50123456789,
+                    "run_attempt": 2,
+                    "name": "macos",
+                    "workflow_name": "PikaDex CI",
+                    "head_sha": "a" * 40,
+                    "started_at": (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat(),
+                }],
+            }
+            return json.dumps(payload).encode("utf-8")
+
+        exit_reason, contents, stdout, stderr, requests, handlers = self._run_initial_budget_inline_step(
+            token, respond
+        )
+        self.assertIsNone(exit_reason)
+        self.assertEqual(len(requests), 1)
+        request, timeout = requests[0]
+        self.assertEqual(
+            request.full_url,
+            "https://api.github.com/repos/danielbyon/PikaDex/actions/runs/50123456789/attempts/2/jobs?per_page=100",
+        )
+        self.assertEqual(request.get_header("Authorization"), f"Bearer {token}")
+        self.assertEqual(timeout, 5)
+        self.assertEqual(len(handlers), 1)
+        self.assertGreater(int(next(line.split("=", 1)[1] for line in contents.splitlines()
+                                    if line.startswith("minutes="))), 0)
+        self.assertIn("job_id=987654321\n", contents)
+        context = json.loads(next(line.split("=", 1)[1] for line in contents.splitlines()
+                                  if line.startswith("job_context=")))
+        self.assertEqual(context["jobHeadSha"], "a" * 40)
+        self.assertEqual(context["eventSha"], "b" * 40)
+        self.assertNotIn(token, contents + stdout + stderr)
+
+    def test_initial_budget_inline_step_rejects_missing_or_rejected_token_without_fallback(self):
+        calls = []
+
+        def should_not_open(request, timeout, _handlers):
+            calls.append((request, timeout))
+            return Response(b"{}")
+
+        exit_reason, contents, stdout, stderr, requests, handlers = self._run_initial_budget_inline_step(
+            None, should_not_open
+        )
+        self.assertEqual(exit_reason, "GitHub API credential is missing or malformed")
+        self.assertEqual(requests, [])
+        self.assertEqual(handlers, [])
+        self.assertEqual(contents, "")
+        self.assertEqual(calls, [])
+
+        token = "synthetic-read-token"
+
+        def reject(request, timeout, _handlers):
+            raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", {}, io.BytesIO(token.encode()))
+
+        exit_reason, contents, stdout, stderr, requests, _handlers = self._run_initial_budget_inline_step(
+            token, reject
+        )
+        self.assertEqual(exit_reason, "Jobs API request failed")
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0][0].get_header("Authorization"), f"Bearer {token}")
+        self.assertEqual(contents, "")
+        self.assertIn("jobs_api_failure=http_error", stderr)
+        self.assertNotIn(token, contents + stdout + stderr)
+
+    def test_initial_budget_inline_step_rejects_identity_mismatch_without_fallback(self):
+        def mismatched(request, timeout, _handlers):
+            from datetime import datetime, timezone
+
+            payload = {
+                "total_count": 1,
+                "jobs": [{
+                    "id": 987654321,
+                    "run_id": 50123456789,
+                    "run_attempt": 2,
+                    "name": "macos",
+                    "workflow_name": "PikaDex CI",
+                    "head_sha": "d" * 40,
+                    "started_at": datetime.now(timezone.utc).isoformat(),
+                }],
+            }
+            return json.dumps(payload).encode("utf-8")
+
+        token = "synthetic-read-token"
+        exit_reason, contents, stdout, stderr, requests, _handlers = self._run_initial_budget_inline_step(
+            token, mismatched
+        )
+        self.assertEqual(exit_reason, "macos job identity mismatch")
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0][0].get_header("Authorization"), f"Bearer {token}")
+        self.assertEqual(contents, "")
+        self.assertNotIn(token, contents + stdout + stderr)
+
+    def test_initial_budget_inline_step_rejects_redirect_before_following(self):
+        token = "synthetic-read-token"
+
+        def redirect(request, timeout, handlers):
+            self.assertEqual(len(handlers), 1)
+            handler = handlers[0]
+            self.assertLess(handler.handler_order, urllib.request.HTTPRedirectHandler.handler_order)
+            self.assertEqual(request.get_header("Authorization"), f"Bearer {token}")
+            handler.http_error_302(
+                request, io.BytesIO(), 302, "Found", {"Location": "https://attacker.invalid/jobs"}
+            )
+            self.fail("redirect handler returned instead of rejecting")
+
+        exit_reason, contents, stdout, stderr, requests, handlers = self._run_initial_budget_inline_step(
+            token, redirect
+        )
+        self.assertEqual(exit_reason, "Jobs API request failed")
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(len(handlers), 1)
+        self.assertIn("jobs_api_failure=redirect_rejected", stderr)
+        self.assertNotIn("attacker.invalid", contents + stdout + stderr)
+        self.assertNotIn(token, contents + stdout + stderr)
+
     def setUp(self):
         self.temporary_directory = tempfile.TemporaryDirectory(
             prefix="pikadex-ci-cache-runner-",
@@ -571,6 +1921,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
 
     def test_finalizer_records_app_step_failure_even_with_valid_stage_state(self):
         self._initialize_with_stage_state()
+        output_path = self.root / "finalizer-output.txt"
 
         outcomes = {
             "PIKADEX_VERIFICATION_ROOT_STEP_OUTCOME": "success",
@@ -581,7 +1932,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             "PIKADEX_APP_STEP_OUTCOME": "failure",
         }
         with (
-            patch.dict(os.environ, outcomes),
+            patch.dict(os.environ, {**outcomes, "GITHUB_OUTPUT": str(output_path)}),
             patch.object(self.runner, "_source_database_integrity", new=lambda _log: None),
             patch.object(self.runner, "_evidence_completeness", new=lambda _log: None),
         ):
@@ -592,6 +1943,218 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertEqual(manifest["runState"], "failed")
         self.assertEqual(manifest["firstFailure"]["gate"], "app")
         self.assertEqual(manifest["workflowStepOutcomes"]["PIKADEX_APP_STEP_OUTCOME"], "failure")
+        outputs = dict(line.split("=", 1) for line in output_path.read_text(encoding="utf-8").splitlines())
+        self.assertEqual(outputs["terminal_run_state"], "failed")
+        self.assertEqual(outputs["terminal_run_id"], self.runner._workflow_identity()["runId"])
+        self.assertEqual(outputs["terminal_run_attempt"], self.runner._workflow_identity()["runAttempt"])
+        self.assertEqual(outputs["terminal_workflow_ref"], self.runner._workflow_identity()["workflowRef"])
+        self.assertEqual(outputs["terminal_workflow_sha"], self.runner._workflow_identity()["workflowSha"])
+
+    def test_terminal_evidence_output_rejects_invalid_or_stale_persisted_state(self):
+        self._initialize_with_stage_state()
+        identity = self.runner._workflow_identity()
+        output_path = self.root / "terminal-output.txt"
+        terminal = {
+            "task": ci_verification.VERIFICATION_PURPOSE,
+            "workflowIdentity": identity,
+            "runState": "failed",
+            "firstFailure": {"gate": "app", "exitCode": 1},
+            "finishedAt": "2026-12-18T10:00:00+00:00",
+            "gates": {},
+            "suites": {},
+        }
+
+        invalid_cases = {
+            "in_progress": {**terminal, "runState": "in_progress"},
+            "stale_run": {**terminal, "workflowIdentity": {**identity, "runId": "123456788"}},
+            "malformed_finish_time": {**terminal, "finishedAt": "not-a-time"},
+        }
+        for name, manifest in invalid_cases.items():
+            with self.subTest(name=name):
+                output_path.write_text("", encoding="utf-8")
+                self.runner.manifest = manifest
+                state = {
+                    "schemaVersion": ci_verification.STAGE_STATE_SCHEMA_VERSION,
+                    "task": ci_verification.VERIFICATION_PURPOSE,
+                    "runnerRoot": str(self.runner.root),
+                    "workflow": identity,
+                    "manifest": manifest,
+                }
+                (self.runner.evidence / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+                self.runner.stage_state_path.write_text(json.dumps(state), encoding="utf-8")
+                with (
+                    patch.dict(os.environ, {"GITHUB_OUTPUT": str(output_path)}),
+                    self.assertRaises(release_verification.VerificationError),
+                ):
+                    self.runner._publish_terminal_evidence_output()
+                self.assertEqual(output_path.read_text(encoding="utf-8"), "")
+
+        output_path.write_text("", encoding="utf-8")
+        self.runner.manifest = terminal
+        (self.runner.evidence / "manifest.json").write_text(json.dumps(terminal), encoding="utf-8")
+        self.runner.stage_state_path.write_text(
+            json.dumps({
+                "schemaVersion": ci_verification.STAGE_STATE_SCHEMA_VERSION,
+                "task": ci_verification.VERIFICATION_PURPOSE,
+                "runnerRoot": str(self.runner.root),
+                "workflow": identity,
+                "manifest": {**terminal, "runState": "in_progress"},
+            }),
+            encoding="utf-8",
+        )
+        with (
+            patch.dict(os.environ, {"GITHUB_OUTPUT": str(output_path)}),
+            self.assertRaises(release_verification.VerificationError),
+        ):
+            self.runner._publish_terminal_evidence_output()
+        self.assertEqual(output_path.read_text(encoding="utf-8"), "")
+
+        output_path.write_text("", encoding="utf-8")
+        (self.runner.evidence / "manifest.json").write_text("{", encoding="utf-8")
+        with (
+            patch.dict(os.environ, {"GITHUB_OUTPUT": str(output_path)}),
+            self.assertRaises(release_verification.VerificationError),
+        ):
+            self.runner._publish_terminal_evidence_output()
+        self.assertEqual(output_path.read_text(encoding="utf-8"), "")
+
+    def test_terminal_evidence_output_accepts_matching_passed_manifest(self):
+        self._initialize_with_stage_state()
+        identity = self.runner._workflow_identity()
+        output_path = self.root / "terminal-output.txt"
+        manifest = {
+            "task": ci_verification.VERIFICATION_PURPOSE,
+            "workflowIdentity": identity,
+            "runState": "passed",
+            "firstFailure": None,
+            "finishedAt": "2026-12-18T10:00:00+00:00",
+            "gates": {},
+            "suites": {},
+        }
+        self.runner.manifest = manifest
+        state = {
+            "schemaVersion": ci_verification.STAGE_STATE_SCHEMA_VERSION,
+            "task": ci_verification.VERIFICATION_PURPOSE,
+            "runnerRoot": str(self.runner.root),
+            "workflow": identity,
+            "manifest": manifest,
+        }
+        (self.runner.evidence / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        self.runner.stage_state_path.write_text(json.dumps(state), encoding="utf-8")
+
+        with patch.dict(os.environ, {"GITHUB_OUTPUT": str(output_path)}):
+            self.runner._publish_terminal_evidence_output()
+
+        outputs = dict(line.split("=", 1) for line in output_path.read_text(encoding="utf-8").splitlines())
+        self.assertEqual(outputs["terminal_run_state"], "passed")
+        self.assertEqual(outputs["terminal_run_id"], identity["runId"])
+
+    def test_finalizer_does_not_publish_upload_eligibility_before_stage_state_persists(self):
+        self._initialize_with_stage_state()
+        output_path = self.root / "interrupted-finalizer-output.txt"
+        outcomes = {
+            f"PIKADEX_{step}_STEP_OUTCOME": "success"
+            for step in ("VERIFICATION_ROOT", "XCODE", "PYTHON_TEST", "PREPARE", "CATALOG", "APP", "SIMULATOR_CLEANUP")
+        }
+        save_stage_state = self.runner._save_stage_state
+
+        def interrupt_after_terminal_manifest_write():
+            if self.runner.manifest.get("finishedAt"):
+                raise OSError("simulated interruption")
+            save_stage_state()
+
+        with (
+            patch.dict(os.environ, {**outcomes, "GITHUB_OUTPUT": str(output_path)}),
+            patch.object(self.runner, "_source_database_integrity", return_value=None),
+            patch.object(self.runner, "_evidence_completeness", return_value=None),
+            patch.object(self.runner, "_save_stage_state", side_effect=interrupt_after_terminal_manifest_write),
+            self.assertRaises(OSError),
+        ):
+            self.runner._finalize()
+        self.assertFalse(output_path.exists())
+        manifest = json.loads((self.runner.evidence / "manifest.json").read_text(encoding="utf-8"))
+        state = json.loads(self.runner.stage_state_path.read_text(encoding="utf-8"))
+        self.assertIn(manifest["runState"], {"passed", "failed"})
+        self.assertNotEqual(state["manifest"], manifest)
+
+    def test_supervisor_cli_failure_reaches_existing_finalizer_step_outcome(self):
+        from contextlib import redirect_stderr
+        from datetime import datetime, timezone
+        from io import StringIO
+        import time
+
+        self._initialize_with_stage_state()
+        real_supervise = workload_deadline.supervise_processes
+        real_members = workload_deadline.active_process_group_members
+        lookup_failed = False
+
+        def fail_first_owned_lookup(group_id):
+            nonlocal lookup_failed
+            if not lookup_failed:
+                lookup_failed = True
+                raise workload_deadline.ProcessGroupLookupFailure("timeout")
+            return real_members(group_id)
+
+        def supervise_fixture_children(_verifier_command, _observer_factory, deadline, **kwargs):
+            return real_supervise(
+                [sys.executable, "-c", "pass"],
+                lambda _pid: [sys.executable, "-c", "pass"],
+                deadline,
+                terminate_grace_seconds=0.05,
+                poll_seconds=0.01,
+                completion_record=kwargs.get("completion_record"),
+                completion_binding=kwargs.get("completion_binding"),
+            )
+
+        started_at = datetime.now(timezone.utc).isoformat()
+        identity = {"run_id": "123456789", "run_attempt": "3", "head_sha": "a" * 40}
+        diagnostic = StringIO()
+        with (
+            patch.dict(os.environ, {
+                "RUNNER_TEMP": self.temporary_directory.name,
+                "PIKADEX_APP_STEP_DEADLINE_MONOTONIC": str(time.monotonic() + 600),
+            }),
+            patch.object(
+                workload_deadline,
+                "job_context_from_environment",
+                return_value=(identity, {"started_at": started_at}),
+            ),
+            patch.object(workload_deadline, "supervise_processes", side_effect=supervise_fixture_children),
+            patch.object(
+                workload_deadline,
+                "active_process_group_members",
+                side_effect=fail_first_owned_lookup,
+            ),
+            patch.object(sys, "argv", ["workload_deadline.py", "--supervise-app"]),
+            redirect_stderr(diagnostic),
+        ):
+            app_exit_code = workload_deadline.main()
+
+        self.assertTrue(lookup_failed)
+        self.assertEqual(app_exit_code, 2)
+        self.assertIn("process-group lookup timeout", diagnostic.getvalue())
+
+        app_step_outcome = "success" if app_exit_code == 0 else "failure"
+        outcomes = {
+            "PIKADEX_VERIFICATION_ROOT_STEP_OUTCOME": "success",
+            "PIKADEX_XCODE_STEP_OUTCOME": "success",
+            "PIKADEX_PYTHON_TEST_STEP_OUTCOME": "success",
+            "PIKADEX_PREPARE_STEP_OUTCOME": "success",
+            "PIKADEX_CATALOG_STEP_OUTCOME": "success",
+            "PIKADEX_APP_STEP_OUTCOME": app_step_outcome,
+        }
+        with (
+            patch.dict(os.environ, outcomes),
+            patch.object(self.runner, "_source_database_integrity", new=lambda _log: None),
+            patch.object(self.runner, "_evidence_completeness", new=lambda _log: None),
+        ):
+            finalizer_exit_code = self.runner._finalize()
+
+        manifest = json.loads((self.runner.evidence / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(finalizer_exit_code, 1)
+        self.assertEqual(manifest["runState"], "failed")
+        self.assertEqual(manifest["firstFailure"]["gate"], "app")
+        self.assertEqual(manifest["workflowStepOutcomes"]["PIKADEX_APP_STEP_OUTCOME"], app_step_outcome)
 
     def test_finalizer_does_not_pass_cancelled_or_skipped_app_stages(self):
         for app_outcome in ("cancelled", "skipped"):
@@ -2091,7 +3654,19 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertLess(finalize, collect)
         self.assertLess(collect, upload)
         self.assertIn("if: always()", workflow[finalize:collect])
-        self.assertNotIn("continue-on-error", workflow[finalize:collect])
+        upload_step = workflow[upload:]
+        self.assertIn("always()", upload_step)
+        self.assertIn("if-no-files-found: error", upload_step)
+        self.assertIn("path: ${{ runner.temp }}/PikaDex-A2/evidence/", upload_step)
+        self.assertIn("steps.finalize_verification.outputs.terminal_run_state == 'passed'", upload_step)
+        self.assertIn("steps.finalize_verification.outputs.terminal_run_state == 'failed'", upload_step)
+        self.assertIn("steps.finalize_verification.outputs.terminal_run_id == github.run_id", upload_step)
+        self.assertIn("steps.finalize_verification.outputs.terminal_run_attempt == github.run_attempt", upload_step)
+        self.assertIn("steps.finalize_verification.outputs.terminal_workflow_ref == github.workflow_ref", upload_step)
+        self.assertIn("steps.finalize_verification.outputs.terminal_workflow_sha == github.workflow_sha", upload_step)
+        self.assertNotIn("steps.finalize_verification.outcome == 'success'", upload_step)
+        finalizer_step = workflow[finalize:].split("      - name: Guard simulator failure log collection", 1)[0]
+        self.assertNotIn("continue-on-error", finalizer_step)
         self.assertIn("continue-on-error: true", workflow[collect:upload])
         self.assertIn("--publish-staged", workflow[:snapshot])
 
@@ -2099,18 +3674,130 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self._initialize_with_stage_state()
         outcomes = {
             f"PIKADEX_{step}_STEP_OUTCOME": "success"
-            for step in ("VERIFICATION_ROOT", "XCODE", "PYTHON_TEST", "PREPARE", "CATALOG", "APP")
+            for step in ("VERIFICATION_ROOT", "XCODE", "PYTHON_TEST", "PREPARE", "CATALOG", "APP", "SIMULATOR_CLEANUP")
         }
+        self.runner.gates["disposable_simulator_cleanup"] = {"status": "passed", "exitCode": 0}
+        self.runner._save_stage_state()
         with (
             patch.dict(os.environ, outcomes),
-            patch.object(self.runner, "_cleanup_disposable_ui_simulator", return_value=None) as cleanup,
+            patch.object(self.runner, "_validate_simulator_cleanup_receipt", return_value=None) as receipt,
+            patch.object(self.runner, "_cleanup_disposable_ui_simulator") as cleanup,
             patch.object(self.runner, "_record_cache_action_outcomes"),
             patch.object(self.runner, "_source_database_integrity", return_value=None),
             patch.object(self.runner, "_evidence_completeness", return_value=None),
         ):
             self.assertEqual(self.runner._finalize(), 0)
-        cleanup.assert_called_once()
+        cleanup.assert_not_called()
+        receipt.assert_called_once()
         self.assertIsNone(self.runner.first_failure)
+
+    def test_deleting_simulator_still_present_is_not_retried(self):
+        with tempfile.TemporaryDirectory() as directory:
+            owner_path = Path(directory) / "ui-simulator-ownership.json"
+            owner_path.write_text("owned\n", encoding="utf-8")
+            identifier = "B3DFF729-23BC-4A48-91D4-6DF11BDA04F4"
+            record = {"state": "deleting", "deviceIdentifier": identifier}
+            inventory = {
+                "devices": {
+                    "com.apple.CoreSimulator.SimRuntime.iOS-27-0": [
+                        {
+                            "udid": identifier,
+                            "name": "PikaDex Test Disposable",
+                            "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17",
+                            "state": "Shutdown",
+                            "isAvailable": False,
+                        }
+                    ]
+                }
+            }
+            runner = release_verification.VerificationRunner.__new__(
+                release_verification.VerificationRunner
+            )
+            runner._requires_disposable_ui_simulator = lambda: True
+            runner.ui_simulator_owner_path = owner_path
+            runner.manifest = {"uiSimulatorOwnership": {"ownerToken": "owner"}}
+            runner.gates = {"disposable_simulator_provision": {"status": "passed"}}
+            runner._read_ui_simulator_ownership = Mock(return_value=record)
+            runner._simulator_inventory = Mock(return_value=inventory)
+            runner._write_ui_simulator_ownership = Mock()
+            runner._verify_owned_simulator_identity = Mock()
+            runner._run_simulator_command = Mock()
+
+            with self.assertRaisesRegex(
+                release_verification.GateFailure, "refusing to retry an ambiguous delete"
+            ):
+                runner._cleanup_disposable_ui_simulator(Path(directory) / "cleanup.log")
+
+            runner._simulator_inventory.assert_called_once()
+            runner._verify_owned_simulator_identity.assert_not_called()
+            runner._run_simulator_command.assert_not_called()
+            runner._write_ui_simulator_ownership.assert_not_called()
+            self.assertEqual(record["state"], "deleting")
+
+    def test_deleting_simulator_absence_completes_without_a_second_delete(self):
+        with tempfile.TemporaryDirectory() as directory:
+            owner_path = Path(directory) / "ui-simulator-ownership.json"
+            owner_path.write_text("owned\n", encoding="utf-8")
+            record = {
+                "state": "deleting",
+                "deviceIdentifier": "B3DFF729-23BC-4A48-91D4-6DF11BDA04F4",
+            }
+            runner = release_verification.VerificationRunner.__new__(
+                release_verification.VerificationRunner
+            )
+            runner._requires_disposable_ui_simulator = lambda: True
+            runner.ui_simulator_owner_path = owner_path
+            runner.manifest = {"uiSimulatorOwnership": {"ownerToken": "owner"}}
+            runner.gates = {"disposable_simulator_provision": {"status": "passed"}}
+            runner._read_ui_simulator_ownership = Mock(return_value=record)
+            runner._simulator_inventory = Mock(return_value={"devices": {}})
+            runner._write_ui_simulator_ownership = Mock()
+            runner._run_simulator_command = Mock()
+
+            runner._cleanup_disposable_ui_simulator(Path(directory) / "cleanup.log")
+
+            self.assertEqual(record["state"], "deleted")
+            self.assertTrue(record.get("deletedAt"))
+            runner._write_ui_simulator_ownership.assert_called_once_with(record)
+            runner._run_simulator_command.assert_not_called()
+
+    def test_simulator_cleanup_rejects_malformed_or_duplicate_inventory_as_absence(self):
+        identifier = "B3DFF729-23BC-4A48-91D4-6DF11BDA04F4"
+        device = {
+            "udid": identifier,
+            "name": "PikaDex Test Disposable",
+            "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17",
+            "state": "Shutdown",
+        }
+        malformed = {"devices": {"iOS-27-0": [{"udid": "not-a-uuid", "name": "broken"}]}}
+        duplicate = {"devices": {"iOS-27-0": [dict(device), dict(device)]}}
+
+        for inventory, message in (
+            (malformed, "incomplete device identity"),
+            (duplicate, "duplicate device identifiers"),
+        ):
+            with self.subTest(message=message), tempfile.TemporaryDirectory() as directory:
+                owner_path = Path(directory) / "ui-simulator-ownership.json"
+                owner_path.write_text("owned\n", encoding="utf-8")
+                record = {"state": "deleting", "deviceIdentifier": identifier}
+                runner = release_verification.VerificationRunner.__new__(
+                    release_verification.VerificationRunner
+                )
+                runner._requires_disposable_ui_simulator = lambda: True
+                runner.ui_simulator_owner_path = owner_path
+                runner.manifest = {"uiSimulatorOwnership": {"ownerToken": "owner"}}
+                runner.gates = {"disposable_simulator_provision": {"status": "passed"}}
+                runner._read_ui_simulator_ownership = Mock(return_value=record)
+                runner._simulator_inventory = Mock(return_value=inventory)
+                runner._write_ui_simulator_ownership = Mock()
+                runner._run_simulator_command = Mock()
+
+                with self.assertRaisesRegex(release_verification.GateFailure, message):
+                    runner._cleanup_disposable_ui_simulator(Path(directory) / "cleanup.log")
+
+                self.assertEqual(record["state"], "deleting")
+                runner._write_ui_simulator_ownership.assert_not_called()
+                runner._run_simulator_command.assert_not_called()
 
     def test_finalize_runs_simulator_cleanup_without_replacing_app_failure(self):
         self._initialize_with_stage_state()
@@ -2121,9 +3808,19 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             "message": "UI assertion failed",
         }
         self.runner._save_stage_state()
+        self.runner.gates["disposable_simulator_cleanup"] = {
+            "status": "passed", "exitCode": 0,
+        }
+        self.runner._save_stage_state()
+        workflow_outcomes = {
+            f"PIKADEX_{step}_STEP_OUTCOME": "success"
+            for step in ("VERIFICATION_ROOT", "XCODE", "PYTHON_TEST", "PREPARE", "CATALOG", "APP", "SIMULATOR_CLEANUP")
+        }
 
         with (
-            patch.object(self.runner, "_cleanup_disposable_ui_simulator", return_value=None) as cleanup,
+            patch.dict(os.environ, workflow_outcomes),
+            patch.object(self.runner, "_validate_simulator_cleanup_receipt", return_value=None) as receipt,
+            patch.object(self.runner, "_cleanup_disposable_ui_simulator") as cleanup,
             patch.object(self.runner, "_record_cache_action_outcomes", return_value=None),
             patch.object(self.runner, "_source_database_integrity", return_value=None),
             patch.object(self.runner, "_evidence_completeness", return_value=None),
@@ -2131,9 +3828,795 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         ):
             result = self.runner._finalize()
 
-        cleanup.assert_called_once()
+        cleanup.assert_not_called()
+        receipt.assert_called_once()
         self.assertEqual(result, 2)
         self.assertEqual(self.runner.first_failure["gate"], "execute_UserJourneyUITests")
+
+    def test_early_cleanup_admits_only_with_full_monotonic_phase(self):
+        runner = ci_verification.CICatalogVerificationRunner.__new__(
+            ci_verification.CICatalogVerificationRunner
+        )
+        with (
+            patch.dict(os.environ, {"PIKADEX_SIMULATOR_CLEANUP_DEADLINE_MONOTONIC": "1720"}),
+            patch.object(ci_verification.time, "monotonic", return_value=1000),
+            patch.object(runner, "_cleanup_disposable_ui_simulator", return_value=None) as cleanup,
+        ):
+            runner._cleanup_disposable_simulator_with_deadline(Path("cleanup.log"))
+        cleanup.assert_called_once()
+
+        with (
+            patch.dict(os.environ, {"PIKADEX_SIMULATOR_CLEANUP_DEADLINE_MONOTONIC": "1719"}),
+            patch.object(ci_verification.time, "monotonic", return_value=1000),
+            patch.object(runner, "_cleanup_disposable_ui_simulator") as cleanup,
+        ):
+            with self.assertRaisesRegex(release_verification.GateFailure, "full 12-minute"):
+                runner._cleanup_disposable_simulator_with_deadline(Path("cleanup.log"))
+        cleanup.assert_not_called()
+
+    def test_cleanup_deadline_is_passed_to_the_dedicated_cleanup_path(self):
+        runner = ci_verification.CICatalogVerificationRunner.__new__(
+            ci_verification.CICatalogVerificationRunner
+        )
+        with (
+            patch.dict(os.environ, {"PIKADEX_SIMULATOR_CLEANUP_DEADLINE_MONOTONIC": "1720"}),
+            patch.object(ci_verification.time, "monotonic", return_value=1000),
+            patch.object(runner, "_cleanup_disposable_ui_simulator") as cleanup,
+        ):
+            runner._cleanup_disposable_simulator_with_deadline(Path("cleanup.log"))
+        cleanup.assert_called_once_with(
+            Path("cleanup.log"), deadline_monotonic=1720.0
+        )
+
+    def test_late_cleanup_return_is_failed_without_simulator_commands(self):
+        runner = ci_verification.CICatalogVerificationRunner.__new__(
+            ci_verification.CICatalogVerificationRunner
+        )
+        clock = iter((1000.0, 1721.0))
+        with (
+            patch.dict(os.environ, {"PIKADEX_SIMULATOR_CLEANUP_DEADLINE_MONOTONIC": "1720"}),
+            patch.object(ci_verification.time, "monotonic", side_effect=lambda: next(clock)),
+            patch.object(runner, "_cleanup_disposable_ui_simulator") as cleanup,
+        ):
+            with self.assertRaisesRegex(release_verification.GateFailure, "completed after"):
+                runner._cleanup_disposable_simulator_with_deadline(Path("cleanup.log"))
+        cleanup.assert_called_once_with(Path("cleanup.log"), deadline_monotonic=1720.0)
+
+    def test_insufficient_cleanup_window_starts_no_simulator_commands(self):
+        runner = ci_verification.CICatalogVerificationRunner.__new__(
+            ci_verification.CICatalogVerificationRunner
+        )
+        with (
+            patch.dict(os.environ, {"PIKADEX_SIMULATOR_CLEANUP_DEADLINE_MONOTONIC": "1719"}),
+            patch.object(ci_verification.time, "monotonic", return_value=1000),
+            patch.object(runner, "_cleanup_disposable_ui_simulator") as cleanup,
+        ):
+            with self.assertRaises(release_verification.GateFailure):
+                runner._cleanup_disposable_simulator_with_deadline(Path("cleanup.log"))
+        cleanup.assert_not_called()
+
+    def test_cleanup_stage_is_noop_only_when_run_does_not_require_disposable_simulator(self):
+        runner = ci_verification.CICatalogVerificationRunner.__new__(
+            ci_verification.CICatalogVerificationRunner
+        )
+        runner.gates = {}
+        runner._load_stage_state = Mock()
+        runner._requires_disposable_ui_simulator = Mock(return_value=False)
+        with patch.object(runner, "_cleanup_disposable_ui_simulator") as cleanup:
+            self.assertEqual(runner.run_stage("cleanup"), 0)
+        runner._load_stage_state.assert_called_once()
+        cleanup.assert_not_called()
+
+    def test_cleanup_stage_does_not_hide_missing_required_gate(self):
+        runner = ci_verification.CICatalogVerificationRunner.__new__(
+            ci_verification.CICatalogVerificationRunner
+        )
+        runner.gates = {}
+        runner._load_stage_state = Mock()
+        runner._requires_disposable_ui_simulator = Mock(return_value=True)
+        with self.assertRaisesRegex(release_verification.VerificationError, "No owned simulator cleanup"):
+            runner.run_stage("cleanup")
+
+    def test_cleanup_receipt_rejects_another_run_without_simulator_activity(self):
+        runner = ci_verification.CICatalogVerificationRunner.__new__(
+            ci_verification.CICatalogVerificationRunner
+        )
+        identifier = "B3DFF729-23BC-4A48-91D4-6DF11BDA04F4"
+        owner_token = "6B2B860B-BA8C-47A9-BD4A-A6A933DA0DE1"
+        current_workflow = {
+            "runId": "123456789", "runAttempt": "3",
+            "workflowRef": "danielbyon/PikaDex/.github/workflows/ci.yml@refs/heads/test",
+            "workflowSha": "a" * 40,
+        }
+        runner._requires_disposable_ui_simulator = lambda: True
+        runner._workflow_identity = lambda: current_workflow
+        runner.root = Path("/private/tmp/current-verification")
+        runner.ui_simulator_info = {"identifier": identifier}
+        runner.ui_simulator_destination = f"platform=iOS Simulator,id={identifier}"
+        runner.ui_simulator_owner_token = owner_token
+        runner.simulator_info = {"identifier": "0D5A8C7B-8E0D-4DC5-B2B3-82D5A29A56DD"}
+        runner._read_ui_simulator_ownership = Mock(return_value={
+            "state": "deleted",
+            "schemaVersion": 2,
+            "verificationRoot": str(runner.root),
+            "task": ci_verification.VERIFICATION_PURPOSE,
+            "ownerToken": owner_token,
+            "deviceIdentifier": identifier,
+            "device": {"identifier": identifier},
+            "templateSimulator": {"identifier": "2D3D4533-680A-4F59-B0EC-CE32839AFC07"},
+            "workflowIdentity": {
+                **current_workflow, "runId": "987654321", "runAttempt": "1",
+            },
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(
+                release_verification.GateFailure, "missing, mismatched, or incomplete"
+            ):
+                runner._validate_simulator_cleanup_receipt(Path(directory) / "receipt.log")
+            self.assertFalse((Path(directory) / "receipt.log").exists())
+
+    def test_same_run_deleted_cleanup_receipt_recovers_missing_stage_identifier(self):
+        self._initialize_with_stage_state()
+        identifier = "B3DFF729-23BC-4A48-91D4-6DF11BDA04F4"
+        owner_token = "6B2B860B-BA8C-47A9-BD4A-A6A933DA0DE1"
+        self.runner.ui_simulator_info = {}
+        self.runner.ui_simulator_destination = ""
+        self.runner.ui_simulator_owner_token = owner_token
+        self.runner.simulator_info = {"identifier": "0D5A8C7B-8E0D-4DC5-B2B3-82D5A29A56DD"}
+        record = {
+            "schemaVersion": 2,
+            "verificationRoot": str(self.runner.root),
+            "ownerToken": owner_token,
+            "workflowIdentity": self.runner._workflow_identity(),
+            "task": ci_verification.VERIFICATION_PURPOSE,
+            "templateSimulator": {"identifier": "2D3D4533-680A-4F59-B0EC-CE32839AFC07"},
+            "device": {"identifier": identifier},
+            "deviceIdentifier": identifier,
+            "state": "deleted",
+        }
+        self.runner._write_ui_simulator_ownership(record)
+
+        self.runner._validate_simulator_cleanup_receipt(
+            self.runner.evidence / "logs" / "receipt.log"
+        )
+
+        self.assertIn("validated same-run deleted simulator ownership record", (
+            self.runner.evidence / "logs" / "receipt.log"
+        ).read_text(encoding="utf-8"))
+
+    def test_same_run_deleted_cleanup_receipt_rejects_conflicting_stage_identifier(self):
+        self._initialize_with_stage_state()
+        identifier = "B3DFF729-23BC-4A48-91D4-6DF11BDA04F4"
+        owner_token = "6B2B860B-BA8C-47A9-BD4A-A6A933DA0DE1"
+        self.runner.ui_simulator_info = {"identifier": "0D5A8C7B-8E0D-4DC5-B2B3-82D5A29A56DD"}
+        self.runner.ui_simulator_owner_token = owner_token
+        self.runner.simulator_info = {"identifier": "A617DAAF-69E0-4550-B5C7-39A8F07B62B4"}
+        self.runner._write_ui_simulator_ownership({
+            "schemaVersion": 2,
+            "verificationRoot": str(self.runner.root),
+            "ownerToken": owner_token,
+            "workflowIdentity": self.runner._workflow_identity(),
+            "task": ci_verification.VERIFICATION_PURPOSE,
+            "templateSimulator": {"identifier": "2D3D4533-680A-4F59-B0EC-CE32839AFC07"},
+            "device": {"identifier": identifier},
+            "deviceIdentifier": identifier,
+            "state": "deleted",
+        })
+        receipt = self.runner.evidence / "logs" / "receipt.log"
+
+        with self.assertRaisesRegex(release_verification.GateFailure, "missing, mismatched, or incomplete"):
+            self.runner._validate_simulator_cleanup_receipt(receipt)
+
+        self.assertFalse(receipt.exists())
+
+    def test_same_run_deleted_cleanup_receipt_rejects_conflicting_owner_token(self):
+        self._initialize_with_stage_state()
+        identifier = "B3DFF729-23BC-4A48-91D4-6DF11BDA04F4"
+        owner_token = "6B2B860B-BA8C-47A9-BD4A-A6A933DA0DE1"
+        self.runner.ui_simulator_info = {}
+        self.runner.ui_simulator_destination = ""
+        self.runner.ui_simulator_owner_token = owner_token
+        self.runner.simulator_info = {"identifier": "0D5A8C7B-8E0D-4DC5-B2B3-82D5A29A56DD"}
+        self.runner._write_ui_simulator_ownership({
+            "schemaVersion": 2,
+            "verificationRoot": str(self.runner.root),
+            "ownerToken": owner_token,
+            "workflowIdentity": self.runner._workflow_identity(),
+            "task": ci_verification.VERIFICATION_PURPOSE,
+            "templateSimulator": {"identifier": "2D3D4533-680A-4F59-B0EC-CE32839AFC07"},
+            "device": {"identifier": identifier},
+            "deviceIdentifier": identifier,
+            "state": "deleted",
+        })
+        self.runner.ui_simulator_owner_token = "3A8F8C8B-1CE8-4A96-BFA7-535A379E8F91"
+        receipt = self.runner.evidence / "logs" / "receipt.log"
+
+        with self.assertRaisesRegex(release_verification.VerificationError, "does not match this verifier run"):
+            self.runner._validate_simulator_cleanup_receipt(receipt)
+
+        self.assertFalse(receipt.exists())
+
+    def test_same_run_deleted_cleanup_receipt_rejects_missing_current_owner_token(self):
+        self._initialize_with_stage_state()
+        identifier = "B3DFF729-23BC-4A48-91D4-6DF11BDA04F4"
+        owner_token = "6B2B860B-BA8C-47A9-BD4A-A6A933DA0DE1"
+        self.runner.ui_simulator_info = {}
+        self.runner.ui_simulator_destination = ""
+        self.runner.ui_simulator_owner_token = owner_token
+        self.runner.simulator_info = {"identifier": "0D5A8C7B-8E0D-4DC5-B2B3-82D5A29A56DD"}
+        self.runner._write_ui_simulator_ownership({
+            "schemaVersion": 2,
+            "verificationRoot": str(self.runner.root),
+            "ownerToken": owner_token,
+            "workflowIdentity": self.runner._workflow_identity(),
+            "task": ci_verification.VERIFICATION_PURPOSE,
+            "templateSimulator": {"identifier": "2D3D4533-680A-4F59-B0EC-CE32839AFC07"},
+            "device": {"identifier": identifier},
+            "deviceIdentifier": identifier,
+            "state": "deleted",
+        })
+        self.runner.ui_simulator_owner_token = None
+        receipt = self.runner.evidence / "logs" / "receipt.log"
+
+        with self.assertRaisesRegex(release_verification.VerificationError, "does not match this verifier run"):
+            self.runner._validate_simulator_cleanup_receipt(receipt)
+
+        self.assertFalse(receipt.exists())
+
+    def test_finalizer_records_never_provisioned_cleanup_as_not_required(self):
+        self._initialize_with_stage_state()
+        self.runner.manifest["uiSimulatorOwnership"] = None
+        self.runner.first_failure = {
+            "gate": "execute_Modules", "exitCode": 1,
+            "failureKind": "test_failure", "message": "failed before simulator provisioning",
+        }
+        self.runner._save_stage_state()
+        workflow_outcomes = {
+            f"PIKADEX_{step}_STEP_OUTCOME": "success"
+            for step in ("VERIFICATION_ROOT", "XCODE", "PYTHON_TEST", "PREPARE", "CATALOG")
+        }
+        workflow_outcomes.update({
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "skipped",
+        })
+        with (
+            patch.dict(os.environ, workflow_outcomes),
+            patch.object(self.runner, "_cleanup_disposable_ui_simulator") as cleanup,
+            patch.object(self.runner, "_run_simulator_command") as simulator_command,
+            patch.object(self.runner, "_record_cache_action_outcomes", return_value=None),
+            patch.object(self.runner, "_source_database_integrity", return_value=None),
+            patch.object(self.runner, "_evidence_completeness", return_value=None),
+            patch.object(self.runner, "_release_failure_reserve", return_value=None),
+        ):
+            result = self.runner._finalize()
+
+        cleanup.assert_not_called()
+        simulator_command.assert_not_called()
+        self.assertEqual(result, 1)
+        self.assertEqual(self.runner.first_failure["gate"], "execute_Modules")
+        self.assertEqual(self.runner.first_failure["failureKind"], "test_failure")
+        self.assertEqual(self.runner.gates["disposable_simulator_provision"]["status"], "not_run")
+        self.assertEqual(self.runner.gates["disposable_simulator_cleanup"]["status"], "not_run")
+        self.assertEqual(self.runner.manifest["simulatorCleanupDisposition"]["status"], "not_required")
+        self.assertEqual(
+            self.runner.manifest["simulatorCleanupDisposition"]["workflowIdentity"],
+            self.runner._workflow_identity(),
+        )
+        self.assertEqual(self.runner.manifest["runState"], "failed")
+
+    def test_finalizer_accepts_successful_noop_cleanup_before_provision(self):
+        self._initialize_with_stage_state()
+        self.runner.first_failure = {
+            "gate": "execute_Modules", "exitCode": 1,
+            "failureKind": "test_failure", "message": "app failed before simulator provisioning",
+        }
+        self.runner._save_stage_state()
+        workflow_outcomes = {
+            f"PIKADEX_{step}_STEP_OUTCOME": "success"
+            for step in ("VERIFICATION_ROOT", "XCODE", "PYTHON_TEST", "PREPARE", "CATALOG")
+        }
+        workflow_outcomes.update({
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "success",
+        })
+
+        with (
+            patch.dict(os.environ, workflow_outcomes),
+            patch.object(self.runner, "_run_simulator_command") as simulator_command,
+            patch.object(self.runner, "_record_cache_action_outcomes", return_value=None),
+            patch.object(self.runner, "_source_database_integrity", return_value=None),
+            patch.object(self.runner, "_evidence_completeness", return_value=None),
+            patch.object(self.runner, "_release_failure_reserve", return_value=None),
+        ):
+            self.assertTrue(self.runner._gate(
+                "disposable_simulator_cleanup", self.runner._cleanup_disposable_ui_simulator
+            ))
+            self.assertEqual(self.runner.gates["disposable_simulator_cleanup"]["status"], "passed")
+            self.assertEqual(
+                (self.runner.evidence / "logs/disposable_simulator_cleanup.exit").read_text(encoding="utf-8"),
+                "0\n",
+            )
+            result = self.runner._finalize()
+
+        simulator_command.assert_not_called()
+        self.assertEqual(result, 1)
+        self.assertEqual(self.runner.first_failure["gate"], "execute_Modules")
+        self.assertEqual(self.runner.first_failure["failureKind"], "test_failure")
+        self.assertEqual(self.runner.gates["disposable_simulator_cleanup"]["status"], "passed")
+        self.assertEqual(self.runner.manifest["simulatorCleanupDisposition"]["status"], "not_required")
+        self.assertIsNone(self.runner.manifest.get("uiSimulatorOwnership"))
+        self.assertFalse((self.runner.evidence / "inventory/ui-simulator-ownership.json").exists())
+        self.assertEqual(self.runner.manifest["runState"], "failed")
+
+    def _write_completed_non_ui_inventories(self):
+        inventory = self.runner.evidence / "inventory"
+        inventory.mkdir(exist_ok=True)
+        for name in ("Modules", "PokedexTests", "PokedexConcurrencyTests"):
+            suite = next(suite for suite in self.runner.configuration["suites"] if suite["name"] == name)
+            gate = f"enumerate_{name}"
+            self.runner.gates[gate].update({"status": "passed", "exitCode": 0})
+            (self.runner.evidence / "logs" / f"{gate}.exit").write_text("0\n", encoding="utf-8")
+            record = {
+                "suite": name,
+                **{key: suite[key] for key in ("scheme", "platform", "targetName", "targetIdentifier")},
+                "compiledExecutableTests": ["ExampleTests/testCase"],
+                "compiledExecutableCount": 1,
+                "sourceReconciliation": {"passed": True},
+            }
+            self.runner.suite_records[name] = dict(record)
+            release_verification.atomic_json(inventory / f"{name}.json", record)
+            release_verification.atomic_json(inventory / f"{name}-enumeration.json", {
+                "errors": [],
+                "values": [{
+                    "kind": "plan", "name": name,
+                    "children": [{
+                        "kind": "target", "name": suite["targetName"],
+                        "children": [{
+                            "kind": "class", "name": "ExampleTests",
+                            "children": [{"kind": "test", "name": "testCase()"}],
+                        }],
+                    }],
+                }],
+            })
+        return inventory
+
+    def test_finalizer_accepts_noop_cleanup_with_completed_pre_ui_inventories(self):
+        self._initialize_with_stage_state()
+        inventory = self._write_completed_non_ui_inventories()
+        expected_files = {path.name: path.read_bytes() for path in inventory.iterdir()}
+        failure = {
+            "gate": "execute_PokedexConcurrencyTests", "exitCode": 65,
+            "failureKind": "test_failure", "message": "XCTest failed before simulator provisioning",
+        }
+        self.runner.gates[failure["gate"]].update({
+            "status": "failed", "exitCode": 65, "failureKind": "test_failure",
+        })
+        self.runner.first_failure = failure
+        self.runner._write_manifest()
+        self.runner._save_stage_state()
+        workflow_outcomes = {
+            f"PIKADEX_{step}_STEP_OUTCOME": "success"
+            for step in ("VERIFICATION_ROOT", "XCODE", "PYTHON_TEST", "PREPARE", "CATALOG")
+        }
+        workflow_outcomes.update({
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "success",
+        })
+
+        with (
+            patch.dict(os.environ, workflow_outcomes),
+            patch.object(self.runner, "_run_simulator_command") as simulator_command,
+            patch.object(self.runner, "_record_cache_action_outcomes", return_value=None),
+            patch.object(self.runner, "_source_database_integrity", return_value=None),
+            patch.object(self.runner, "_evidence_completeness", return_value=None),
+            patch.object(self.runner, "_release_failure_reserve", return_value=None),
+        ):
+            self.assertTrue(self.runner._gate(
+                "disposable_simulator_cleanup", self.runner._cleanup_disposable_ui_simulator
+            ))
+            self.assertEqual(self.runner.gates["disposable_simulator_cleanup"]["status"], "passed")
+            result = self.runner._finalize()
+
+        simulator_command.assert_not_called()
+        self.assertEqual(result, 65)
+        self.assertEqual(self.runner.first_failure, failure)
+        self.assertEqual(self.runner.manifest["runState"], "failed")
+        self.assertEqual(self.runner.gates["disposable_simulator_provision"]["status"], "not_run")
+        self.assertEqual(self.runner.gates["disposable_simulator_cleanup"]["status"], "passed")
+        self.assertEqual(self.runner.manifest["simulatorCleanupDisposition"], {
+            "status": "not_required",
+            "reason": "disposable simulator provision gate remained not_run",
+            "workflowIdentity": self.runner._workflow_identity(),
+        })
+        self.assertEqual(
+            (self.runner.evidence / "logs/disposable_simulator_cleanup.exit").read_text(encoding="utf-8"),
+            "0\n",
+        )
+        self.assertEqual({path.name: path.read_bytes() for path in inventory.iterdir()}, expected_files)
+
+    def test_never_provisioned_cleanup_rejects_unverified_suite_evidence(self):
+        self._initialize_with_stage_state()
+        inventory = self._write_completed_non_ui_inventories()
+        self.runner.first_failure = {
+            "gate": "execute_PokedexConcurrencyTests", "exitCode": 65, "failureKind": "test_failure",
+        }
+        self.runner.manifest["workflowStepOutcomes"] = {
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "skipped",
+        }
+        good = inventory / "Modules-enumeration.json"
+        baseline = good.read_bytes()
+        alternate = self.runner.evidence / "fixture-enumeration"
+        alternate.write_bytes(baseline)
+
+        for label, mutate in (
+            ("wrong suite", lambda: good.write_bytes((inventory / "PokedexTests-enumeration.json").read_bytes())),
+            ("malformed JSON", lambda: good.write_text("{", encoding="utf-8")),
+            ("missing pair member", lambda: None),
+            ("symbolic-link entry", lambda: good.symlink_to(alternate)),
+            ("directory entry", good.mkdir),
+        ):
+            with self.subTest(label=label):
+                good.unlink()
+                try:
+                    mutate()
+                    self.assertFalse(self.runner._record_never_provisioned_cleanup())
+                    self.assertNotIn("simulatorCleanupDisposition", self.runner.manifest)
+                finally:
+                    if good.is_dir() and not good.is_symlink():
+                        good.rmdir()
+                    elif good.exists() or good.is_symlink():
+                        good.unlink()
+                    good.write_bytes(baseline)
+
+        receipt = self.runner.evidence / "logs/enumerate_Modules.exit"
+        receipt.write_text("in_progress\n", encoding="utf-8")
+        self.assertFalse(self.runner._record_never_provisioned_cleanup())
+        self.assertNotIn("simulatorCleanupDisposition", self.runner.manifest)
+        receipt.write_text("0\n", encoding="utf-8")
+
+        self.runner.first_failure["gate"] = "execute_Modules"
+        self.assertFalse(self.runner._record_never_provisioned_cleanup())
+        self.assertNotIn("simulatorCleanupDisposition", self.runner.manifest)
+
+    def test_never_provisioned_cleanup_refuses_unprotected_inventory_evidence(self):
+        self._initialize_with_stage_state()
+        inventory = self._write_completed_non_ui_inventories()
+        self.runner.first_failure = {
+            "gate": "execute_PokedexConcurrencyTests", "exitCode": 65, "failureKind": "test_failure",
+        }
+        self.runner.manifest["workflowStepOutcomes"] = {
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "skipped",
+        }
+        logs = self.runner.evidence / "logs"
+        displaced = self.runner.evidence / "fixture-displaced-logs"
+        logs.rename(displaced)
+        logs.symlink_to(displaced, target_is_directory=True)
+        try:
+            with self.subTest(path="symlinked logs parent"):
+                self.assertFalse(self.runner._record_never_provisioned_cleanup())
+        finally:
+            logs.unlink()
+            displaced.rename(logs)
+            self.runner.manifest.pop("simulatorCleanupDisposition", None)
+
+        for path, write_bit in (
+            (inventory, 0o020),
+            (inventory / "Modules.json", 0o002),
+            (logs, 0o002),
+            (logs / "enumerate_Modules.exit", 0o020),
+        ):
+            with self.subTest(path=path.relative_to(self.runner.evidence)):
+                mode = path.stat().st_mode & 0o777
+                path.chmod(mode | write_bit)
+                try:
+                    self.assertFalse(self.runner._record_never_provisioned_cleanup())
+                    self.assertNotIn("simulatorCleanupDisposition", self.runner.manifest)
+                finally:
+                    path.chmod(mode)
+                    self.runner.manifest.pop("simulatorCleanupDisposition", None)
+
+    def test_finalizer_does_not_write_through_a_displaced_logs_directory(self):
+        self._initialize_with_stage_state()
+        self.runner.first_failure = {
+            "gate": "execute_PokedexConcurrencyTests", "exitCode": 65, "failureKind": "test_failure",
+        }
+        self.assertTrue(self.runner._gate(
+            "disposable_simulator_cleanup", self.runner._cleanup_disposable_ui_simulator
+        ))
+        self.runner._write_manifest()
+        self.runner._save_stage_state()
+        logs = self.runner.evidence / "logs"
+        displaced = self.root / "fixture-displaced-logs"
+        logs.rename(displaced)
+        logs.symlink_to(displaced, target_is_directory=True)
+        before = {path.name: path.read_bytes() for path in displaced.iterdir()}
+        manifest_path = self.runner.evidence / "manifest.json"
+        original_manifest = manifest_path.read_bytes()
+
+        with (
+            patch.dict(os.environ, {"PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "success"}),
+            patch.object(self.runner, "_run_simulator_command") as simulator_command,
+            patch.object(self.runner, "_source_database_integrity", return_value=None),
+            patch.object(self.runner, "_evidence_completeness", return_value=None),
+        ):
+            result = self.runner._finalize()
+
+        simulator_command.assert_not_called()
+        self.assertEqual(
+            {path.name: path.read_bytes() for path in displaced.iterdir()}, before,
+            "Finalization must not rewrite logs through a symbolic link",
+        )
+        self.assertEqual(manifest_path.read_bytes(), original_manifest)
+        self.assertEqual(result, 2)
+
+    def test_finalizer_rejects_successful_noop_cleanup_with_missing_provision_receipt(self):
+        self._initialize_with_stage_state()
+        self.runner.first_failure = {
+            "gate": "execute_Modules", "exitCode": 1,
+            "failureKind": "test_failure", "message": "app failed before simulator provisioning",
+        }
+        self.runner._save_stage_state()
+        workflow_outcomes = {
+            f"PIKADEX_{step}_STEP_OUTCOME": "success"
+            for step in ("VERIFICATION_ROOT", "XCODE", "PYTHON_TEST", "PREPARE", "CATALOG")
+        }
+        workflow_outcomes.update({
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "success",
+        })
+
+        with (
+            patch.dict(os.environ, workflow_outcomes),
+            patch.object(self.runner, "_run_simulator_command") as simulator_command,
+            patch.object(self.runner, "_record_cache_action_outcomes", return_value=None),
+            patch.object(self.runner, "_source_database_integrity", return_value=None),
+            patch.object(self.runner, "_evidence_completeness", return_value=None),
+            patch.object(self.runner, "_release_failure_reserve", return_value=None),
+        ):
+            self.assertTrue(self.runner._gate(
+                "disposable_simulator_cleanup", self.runner._cleanup_disposable_ui_simulator
+            ))
+            (self.runner.evidence / "logs/disposable_simulator_provision.exit").unlink()
+            result = self.runner._finalize()
+
+        simulator_command.assert_not_called()
+        self.assertEqual(result, 1)
+        self.assertEqual(self.runner.first_failure["gate"], "execute_Modules")
+        self.assertNotIn("simulatorCleanupDisposition", self.runner.manifest)
+        self.assertEqual(self.runner.gates["disposable_simulator_cleanup"]["status"], "failed")
+        self.assertEqual(
+            self.runner.gates["disposable_simulator_cleanup"]["failureKind"], "simulator_cleanup_unverified"
+        )
+
+    def test_finalizer_does_not_infer_no_provision_from_missing_owner_evidence(self):
+        self._initialize_with_stage_state()
+        self.runner.first_failure = {
+            "gate": "execute_Modules", "exitCode": 1,
+            "failureKind": "test_failure", "message": "ambiguous provision evidence",
+        }
+        self.runner.gates["disposable_simulator_provision"] = {"status": "not_run"}
+        self.runner._save_stage_state()
+        workflow_outcomes = {
+            f"PIKADEX_{step}_STEP_OUTCOME": "success"
+            for step in ("VERIFICATION_ROOT", "XCODE", "PYTHON_TEST", "PREPARE", "CATALOG")
+        }
+        workflow_outcomes.update({
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "skipped",
+        })
+        with (
+            patch.dict(os.environ, workflow_outcomes),
+            patch.object(self.runner, "_cleanup_disposable_ui_simulator") as cleanup,
+            patch.object(self.runner, "_record_cache_action_outcomes", return_value=None),
+            patch.object(self.runner, "_source_database_integrity", return_value=None),
+            patch.object(self.runner, "_evidence_completeness", return_value=None),
+            patch.object(self.runner, "_release_failure_reserve", return_value=None),
+        ):
+            result = self.runner._finalize()
+
+        cleanup.assert_not_called()
+        self.assertEqual(result, 1)
+        self.assertEqual(self.runner.first_failure["gate"], "execute_Modules")
+        self.assertNotIn("simulatorCleanupDisposition", self.runner.manifest)
+        self.assertEqual(self.runner.gates["disposable_simulator_cleanup"]["status"], "failed")
+        self.assertEqual(self.runner.gates["disposable_simulator_cleanup"]["failureKind"], "simulator_cleanup_not_admitted")
+
+    def test_no_provision_disposition_rejects_conflicting_cleanup_workflow_outcome(self):
+        self._initialize_with_stage_state()
+        self.runner.first_failure = {
+            "gate": "execute_Modules", "exitCode": 1,
+            "failureKind": "test_failure", "message": "app execution failed before provisioning",
+        }
+        self.runner.manifest["workflowStepOutcomes"] = {
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "success",
+        }
+
+        self.assertFalse(self.runner._record_never_provisioned_cleanup())
+        self.assertNotIn("simulatorCleanupDisposition", self.runner.manifest)
+
+    def test_no_provision_disposition_rejects_inventory_content(self):
+        self._initialize_with_stage_state()
+        self.runner.first_failure = {
+            "gate": "execute_Modules", "exitCode": 1,
+            "failureKind": "test_failure", "message": "app execution failed before provisioning",
+        }
+        self.runner.manifest["workflowStepOutcomes"] = {
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "skipped",
+        }
+        inventory = self.runner.evidence / "inventory"
+        inventory.mkdir(exist_ok=True)
+        (inventory / "unrelated.json").write_text("unclassified evidence\n", encoding="utf-8")
+
+        self.assertFalse(self.runner._record_never_provisioned_cleanup())
+        self.assertNotIn("simulatorCleanupDisposition", self.runner.manifest)
+
+    def test_no_provision_disposition_rejects_dangling_inventory_symlink(self):
+        self._initialize_with_stage_state()
+        self.runner.first_failure = {
+            "gate": "execute_Modules", "exitCode": 1,
+            "failureKind": "test_failure", "message": "app execution failed before provisioning",
+        }
+        self.runner.manifest["workflowStepOutcomes"] = {
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "skipped",
+        }
+        inventory = self.runner.evidence / "inventory"
+        inventory.symlink_to(self.runner.evidence / "missing-inventory", target_is_directory=True)
+
+        self.assertFalse(self.runner._record_never_provisioned_cleanup())
+        self.assertNotIn("simulatorCleanupDisposition", self.runner.manifest)
+
+    def test_no_provision_disposition_rejects_nonempty_ownership_pointer(self):
+        self._initialize_with_stage_state()
+        self.runner.first_failure = {
+            "gate": "execute_Modules", "exitCode": 1,
+            "failureKind": "test_failure", "message": "app execution failed before provisioning",
+        }
+        self.runner.manifest["workflowStepOutcomes"] = {
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "skipped",
+        }
+        self.runner.manifest["uiSimulatorOwnership"] = {
+            "state": "creating", "deviceIdentifier": None,
+        }
+
+        self.assertFalse(self.runner._record_never_provisioned_cleanup())
+        self.assertNotIn("simulatorCleanupDisposition", self.runner.manifest)
+
+    def test_no_provision_disposition_rejects_missing_persisted_gate_record(self):
+        self._initialize_with_stage_state()
+        self.runner.first_failure = {
+            "gate": "execute_Modules", "exitCode": 1,
+            "failureKind": "test_failure", "message": "app execution failed before provisioning",
+        }
+        self.runner.manifest["workflowStepOutcomes"] = {
+            "PIKADEX_APP_STEP_OUTCOME": "failure",
+            "PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME": "skipped",
+        }
+        self.runner.manifest["gates"].pop("disposable_simulator_provision")
+
+        self.assertFalse(self.runner._record_never_provisioned_cleanup())
+        self.assertNotIn("simulatorCleanupDisposition", self.runner.manifest)
+
+    def test_finalizer_fails_late_cleanup_without_retrying_simulator_commands(self):
+        self._initialize_with_stage_state()
+        self.runner.gates["disposable_simulator_provision"].update({
+            "status": "passed", "exitCode": 0, "failureKind": None,
+        })
+        self.runner.manifest["uiSimulatorOwnership"] = {
+            "path": "inventory/ui-simulator-ownership.json",
+            "ownerToken": "owner-token", "state": "created",
+            "deviceIdentifier": "B3DFF729-23BC-4A48-91D4-6DF11BDA04F4",
+        }
+        self.runner.first_failure = {
+            "gate": "execute_Modules",
+            "exitCode": 1,
+            "failureKind": "test_failure",
+            "message": "canonical app test failed before cleanup admission",
+        }
+        self.runner._save_stage_state()
+        workflow_outcomes = {
+            f"PIKADEX_{step}_STEP_OUTCOME": "success"
+            for step in ("VERIFICATION_ROOT", "XCODE", "PYTHON_TEST", "PREPARE", "CATALOG", "APP")
+        }
+        workflow_outcomes["PIKADEX_APP_STEP_OUTCOME"] = "failure"
+        workflow_outcomes["PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME"] = "skipped"
+
+        evidence = Mock(return_value=None)
+        with (
+            patch.dict(os.environ, workflow_outcomes),
+            patch.object(self.runner, "_cleanup_disposable_ui_simulator") as cleanup,
+            patch.object(self.runner, "_run_simulator_command") as simulator_command,
+            patch.object(self.runner, "_record_cache_action_outcomes", return_value=None),
+            patch.object(self.runner, "_source_database_integrity", return_value=None),
+            patch.object(self.runner, "_evidence_completeness", evidence),
+            patch.object(self.runner, "_release_failure_reserve", return_value=None),
+        ):
+            result = self.runner._finalize()
+
+        cleanup.assert_not_called()
+        simulator_command.assert_not_called()
+        evidence.assert_called_once()
+        self.assertEqual(result, 1)
+        self.assertEqual(self.runner.first_failure["gate"], "execute_Modules")
+        self.assertEqual(self.runner.first_failure["failureKind"], "test_failure")
+        self.assertEqual(
+            self.runner.manifest["workflowStepOutcomes"]["PIKADEX_APP_STEP_OUTCOME"],
+            "failure",
+        )
+        self.assertEqual(self.runner.gates["disposable_simulator_cleanup"]["status"], "failed")
+        self.assertEqual(
+            self.runner.gates["disposable_simulator_cleanup"]["failureKind"],
+            "simulator_cleanup_not_admitted",
+        )
+        self.assertEqual(self.runner.manifest["runState"], "failed")
+
+    def test_finalizer_rejects_deleted_receipt_when_cleanup_step_failed(self):
+        self._initialize_with_stage_state()
+        self.runner.gates["disposable_simulator_cleanup"] = {"status": "passed", "exitCode": 0}
+        self.runner._save_stage_state()
+        workflow_outcomes = {
+            f"PIKADEX_{step}_STEP_OUTCOME": "success"
+            for step in ("VERIFICATION_ROOT", "XCODE", "PYTHON_TEST", "PREPARE", "CATALOG", "APP")
+        }
+        workflow_outcomes["PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME"] = "failure"
+        with (
+            patch.dict(os.environ, workflow_outcomes),
+            patch.object(self.runner, "_validate_simulator_cleanup_receipt") as receipt,
+            patch.object(self.runner, "_cleanup_disposable_ui_simulator") as cleanup,
+            patch.object(self.runner, "_run_simulator_command") as simulator_command,
+            patch.object(self.runner, "_record_cache_action_outcomes", return_value=None),
+            patch.object(self.runner, "_source_database_integrity", return_value=None),
+            patch.object(self.runner, "_evidence_completeness", return_value=None),
+            patch.object(self.runner, "_release_failure_reserve", return_value=None),
+        ):
+            result = self.runner._finalize()
+
+        receipt.assert_not_called()
+        cleanup.assert_not_called()
+        simulator_command.assert_not_called()
+        self.assertEqual(result, 2)
+        self.assertEqual(self.runner.gates["disposable_simulator_cleanup"]["status"], "failed")
+        self.assertEqual(self.runner.gates["disposable_simulator_cleanup"]["failureKind"], "simulator_cleanup_unverified")
+        self.assertEqual(self.runner.manifest["runState"], "failed")
+
+    def test_unverified_simulator_cleanup_keeps_final_manifest_failed(self):
+        self._initialize_with_stage_state()
+        workflow_outcomes = {
+            f"PIKADEX_{step}_STEP_OUTCOME": "success"
+            for step in ("VERIFICATION_ROOT", "XCODE", "PYTHON_TEST", "PREPARE", "CATALOG", "APP")
+        }
+        workflow_outcomes["PIKADEX_SIMULATOR_CLEANUP_STEP_OUTCOME"] = "failure"
+        self.runner.gates["disposable_simulator_cleanup"] = {
+            "status": "failed", "exitCode": 2, "failureKind": "simulator_cleanup_ambiguous",
+            "failure": "simulator deletion remains ambiguous",
+        }
+        self.runner.first_failure = {
+            "gate": "disposable_simulator_cleanup", "exitCode": 2,
+            "failureKind": "simulator_cleanup_ambiguous",
+            "message": "simulator deletion remains ambiguous",
+        }
+        self.runner._save_stage_state()
+
+        with (
+            patch.dict(os.environ, workflow_outcomes),
+            patch.object(self.runner, "_cleanup_disposable_ui_simulator") as cleanup,
+            patch.object(self.runner, "_record_cache_action_outcomes"),
+            patch.object(self.runner, "_source_database_integrity", return_value=None),
+            patch.object(self.runner, "_evidence_completeness", return_value=None),
+            patch.object(self.runner, "_release_failure_reserve", return_value=None),
+        ):
+            result = self.runner._finalize()
+
+        cleanup.assert_not_called()
+        self.assertEqual(result, 2)
+        self.assertEqual(self.runner.gates["disposable_simulator_cleanup"]["status"], "failed")
+        self.assertEqual(self.runner.first_failure["gate"], "disposable_simulator_cleanup")
+        self.assertEqual(self.runner.manifest["runState"], "failed")
 
     def test_app_stage_rejects_missing_catalog_prerequisite_gate_without_running_build(self):
         self._initialize_with_stage_state()

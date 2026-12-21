@@ -597,9 +597,9 @@ def _copy_bundle_fd(
 def _stop_summary_process(process: subprocess.Popen[bytes]) -> None:
     if process.poll() is None:
         try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except OSError:
             process.kill()
+        except OSError:
+            pass
     try:
         process.wait(timeout=1)
     except subprocess.TimeoutExpired:
@@ -624,7 +624,6 @@ def _summary_title(bundle: Path) -> tuple[str | None, bool]:
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            start_new_session=True,
         )
         assert process.stdout is not None
         deadline = time.monotonic() + SUMMARY_TIMEOUT_SECONDS
@@ -1095,8 +1094,14 @@ def _wait_for_modules_gate(
     verifier_pid: int,
     timeout_seconds: int,
     poll_seconds: float = OBSERVER_POLL_SECONDS,
+    completion_record: Path | None = None,
+    completion_binding: dict[str, object] | None = None,
 ) -> int | None:
     if verifier_pid <= 1 or timeout_seconds <= 0:
+        raise CaptureProblem("inspection_failed reason=observer_arguments_invalid")
+    if (completion_record is None) != (completion_binding is None):
+        raise CaptureProblem("inspection_failed reason=observer_arguments_invalid")
+    if completion_binding is not None and not isinstance(completion_binding, dict):
         raise CaptureProblem("inspection_failed reason=observer_arguments_invalid")
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
@@ -1109,8 +1114,48 @@ def _wait_for_modules_gate(
         )
         if state == "completed" and exit_code is not None:
             return exit_code
+        if completion_record is not None and completion_binding is not None:
+            completion_missing = False
+            try:
+                info = completion_record.lstat()
+                if not stat.S_ISREG(info.st_mode) or completion_record.is_symlink():
+                    raise CaptureProblem("inspection_failed reason=completion_record_invalid")
+                payload = json.loads(completion_record.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                completion_missing = True
+            except (OSError, UnicodeError, json.JSONDecodeError) as error:
+                raise CaptureProblem("inspection_failed reason=completion_record_invalid") from error
+            if not completion_missing:
+                if not isinstance(payload, dict):
+                    raise CaptureProblem("inspection_failed reason=completion_record_invalid")
+                if any(
+                    payload.get(key) != value for key, value in completion_binding.items()
+                ) or payload.get("verifier_pid") != verifier_pid:
+                    raise CaptureProblem("inspection_failed reason=completion_record_mismatch")
+                if (not isinstance(payload.get("verifier_status"), int)
+                        or isinstance(payload.get("verifier_status"), bool)):
+                    raise CaptureProblem("inspection_failed reason=completion_record_invalid")
+                # Completion can race a final gate-marker replacement; reread
+                # once before interpreting a missing or stale marker.
+                final_state, final_code = _read_gate_exit(
+                    build_root,
+                    retry_seconds=max(0.0, deadline - time.monotonic()),
+                )
+                if final_state == "completed" and final_code is not None:
+                    return final_code
+                if final_state == "in_progress":
+                    raise CaptureProblem("inspection_failed reason=enumerate_Modules_gate_incomplete")
+                return None
         if not _process_is_running(verifier_pid):
-            if state == "in_progress":
+            # PID disappearance can race a final marker write. Re-read once
+            # before classifying this as missing or incomplete.
+            final_state, final_code = _read_gate_exit(
+                build_root,
+                retry_seconds=max(0.0, deadline - time.monotonic()),
+            )
+            if final_state == "completed" and final_code is not None:
+                return final_code
+            if final_state == "in_progress":
                 raise CaptureProblem("inspection_failed reason=enumerate_Modules_gate_incomplete")
             return None
         time.sleep(min(poll_seconds, max(0.0, deadline - time.monotonic())))
@@ -1126,11 +1171,14 @@ def observe_enumeration_result(
     max_bytes: int = MAX_BUNDLE_BYTES,
     copy_timeout_seconds: int = MAX_COPY_SECONDS,
     poll_seconds: float = OBSERVER_POLL_SECONDS,
+    completion_record: Path | None = None,
+    completion_binding: dict[str, object] | None = None,
 ) -> str:
     """Wait for the gate marker, then copy its logged result before later gates run."""
     try:
         gate_exit_code = _wait_for_modules_gate(
-            build_root, verifier_pid, timeout_seconds, poll_seconds
+            build_root, verifier_pid, timeout_seconds, poll_seconds,
+            completion_record, completion_binding,
         )
         if gate_exit_code is None:
             raise CaptureProblem("missing reason=enumerate_Modules_gate_not_reached")
@@ -1185,6 +1233,8 @@ def main() -> int:
     parser.add_argument("--max-bytes", type=int, default=MAX_BUNDLE_BYTES)
     parser.add_argument("--copy-timeout-seconds", type=int, default=MAX_COPY_SECONDS)
     parser.add_argument("--watch-verifier-pid", type=int)
+    parser.add_argument("--completion-record", type=Path)
+    parser.add_argument("--completion-binding-json")
     parser.add_argument("--wait-timeout-seconds", type=int, default=MAX_OBSERVER_SECONDS)
     parser.add_argument("--publish-staged", action="store_true")
     arguments = parser.parse_args()
@@ -1192,6 +1242,16 @@ def main() -> int:
         if arguments.publish_staged:
             outcome = publish_staged_capture(arguments.build_root)
         elif arguments.watch_verifier_pid is not None:
+            if (arguments.completion_record is None) != (arguments.completion_binding_json is None):
+                raise CaptureProblem("inspection_failed reason=observer_arguments_invalid")
+            completion_binding = None
+            if arguments.completion_binding_json is not None:
+                try:
+                    completion_binding = json.loads(arguments.completion_binding_json)
+                except json.JSONDecodeError as error:
+                    raise CaptureProblem("inspection_failed reason=observer_arguments_invalid") from error
+                if not isinstance(completion_binding, dict):
+                    raise CaptureProblem("inspection_failed reason=observer_arguments_invalid")
             outcome = observe_enumeration_result(
                 arguments.build_root,
                 arguments.watch_verifier_pid,
@@ -1199,6 +1259,8 @@ def main() -> int:
                 max_files=arguments.max_files,
                 max_bytes=arguments.max_bytes,
                 copy_timeout_seconds=arguments.copy_timeout_seconds,
+                completion_record=arguments.completion_record,
+                completion_binding=completion_binding,
             )
         else:
             outcome = capture_enumeration_xcresult(
@@ -1222,6 +1284,12 @@ def main() -> int:
         if "::warning::" not in outcome:
             print(f"::warning::{outcome}")
     if arguments.watch_verifier_pid is not None and "observer_record_unavailable" in outcome:
+        return 1
+    if any(reason in outcome for reason in (
+        "reason=observer_arguments_invalid",
+        "reason=completion_record_invalid",
+        "reason=completion_record_mismatch",
+    )):
         return 1
     return 0
 
