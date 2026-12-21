@@ -2149,6 +2149,62 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         XCTAssertEqual(navigation.path, original)
     }
 
+    func testDualTypeStartupTraceSeparatesUnobservedAndUnreadySelections() {
+        var trace = DualTypeStartupTrace()
+        trace.record(.waiterArmed)
+        XCTAssertEqual(trace.disposition, .selectionNotSent)
+
+        trace.record(.firstTypeSent)
+        trace.record(.secondTypeSent)
+        XCTAssertEqual(trace.disposition, .noMountedSnapshot)
+
+        let unselected = DualTypeStartupTrace.Snapshot(
+            compact: true, gameMatches: true, typesMatch: false,
+            loadedGameMatches: false, canNavigate: false, rowCount: 0
+        )
+        trace.record(unselected)
+        XCTAssertEqual(trace.disposition, .latestMountedSelectionDoesNotMatch)
+
+        trace.record(.init(
+            compact: true, gameMatches: true, typesMatch: true,
+            loadedGameMatches: false, canNavigate: false, rowCount: 0
+        ))
+        XCTAssertEqual(trace.disposition, .selectionObservedButNotReady)
+
+        trace.record(unselected)
+        XCTAssertEqual(trace.disposition, .latestMountedSelectionDoesNotMatch)
+    }
+
+    func testDualTypeStartupTracePreservesAnEarlyReadySnapshotInBoundedEvidence() {
+        let ready = DualTypeStartupTrace.Snapshot(
+            compact: true, gameMatches: true, typesMatch: true,
+            loadedGameMatches: true, canNavigate: true, rowCount: 12
+        )
+        var trace = DualTypeStartupTrace()
+        trace.record(.rootActionsReady)
+        trace.record(.routeSent)
+        trace.record(.dualTypeActionsReady)
+        trace.record(.firstTypeSent)
+        trace.record(.secondTypeSent)
+        trace.record(ready)
+        trace.record(.waiterArmed)
+        for index in 0..<20 {
+            trace.record(.init(
+                compact: true, gameMatches: true, typesMatch: true,
+                loadedGameMatches: false, canNavigate: false, rowCount: index
+            ))
+        }
+
+        XCTAssertEqual(trace.disposition, .readyOnlyBeforeWaiterArmed)
+        XCTAssertEqual(trace.events.count, 16)
+        XCTAssertTrue(trace.events.contains("waiterArmed"))
+        XCTAssertTrue(trace.events.last?.hasSuffix("rows=19") == true)
+        XCTAssertLessThan(trace.summary.utf8.count, 2_048)
+
+        trace.record(ready)
+        XCTAssertEqual(trace.disposition, .readyAfterWaiterArmed)
+    }
+
     func testContentViewPreservesDualTypeSelectionsAcrossResizing() async throws {
         let isolatedDefaults = IsolatedUserDefaults()
         defer { isolatedDefaults.cleanUp() }
@@ -2168,6 +2224,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             storeClientReference: StoreClientReference(TestStoreClient())
         )
         let recorder = AdaptiveContinuityRecorder()
+        var startupTrace = DualTypeStartupTrace()
         var didConfigureRoot = false
         var didConfigureDualTypes = false
 
@@ -2178,22 +2235,39 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             onRootActionsReady: { actions in
                 guard !didConfigureRoot else { return }
                 didConfigureRoot = true
+                startupTrace.record(.rootActionsReady)
                 Task { @MainActor in
                     await Task.yield()
                     recorder.navigationStore = actions.navigationOwner
                     recorder.sheetState = actions.sheetOwner
                     actions.setNavigationPath([.tab(.dualType)])
+                    startupTrace.record(.routeSent)
                 }
             }
         )
-        continuity.onDualTypeSnapshot = recorder.record
+        continuity.onDualTypeSnapshot = { snapshot in
+            if snapshot.generation == 0 {
+                startupTrace.record(.init(
+                    compact: snapshot.horizontalSizeClass == .compact,
+                    gameMatches: snapshot.game == .sword,
+                    typesMatch: snapshot.firstType == .water && snapshot.secondType == .ground,
+                    loadedGameMatches: snapshot.loadedGame == .sword,
+                    canNavigate: snapshot.canNavigate,
+                    rowCount: snapshot.rows.count
+                ))
+            }
+            recorder.record(snapshot)
+        }
         continuity.onDualTypeActionsReady = { actions in
             guard !didConfigureDualTypes else { return }
             didConfigureDualTypes = true
+            startupTrace.record(.dualTypeActionsReady)
             Task { @MainActor in
                 await Task.yield()
                 actions.setFirstType(.water)
+                startupTrace.record(.firstTypeSent)
                 actions.setSecondType(.ground)
+                startupTrace.record(.secondTypeSent)
             }
         }
         let rootView = dependencyScope.rootView(
@@ -2227,6 +2301,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             firstType: .water,
             secondType: .ground
         )
+        startupTrace.record(.waiterArmed)
         resize(
             hostingController,
             container: container,
@@ -2241,6 +2316,9 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             size: mountedContentSize(in: hostingController)
         )
         await fulfillment(of: [initialRoot, initialTypes, initialGeometry], timeout: 5)
+        if recorder.isWaiting(forDualTypeSnapshot: initialTypes) {
+            print("Dual-type transition 0 timeout: \(startupTrace.summary)")
+        }
         assertMountedContentGeometry(
             try XCTUnwrap(recorder.latestGeometry(for: 0)),
             in: hostingController,
@@ -3484,6 +3562,78 @@ final class PurchasedProductStateTestHarness {
     }
 }
 
+/// Transition-zero XCTest evidence only; this sees mounted publications, not live query state.
+private struct DualTypeStartupTrace {
+    enum Stage: String {
+        case rootActionsReady, routeSent, dualTypeActionsReady, firstTypeSent, secondTypeSent, waiterArmed
+    }
+
+    enum Disposition: String {
+        case readyAfterWaiterArmed, readyOnlyBeforeWaiterArmed, selectionNotSent
+        case noMountedSnapshot, latestMountedSelectionDoesNotMatch, selectionObservedButNotReady
+    }
+
+    struct Snapshot: Equatable {
+        let compact: Bool
+        let gameMatches: Bool
+        let typesMatch: Bool
+        let loadedGameMatches: Bool
+        let canNavigate: Bool
+        let rowCount: Int
+
+        var ready: Bool {
+            compact && gameMatches && typesMatch && loadedGameMatches && canNavigate && rowCount > 0
+        }
+    }
+
+    private(set) var events: [String] = []
+    private var latestSnapshot: Snapshot?
+    private var readyBeforeArm = false
+    private var readyAfterArm = false
+
+    mutating func record(_ stage: Stage) {
+        guard !events.contains(stage.rawValue) else { return }
+        append(stage.rawValue)
+    }
+
+    mutating func record(_ snapshot: Snapshot) {
+        if snapshot.ready {
+            if events.contains(Stage.waiterArmed.rawValue) {
+                readyAfterArm = true
+            } else {
+                readyBeforeArm = true
+            }
+        }
+        guard snapshot != latestSnapshot else { return }
+        latestSnapshot = snapshot
+        append("snapshot compact=\(snapshot.compact) game=\(snapshot.gameMatches) types=\(snapshot.typesMatch) "
+            + "loaded=\(snapshot.loadedGameMatches) navigate=\(snapshot.canNavigate) rows=\(snapshot.rowCount)")
+    }
+
+    var disposition: Disposition {
+        if readyAfterArm { return .readyAfterWaiterArmed }
+        if readyBeforeArm { return .readyOnlyBeforeWaiterArmed }
+        guard events.contains(Stage.secondTypeSent.rawValue) else { return .selectionNotSent }
+        guard let latestSnapshot else { return .noMountedSnapshot }
+        guard latestSnapshot.gameMatches && latestSnapshot.typesMatch else {
+            return .latestMountedSelectionDoesNotMatch
+        }
+        return .selectionObservedButNotReady
+    }
+
+    var summary: String {
+        ([disposition.rawValue] + events).joined(separator: " | ")
+    }
+
+    private mutating func append(_ event: String) {
+        // Keep the fixed milestones and the most recent snapshots; never dump rows or identities.
+        if events.count == 16, let oldestSnapshot = events.firstIndex(where: { $0.hasPrefix("snapshot ") }) {
+            events.remove(at: oldestSnapshot)
+        }
+        events.append(event)
+    }
+}
+
 @MainActor
 private final class AdaptiveContinuityRecorder {
 
@@ -4249,6 +4399,10 @@ private final class AdaptiveContinuityRecorder {
             expectation: result
         ))
         return result
+    }
+
+    func isWaiting(forDualTypeSnapshot expectation: XCTestExpectation) -> Bool {
+        dualTypeWaiters.contains { $0.expectation === expectation }
     }
 
     func expectBattleAssistantSnapshot(
