@@ -58,6 +58,33 @@ XCODE_OFFLINE_FLAGS = [
 SOURCE_DATABASE_RELATIVE = Path("Modules/PokedexCore/Resources/Database/Pokedex.sqlite")
 DATABASE_SIDECARS = ("-wal", "-shm", "-journal")
 SIMULATOR_CLEANUP_COMPLETION_RESERVE_SECONDS = 60.0
+TIMED_PHASES = frozenset({
+    "pokedex_build",
+    "enumerate_Modules",
+    "execute_Modules",
+    "enumerate_PokedexTests",
+    "execute_PokedexTests",
+    "enumerate_PokedexConcurrencyTests",
+    "execute_PokedexConcurrencyTests",
+    "enumerate_UserJourneyUITests",
+    "execute_UserJourneyUITests",
+})
+
+
+def phase_notice(gate: str, event: str, elapsed_seconds: int, outcome: str | None = None) -> str | None:
+    """Format a bounded Actions notice for an allowlisted app phase."""
+    if gate not in TIMED_PHASES or event not in {"start", "terminal"}:
+        return None
+    if type(elapsed_seconds) is not int or not 0 <= elapsed_seconds <= 999_999:
+        return None
+    if event == "start":
+        return f"::notice title=PD phase::phase={gate} event=start elapsed_seconds=0"
+    if outcome not in {"passed", "failed"}:
+        return None
+    return (
+        f"::notice title=PD phase::phase={gate} event=terminal "
+        f"elapsed_seconds={elapsed_seconds} outcome={outcome}"
+    )
 PYTHON_REGRESSION_TEST_MODULES = (
     "Scripts.tests.test_release_verification_inventory",
     "Scripts.tests.test_capture_enumeration_xcresult",
@@ -68,6 +95,7 @@ PYTHON_REGRESSION_TEST_MODULES = (
     "Scripts.tests.test_capture_destinations",
     "Scripts.tests.test_generated_database_selection",
     "Scripts.tests.test_disposable_simulator",
+    "Scripts.tests.test_phase_notices",
 )
 
 
@@ -1657,6 +1685,10 @@ class VerificationRunner:
     def _gate(self, name: str, action) -> bool:
         record = self.gates[name]
         log_path = self.evidence / "logs" / f"{name}.log"
+        phase_started = time.monotonic()
+        start_notice = phase_notice(name, "start", 0)
+        if start_notice is not None:
+            print(start_notice, flush=True)
         print(f"Gate started: {name}", flush=True)
         try:
             record["status"] = "running"
@@ -1737,6 +1769,12 @@ class VerificationRunner:
             record["finishedAt"] = utc_now()
             self._record_gate_simulator(name, record)
             self._write_manifest()
+            terminal_notice = phase_notice(
+                name, "terminal", max(0, int(time.monotonic() - phase_started)),
+                record.get("status") if record.get("status") in {"passed", "failed"} else "failed",
+            )
+            if terminal_notice is not None:
+                print(terminal_notice, flush=True)
 
     def _require_process(self, args: list[str], log: Path, env: dict | None = None) -> None:
         code = self._run_process(args, log, env)
