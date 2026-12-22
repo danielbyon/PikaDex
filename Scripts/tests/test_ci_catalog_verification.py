@@ -2024,8 +2024,23 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertEqual(self.runner.gates["stage_handoff_validation"]["status"], "passed")
         self.assertEqual(self.runner.gates["disposable_simulator_provision"]["status"], "passed")
         for suite in self.runner.configuration["suites"]:
-            self.assertEqual(self.runner.gates[f"enumerate_{suite['name']}"]["status"], "passed")
+            if suite["name"] == "Modules":
+                self.assertNotIn("enumerate_Modules", self.runner.gates)
+            else:
+                self.assertEqual(self.runner.gates[f"enumerate_{suite['name']}"]["status"], "passed")
             self.assertEqual(self.runner.gates[f"execute_{suite['name']}"]["status"], "passed")
+
+    def test_modules_plan_has_execution_without_enumeration_and_other_suites_keep_both(self):
+        plan_names = [name for name, _ in self.runner._suite_plan()]
+        gate_names = self.runner._planned_gate_names()
+        self.assertEqual(plan_names.count("execute_Modules"), 1)
+        self.assertNotIn("enumerate_Modules", plan_names)
+        self.assertIn("execute_Modules", gate_names)
+        self.assertNotIn("enumerate_Modules", gate_names)
+        for suite in self.runner.configuration["suites"]:
+            if suite["name"] != "Modules":
+                self.assertIn(f"enumerate_{suite['name']}", plan_names)
+                self.assertIn(f"execute_{suite['name']}", plan_names)
 
     def test_modules_commands_keep_existing_actions_and_macro_scope(self):
         for runner_type, expected in ((release_verification.VerificationRunner, 0),

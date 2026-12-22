@@ -593,6 +593,28 @@ class ResultReconciliationTests(unittest.TestCase):
             ],
         )
 
+    def test_xcresult_without_independent_expected_inventory_accepts_healthy_results(self):
+        document = {
+            "testNodes": [{"nodeType": "Test Suite", "name": "ModulesTests", "children": [
+                {"nodeType": "Test Case", "nodeIdentifier": "ModulesTests/testOne", "result": "Passed"},
+                {"nodeType": "Test Case", "nodeIdentifier": "ModulesTests/testTwo", "result": "Passed"},
+            ]}],
+        }
+        result = verification._validate_xcresult_evidence(document, {"totalTestCount": 2}, None)
+        self.assertTrue(result["valid"])
+        self.assertTrue(result["verification"]["passed"], result["verification"])
+
+    def test_xcresult_without_inventory_still_rejects_empty_failed_and_count_mismatch(self):
+        empty = {"testNodes": [{"nodeType": "Test Suite", "name": "ModulesTests", "children": []}]}
+        self.assertFalse(verification._validate_xcresult_evidence(empty, {"totalTestCount": 0}, None)["valid"])
+        failed = {"testNodes": [{"nodeType": "Test Suite", "name": "ModulesTests", "children": [
+            {"nodeType": "Test Case", "nodeIdentifier": "ModulesTests/testOne", "result": "Failed"},
+        ]}]}
+        result = verification._validate_xcresult_evidence(failed, {"totalTestCount": 1}, None)
+        self.assertFalse(result["verification"]["passed"])
+        mismatch = verification._validate_xcresult_evidence(failed, {"totalTestCount": 2}, None)
+        self.assertFalse(mismatch["valid"])
+
     def test_xcresult_summary_count_is_read_from_structured_summary(self):
         self.assertEqual(
             verification._summary_count({"totalTestCount": 17, "passedTests": 17}),

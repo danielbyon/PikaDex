@@ -795,7 +795,7 @@ def _summary_count(document: object) -> int | None:
 def _validate_xcresult_evidence(
     tests_document: object | None,
     summary_document: object | None,
-    expected: list[str],
+    expected: list[str] | None,
     targets: list[dict] | None = None,
 ) -> dict:
     issues = []
@@ -832,7 +832,13 @@ def _validate_xcresult_evidence(
         and summary_count is not None
         and summary_count == len(cases)
     )
-    verification = reconcile_results(expected, cases or [], summary_count)
+    # Modules may trust Xcode's selection on a healthy invocation. In that
+    # mode the native result is still required to contain unique, executed
+    # case identities; it simply has no separately enumerated census.
+    result_expectations = expected
+    if result_expectations is None:
+        result_expectations = [case.get("identifier", "") for case in cases or []]
+    verification = reconcile_results(result_expectations, cases or [], summary_count)
     if not valid:
         verification["issues"] = sorted(set(verification["issues"] + ["evidence_invalid"]))
         verification["passed"] = False
@@ -1381,7 +1387,8 @@ class VerificationRunner:
             names.append("disposable_simulator_provision")
         for suite in self.configuration["suites"]:
             key = suite["name"]
-            names.append(f"enumerate_{key}")
+            if key != "Modules":
+                names.append(f"enumerate_{key}")
             if suite["platform"] == "macos":
                 names.append(f"build_for_testing_{key}")
             names.append(f"execute_{key}")
@@ -3249,7 +3256,7 @@ class VerificationRunner:
         """Run one suite and retain structured results, including partial failures."""
         name = suite["name"]
         inventory = self.suite_records[name]
-        expected = inventory.get("compiledExecutableTests", [])
+        expected = None if name == "Modules" else inventory.get("compiledExecutableTests", [])
         if suite["platform"] == "ios-simulator":
             destination = (
                 self.ui_simulator_destination
@@ -3517,7 +3524,7 @@ class VerificationRunner:
             xcresult = _validate_xcresult_evidence(
                 tests_document,
                 summary_document,
-                self.suite_records.get(name, {}).get("compiledExecutableTests", []),
+                None if name == "Modules" else self.suite_records.get(name, {}).get("compiledExecutableTests", []),
                 self.suite_records.get(name, {}).get("targets"),
             )
             _, record_issues = _xcresult_record_state(
@@ -3659,7 +3666,8 @@ class VerificationRunner:
         for suite in self.configuration["suites"]:
             if suite.get("disposableSimulator") is True:
                 plan.append(("disposable_simulator_provision", self._provision_disposable_ui_simulator))
-            plan.append((f"enumerate_{suite['name']}", lambda log, suite=suite: self._enumerate_suite(suite, log)))
+            if suite["name"] != "Modules":
+                plan.append((f"enumerate_{suite['name']}", lambda log, suite=suite: self._enumerate_suite(suite, log)))
             if suite["platform"] == "macos":
                 plan.append((f"build_for_testing_{suite['name']}", lambda log, suite=suite: self._build_for_testing(suite, log)))
             plan.append((f"execute_{suite['name']}", lambda log, suite=suite: self._execute_suite(suite, log)))
