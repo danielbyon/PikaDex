@@ -112,7 +112,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
 
     def _toolchain_values(self):
         return {
-            "xcode": "Xcode 27.2",
+            "xcode": "Xcode 27.3",
             "swift": "Swift 6.2",
             "pythonVersion": "3.14.0",
             "macOS": "27.0",
@@ -638,7 +638,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             encoding="utf-8"
         )
         marker_step = workflow.index("- name: Establish release verifier ownership marker")
-        xcode_step = workflow.index("- name: Verify Xcode 27.2")
+        xcode_step = workflow.index("- name: Verify Xcode 27.3")
         python_step = workflow.index("- name: Run release verifier Python tests")
 
         self.assertLess(marker_step, xcode_step)
@@ -1776,7 +1776,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertEqual(
             self.runner._toolchain_fingerprint_fields(),
             {
-                "xcode": "Xcode 27.2",
+                "xcode": "Xcode 27.3",
                 "swift": "Swift 6.2",
                 "pythonVersion": "3.14.0",
                 "macOSVersion": "27.0",
