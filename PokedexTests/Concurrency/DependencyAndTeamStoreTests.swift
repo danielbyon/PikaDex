@@ -225,9 +225,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         let isolatedDefaults = IsolatedUserDefaults()
         defer { isolatedDefaults.cleanUp() }
         let settings = AppSettings(userDefaults: isolatedDefaults.defaults)
-        recorder.recordDiagnostic("shield_setting_begin")
         settings.currentGame = .shield
-        recorder.recordDiagnostic("shield_setting_end")
         let purchaseHarness = PurchasedProductStateTestHarness()
         defer { purchaseHarness.cleanUp() }
         let persistenceStores = try PersistenceBootstrap.makeBundledCatalogForTesting()
@@ -2289,7 +2287,9 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         XCTAssertFalse(initialTypeSnapshot.destinationFailed)
 
         // The destination must consume the new app setting on resize without replacing its store.
+        recorder.recordDiagnostic("shield_setting_begin")
         settings.currentGame = .shield
+        recorder.recordDiagnostic("shield_setting_end")
         for (generation, size, sizeClass) in [
             (1, CGSize(width: 1024, height: 768), UserInterfaceSizeClass.regular),
             (2, compactSize, UserInterfaceSizeClass.compact)
