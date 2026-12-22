@@ -225,7 +225,9 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         let isolatedDefaults = IsolatedUserDefaults()
         defer { isolatedDefaults.cleanUp() }
         let settings = AppSettings(userDefaults: isolatedDefaults.defaults)
+        recorder.recordDiagnostic("shield_setting_begin")
         settings.currentGame = .shield
+        recorder.recordDiagnostic("shield_setting_end")
         let purchaseHarness = PurchasedProductStateTestHarness()
         defer { purchaseHarness.cleanUp() }
         let persistenceStores = try PersistenceBootstrap.makeBundledCatalogForTesting()
@@ -2168,32 +2170,56 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             storeClientReference: StoreClientReference(TestStoreClient())
         )
         let recorder = AdaptiveContinuityRecorder()
+        defer {
+            let attachment = XCTAttachment(string: recorder.diagnosticTrace.joined(separator: "\n"))
+            attachment.name = "Dual Type transition trace"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
         var didConfigureRoot = false
         var didConfigureDualTypes = false
 
         var continuity = ContentViewContinuityProbe(
             transitionGeneration: { recorder.generation },
             onGeometry: recorder.record,
-            onRootSnapshot: recorder.record,
+            onRootSnapshot: { snapshot in
+                recorder.recordDiagnostic(
+                    "root_snapshot generation=\(snapshot.generation) game=\(String(describing: snapshot.selectedGame)) path_count=\(snapshot.navigationPathCount)"
+                )
+                recorder.record(snapshot)
+            },
             onRootActionsReady: { actions in
+                recorder.recordDiagnostic("root_actions_ready")
                 guard !didConfigureRoot else { return }
                 didConfigureRoot = true
                 Task { @MainActor in
                     await Task.yield()
+                    recorder.recordDiagnostic("root_route_set_begin")
                     recorder.navigationStore = actions.navigationOwner
                     recorder.sheetState = actions.sheetOwner
                     actions.setNavigationPath([.tab(.dualType)])
+                    recorder.recordDiagnostic("root_route_set_end")
                 }
             }
         )
-        continuity.onDualTypeSnapshot = recorder.record
+        continuity.onDualTypeSnapshot = { snapshot in
+            recorder.recordDiagnostic(
+                "dual_snapshot generation=\(snapshot.generation) size_class=\(String(describing: snapshot.horizontalSizeClass)) first=\(String(describing: snapshot.firstType)) second=\(String(describing: snapshot.secondType)) loaded_game=\(String(describing: snapshot.loadedGame)) rows_count=\(snapshot.rows.count) can_navigate=\(snapshot.canNavigate) destination_failed=\(snapshot.destinationFailed)"
+            )
+            recorder.record(snapshot)
+        }
         continuity.onDualTypeActionsReady = { actions in
+            recorder.recordDiagnostic("dual_actions_ready")
             guard !didConfigureDualTypes else { return }
             didConfigureDualTypes = true
             Task { @MainActor in
                 await Task.yield()
+                recorder.recordDiagnostic("first_type_set_begin")
                 actions.setFirstType(.water)
+                recorder.recordDiagnostic("first_type_set_end")
+                recorder.recordDiagnostic("second_type_set_begin")
                 actions.setSecondType(.ground)
+                recorder.recordDiagnostic("second_type_set_end")
             }
         }
         let rootView = dependencyScope.rootView(
@@ -2240,7 +2266,11 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             sizeClass: .compact,
             size: mountedContentSize(in: hostingController)
         )
+        recorder.recordDiagnostic("generation_0_expectations_registered")
         await fulfillment(of: [initialRoot, initialTypes, initialGeometry], timeout: 5)
+        recorder.recordDiagnostic(
+            "generation_0_wait_returned root=\(recorder.latestRootSnapshot(for: 0) != nil) dual=\(recorder.latestDualTypeSnapshot(for: 0) != nil) geometry=\(recorder.latestGeometry(for: 0) != nil)"
+        )
         assertMountedContentGeometry(
             try XCTUnwrap(recorder.latestGeometry(for: 0)),
             in: hostingController,
@@ -2279,6 +2309,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                 firstType: .water,
                 secondType: .ground
             )
+            recorder.recordDiagnostic("generation_\(generation)_resize_begin")
             resize(
                 hostingController,
                 container: container,
@@ -2287,12 +2318,17 @@ final class DependencyAndTeamStoreTests: XCTestCase {
                 to: size,
                 sizeClass: sizeClass
             )
+            recorder.recordDiagnostic("generation_\(generation)_resize_end")
             let geometryChanged = recorder.expectGeometry(
                 generation: generation,
                 sizeClass: sizeClass,
                 size: mountedContentSize(in: hostingController)
             )
+            recorder.recordDiagnostic("generation_\(generation)_wait_begin")
             await fulfillment(of: [rootChanged, typesChanged, geometryChanged], timeout: 5)
+            recorder.recordDiagnostic(
+                "generation_\(generation)_wait_returned root=\(recorder.latestRootSnapshot(for: generation) != nil) dual=\(recorder.latestDualTypeSnapshot(for: generation) != nil) geometry=\(recorder.latestGeometry(for: generation) != nil)"
+            )
             assertMountedContentGeometry(
                 try XCTUnwrap(recorder.latestGeometry(for: generation)),
                 in: hostingController,
@@ -3486,6 +3522,17 @@ final class PurchasedProductStateTestHarness {
 
 @MainActor
 private final class AdaptiveContinuityRecorder {
+    private static let maximumDiagnosticEvents = 64
+    private(set) var diagnosticTrace: [String] = []
+
+    func recordDiagnostic(_ event: String) {
+        guard diagnosticTrace.count < Self.maximumDiagnosticEvents else { return }
+        if diagnosticTrace.count == Self.maximumDiagnosticEvents - 1 {
+            diagnosticTrace.append("trace_truncated")
+        } else {
+            diagnosticTrace.append(event)
+        }
+    }
 
     private struct RouteIdentityWaiter {
         let generation: Int
