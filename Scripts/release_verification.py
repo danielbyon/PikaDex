@@ -832,6 +832,14 @@ def _validate_xcresult_evidence(
         issues.append("The xcresult test tree export is unavailable.")
     else:
         try:
+            if expected is None:
+                roots = tests_document.get("testNodes") if isinstance(tests_document, dict) else None
+                if not isinstance(roots, list) or len(roots) != 1 or not isinstance(roots[0], dict):
+                    raise VerificationError("Expected one Modules test plan")
+                plan = roots[0]
+                if (plan.get("nodeType") != "Test Plan" or plan.get("name") != "Modules"
+                        or plan.get("result") != "Passed" or tests_document.get("errors")):
+                    issues.append("The xcresult does not contain a passing Modules test plan.")
             if targets and any("testArguments" in target for target in targets):
                 cases = _check_compiled_hierarchy(tests_document, targets, results=True)
             else:
@@ -851,6 +859,14 @@ def _validate_xcresult_evidence(
             issues.append(
                 f"The xcresult summary count {summary_count} does not match the test tree count {len(cases)}."
             )
+        elif expected is None and (
+            summary_document.get("result") != "Passed"
+            or summary_document.get("testFailures") != []
+            or any(type(value) is not int or value != 0 for value in (
+                summary_document.get("failedTests"), summary_document.get("skippedTests")
+            ))
+        ):
+            issues.append("The xcresult summary does not confirm a passing Modules run.")
 
     valid = (
         not issues
@@ -3339,10 +3355,11 @@ class VerificationRunner:
             if cases_from_xcresult and total_from_xcresult:
                 report = xcresult["verification"]
             else:
-                report = reconcile_results(expected, cases, reported_total)
-                if not xcresult_evidence_valid:
-                    report["issues"] = sorted(set(report["issues"] + ["evidence_invalid"]))
-                    report["passed"] = False
+                # Preserve partial counts for diagnosis. Console output cannot qualify a run.
+                identities = expected if expected is not None else [case["identifier"] for case in cases]
+                report = reconcile_results(identities, cases, reported_total)
+                report["issues"] = sorted(set(report["issues"] + ["evidence_invalid"]))
+                report["passed"] = False
             record_target_results(inventory.get("targets", []), cases, report, native_result_only=name == "Modules")
             report["logParseIssues"] = parse_issues
             results_reconciled = report["passed"]
@@ -3361,15 +3378,14 @@ class VerificationRunner:
             self._write_manifest()
             if code or not report["passed"] or not xcresult_evidence_valid:
                 issue_kind = classify_test_result_failure(log_text, report, parse_issues)
-                if code == 0 and (not bundle_available or tests_json is None or summary_json is None):
-                    issue_kind = "incomplete"
-                elif not code and xcresult_evidence_issues and issue_kind not in {
+                if not code and xcresult_evidence_issues and issue_kind not in {
                     "disk_exhaustion",
                     "infrastructure_unavailable",
                     "test_failure",
                     "unexpected_skip",
                 }:
-                    issue_kind = "evidence_invalid"
+                    missing_native = not bundle_available or tests_json is None or summary_json is None
+                    issue_kind = "incomplete" if name == "Modules" and missing_native else "evidence_invalid"
                 elif code and results_reconciled and issue_kind == "inventory_mismatch":
                     issue_kind = "incomplete"
                 raise GateFailure(
@@ -3544,7 +3560,7 @@ class VerificationRunner:
                 missing.append(path.relative_to(self.evidence).as_posix())
 
         invalid = []
-        if missing:
+        if name == "Modules" and missing:
             return missing, invalid
         if not all(path.is_file() for path in (result_path, tests_path, summary_path)):
             return missing, invalid

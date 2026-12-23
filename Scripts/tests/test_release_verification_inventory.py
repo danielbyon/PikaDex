@@ -11,6 +11,18 @@ from unittest.mock import Mock, patch
 from Scripts import release_verification as verification
 
 
+def modules_exports(identifiers):
+    cases = [
+        {"nodeType": "Test Case", "nodeIdentifier": identity, "result": "Passed"}
+        for identity in identifiers
+    ]
+    plan = {"nodeType": "Test Plan", "name": "Modules", "result": "Passed", "children": cases}
+    return {"testNodes": [plan]}, {
+        "result": "Passed", "totalTestCount": len(cases),
+        "failedTests": 0, "skippedTests": 0, "testFailures": [],
+    }
+
+
 class TestIdentifierTests(unittest.TestCase):
     def test_normalizes_compiled_enumeration_and_xctest_log_identities(self):
         self.assertEqual(
@@ -637,25 +649,36 @@ class ResultReconciliationTests(unittest.TestCase):
         )
 
     def test_xcresult_without_independent_expected_inventory_accepts_healthy_results(self):
-        document = {
-            "testNodes": [{"nodeType": "Test Suite", "name": "ModulesTests", "children": [
-                {"nodeType": "Test Case", "nodeIdentifier": "ModulesTests/testOne", "result": "Passed"},
-                {"nodeType": "Test Case", "nodeIdentifier": "ModulesTests/testTwo", "result": "Passed"},
-            ]}],
-        }
-        result = verification._validate_xcresult_evidence(document, {"totalTestCount": 2}, None)
+        document, summary = modules_exports(["ModulesTests/testOne", "ModulesTests/testTwo"])
+        summary["expectedFailures"] = 1
+        result = verification._validate_xcresult_evidence(document, summary, None)
         self.assertTrue(result["valid"])
         self.assertTrue(result["verification"]["passed"], result["verification"])
 
+    def test_passing_modules_cases_cannot_override_plan_or_summary(self):
+        for plan_change, summary_change in (
+            ({"result": "Failed"}, {}), ({"name": "Other"}, {}), ({"nodeType": "Test Suite"}, {}),
+            ({}, {"result": "Failed"}), ({}, {"failedTests": 1}), ({}, {"skippedTests": 1}),
+            ({}, {"testFailures": [{"message": "Lost connection to testmanagerd"}]}),
+        ):
+            with self.subTest(plan=plan_change, summary=summary_change):
+                document, summary = modules_exports(["ModulesTests/testOne"])
+                document["testNodes"][0].update(plan_change)
+                summary.update(summary_change)
+                result = verification._validate_xcresult_evidence(document, summary, None)
+                self.assertFalse(result["valid"])
+                self.assertFalse(result["verification"]["passed"])
+                self.assertEqual(result["verification"]["counts"]["passed"], 1)
+
     def test_xcresult_without_inventory_still_rejects_empty_failed_and_count_mismatch(self):
-        empty = {"testNodes": [{"nodeType": "Test Suite", "name": "ModulesTests", "children": []}]}
-        self.assertFalse(verification._validate_xcresult_evidence(empty, {"totalTestCount": 0}, None)["valid"])
-        failed = {"testNodes": [{"nodeType": "Test Suite", "name": "ModulesTests", "children": [
-            {"nodeType": "Test Case", "nodeIdentifier": "ModulesTests/testOne", "result": "Failed"},
-        ]}]}
-        result = verification._validate_xcresult_evidence(failed, {"totalTestCount": 1}, None)
+        empty, summary = modules_exports([])
+        self.assertFalse(verification._validate_xcresult_evidence(empty, summary, None)["valid"])
+        failed, summary = modules_exports(["ModulesTests/testOne"])
+        failed["testNodes"][0]["children"][0]["result"] = "Failed"
+        result = verification._validate_xcresult_evidence(failed, summary, None)
         self.assertFalse(result["verification"]["passed"])
-        mismatch = verification._validate_xcresult_evidence(failed, {"totalTestCount": 2}, None)
+        self.assertIn("failed", result["verification"]["issues"])
+        mismatch = verification._validate_xcresult_evidence(failed, dict(summary, totalTestCount=2), None)
         self.assertFalse(mismatch["valid"])
 
     def test_xcresult_summary_count_is_read_from_structured_summary(self):
@@ -849,7 +872,7 @@ Executed 2 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
             log.parent.mkdir(parents=True, exist_ok=True)
             log.write_text(log_text, encoding="utf-8")
             if bundle_available:
-                (evidence / "results/ExampleSuite.xcresult").mkdir(parents=True, exist_ok=True)
+                Path(args[args.index("-resultBundlePath") + 1]).mkdir(parents=True, exist_ok=True)
             return exit_code
 
         runner._run_process = write_fake_process_output
@@ -993,11 +1016,54 @@ Executed 2 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
 
             error, result = self.assert_incomplete_result(runner, evidence)
 
-            self.assertEqual(error.failure_kind, "incomplete")
+            self.assertEqual(error.failure_kind, "evidence_invalid")
             self.assertTrue(any("summary" in issue.lower() for issue in result["xcresultEvidenceIssues"]))
             self.assertFalse(result["xcresultEvidenceValid"])
             self.assertIsNone(result["xcresultSummaryCount"])
             self.assertEqual(result["reportedTotalSource"], "xcodebuild-log")
+
+    def test_modules_missing_exports_retain_nonpassing_diagnostics(self):
+        tests, summary = modules_exports(["ExampleTests/testOne", "ExampleTests/testTwo"])
+        for missing, source in (("summary", "mixed"), ("tests", "mixed"), ("bundle", "xcodebuild-log")):
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as directory:
+                evidence = Path(directory)
+                runner = self.make_runner(
+                    evidence, self.passing_log, 0, bundle_available=missing != "bundle",
+                    tests_document=tests, summary_document=summary, unavailable_exports=(missing,),
+                )
+                runner.suite_records = {"Modules": {}}
+                suite = {"name": "Modules", "scheme": "Modules", "platform": "ios-simulator"}
+                with patch.object(runner, "_check_modules_inputs"), self.assertRaises(verification.GateFailure) as raised:
+                    runner._execute_suite(suite, evidence / "logs/execute_Modules.log")
+                self.assertEqual(raised.exception.failure_kind, "incomplete")
+                record = json.loads((evidence / "results/Modules-structured-results.json").read_text())
+                self.assertEqual(record, runner.suite_records["Modules"]["resultVerification"])
+                self.assertEqual(record["resultSource"], source)
+                self.assertEqual(record["verification"]["counts"]["passed"], 2)
+                self.assertFalse(record["xcresultEvidenceValid"])
+                self.assertFalse(record["verification"]["passed"])
+                self.assertIn("evidence_invalid", record["verification"]["issues"])
+
+    def test_missing_export_does_not_replace_stronger_failure(self):
+        for name in ("Modules", "ExampleSuite"):
+            for status, message, kind in (
+                ("Failed", "", "test_failure"), ("Skipped", "", "unexpected_skip"),
+                ("Passed", "No space left on device", "disk_exhaustion"),
+                ("Passed", "Simulator device is not available", "infrastructure_unavailable"),
+            ):
+                with self.subTest(suite=name, kind=kind), tempfile.TemporaryDirectory() as directory:
+                    evidence = Path(directory)
+                    tests, _ = modules_exports(["ExampleTests/testOne", "ExampleTests/testTwo"])
+                    tests["testNodes"][0]["children"][0]["result"] = status
+                    runner = self.make_runner(
+                        evidence, self.passing_log + message, 0, bundle_available=True, tests_document=tests,
+                    )
+                    runner.suite_records["Modules"] = {}
+                    suite = {"name": name, "scheme": name, "platform": "ios-simulator"}
+                    with patch.object(runner, "_check_modules_inputs"), self.assertRaises(verification.GateFailure) as raised:
+                        runner._execute_suite(suite, evidence / f"logs/execute_{name}.log")
+                    self.assertEqual(raised.exception.failure_kind, kind)
+                    self.assertFalse(runner.suite_records[name]["resultVerification"]["verification"]["passed"])
 
     def test_disk_failure_retains_partial_counts_and_disk_disposition_without_xcresult(self):
         output = """\
@@ -1932,17 +1998,12 @@ class ArtifactScopeTests(unittest.TestCase):
             results = evidence / "results"
             results.mkdir()
             (results / "Modules.xcresult").mkdir()
-            tests_document = {
-                "testNodes": [
-                    {"nodeType": "Test Case", "nodeIdentifier": identity, "result": "Passed"}
-                    for identity in expected
-                ]
-            }
+            tests_document, summary = modules_exports(expected)
             cases = verification._result_nodes(tests_document)
             result_report = verification.reconcile_results(expected, cases, 2)
             verification.record_target_results(targets, cases, result_report, native_result_only=True)
             (results / "Modules-tests.json").write_text(json.dumps(tests_document), encoding="utf-8")
-            (results / "Modules-summary.json").write_text('{"totalTestCount": 2}', encoding="utf-8")
+            (results / "Modules-summary.json").write_text(json.dumps(summary), encoding="utf-8")
             (results / "Modules-structured-results.json").write_text(
                 json.dumps(
                     {
@@ -1965,6 +2026,11 @@ class ArtifactScopeTests(unittest.TestCase):
 
             report = json.loads((evidence / "evidence-completeness.json").read_text())
             self.assertTrue(report["passed"], report)
+
+            (results / "Modules-summary.json").write_text(json.dumps(dict(summary, result="Failed")), encoding="utf-8")
+            missing, invalid = runner._validate_simulator_xcresult_artifacts("Modules")
+            self.assertEqual(missing, [])
+            self.assertTrue(any("does not pass validation" in issue for issue in invalid), invalid)
 
     def test_started_suite_records_missing_results_without_overwriting_first_failure(self):
         with tempfile.TemporaryDirectory() as directory:
