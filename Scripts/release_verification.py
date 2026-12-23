@@ -701,13 +701,40 @@ def reconcile_results(
     }
 
 
-def record_target_results(targets: list[dict], cases: list[dict], suite_report: dict) -> None:
-    """Retain each target's observed results alongside the suite summary check."""
+def record_target_results(targets: list[dict], cases: list[dict], suite_report: dict, *, native_result_only: bool = False) -> None:
+    """Retain per-target results, using declared source ownership when no compiled census exists."""
     reports = []
+    ownership: dict[str, list[str]] = collections.defaultdict(list)
+    if native_result_only:
+        for target in targets:
+            for identity in set(target["sourceTests"]) | set(target["conditionalSourceTestCandidates"]):
+                ownership[identity].append(target["targetIdentifier"])
+        if any(
+            not isinstance(case.get("identifier"), str)
+            or len(ownership.get(case["identifier"], [])) != 1
+            for case in cases
+        ):
+            suite_report["passed"] = False
+            suite_report["issues"] = sorted(set(suite_report["issues"] + ["target_membership_mismatch"]))
     for target in targets:
         owned = set(target["sourceTests"]) | set(target["conditionalSourceTestCandidates"])
         observed = [case for case in cases if case.get("identifier") in owned]
-        report = reconcile_results(target.get("compiledExecutableTests", []), observed, len(observed))
+        if native_result_only:
+            identities = [case["identifier"] for case in observed]
+            report = reconcile_results(identities, observed, len(observed)) if observed else {
+                "passed": True,
+                "issues": [],
+                "expectedCount": 0,
+                "reportedTotal": 0,
+                "observedCount": 0,
+                "counts": {"passed": 0, "failed": 0, "skipped": 0, "other": 0},
+                "missing": [],
+                "extra": [],
+                "duplicates": [],
+                "cases": [],
+            }
+        else:
+            report = reconcile_results(target.get("compiledExecutableTests", []), observed, len(observed))
         target["resultVerification"] = report
         reports.append({
             "targetName": target["targetName"],
@@ -3316,7 +3343,7 @@ class VerificationRunner:
                 if not xcresult_evidence_valid:
                     report["issues"] = sorted(set(report["issues"] + ["evidence_invalid"]))
                     report["passed"] = False
-            record_target_results(inventory.get("targets", []), cases, report)
+            record_target_results(inventory.get("targets", []), cases, report, native_result_only=name == "Modules")
             report["logParseIssues"] = parse_issues
             results_reconciled = report["passed"]
             structured = {
@@ -3334,7 +3361,9 @@ class VerificationRunner:
             self._write_manifest()
             if code or not report["passed"] or not xcresult_evidence_valid:
                 issue_kind = classify_test_result_failure(log_text, report, parse_issues)
-                if not code and xcresult_evidence_issues and issue_kind not in {
+                if code == 0 and (not bundle_available or tests_json is None or summary_json is None):
+                    issue_kind = "incomplete"
+                elif not code and xcresult_evidence_issues and issue_kind not in {
                     "disk_exhaustion",
                     "infrastructure_unavailable",
                     "test_failure",
@@ -3515,6 +3544,8 @@ class VerificationRunner:
                 missing.append(path.relative_to(self.evidence).as_posix())
 
         invalid = []
+        if missing:
+            return missing, invalid
         if not all(path.is_file() for path in (result_path, tests_path, summary_path)):
             return missing, invalid
         try:
@@ -3527,6 +3558,14 @@ class VerificationRunner:
                 None if name == "Modules" else self.suite_records.get(name, {}).get("compiledExecutableTests", []),
                 self.suite_records.get(name, {}).get("targets"),
             )
+            targets = self.suite_records.get(name, {}).get("targets", [])
+            if name == "Modules" and targets:
+                record_target_results(
+                    targets,
+                    xcresult["cases"] or [],
+                    xcresult["verification"],
+                    native_result_only=True,
+                )
             _, record_issues = _xcresult_record_state(
                 xcresult,
                 bundle_path.is_dir(),
@@ -3606,9 +3645,9 @@ class VerificationRunner:
             inventory_gate = self.gates.get(f"enumerate_{name}", {})
             execution_gate = self.gates.get(f"execute_{name}", {})
             inventory_path = self.evidence / "inventory" / f"{name}.json"
-            if execution_gate.get("status") in {"passed", "failed"} and inventory_gate.get("status") != "passed":
+            if name != "Modules" and execution_gate.get("status") in {"passed", "failed"} and inventory_gate.get("status") != "passed":
                 missing.append(f"inventory/{name}.json")
-            if inventory_gate.get("status") == "passed" and not inventory_path.is_file():
+            if name != "Modules" and inventory_gate.get("status") == "passed" and not inventory_path.is_file():
                 missing.append(f"inventory/{name}.json")
             if self.suite_records.get(name, {}).get("executionStarted"):
                 result_path = self.evidence / "results" / f"{name}-structured-results.json"

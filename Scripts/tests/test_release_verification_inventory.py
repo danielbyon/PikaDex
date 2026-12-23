@@ -342,6 +342,49 @@ class MultiTargetMembershipTests(unittest.TestCase):
         self.assertEqual(inventory["targets"][1]["resultVerification"]["missing"], ["DesignTests/testExample"])
         self.assertEqual(report["targets"][0]["verification"]["counts"]["passed"], 1)
 
+    def test_native_result_only_groups_observed_cases_without_a_compiled_census(self):
+        targets = [{
+            "targetName": "CoreTests",
+            "targetIdentifier": "PokedexCoreTests",
+            "sourceTests": ["CoreTests/testOne", "CoreTests/testTwo"],
+            "conditionalSourceTestCandidates": [],
+        }]
+        cases = [
+            {"identifier": "CoreTests/testOne", "result": "Passed"},
+            {"identifier": "CoreTests/testTwo", "result": "Passed"},
+        ]
+        report = verification.reconcile_results([case["identifier"] for case in cases], cases, 2)
+
+        verification.record_target_results(targets, cases, report, native_result_only=True)
+
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["targets"][0]["verification"]["observedCount"], 2)
+        self.assertEqual(report["targets"][0]["verification"]["counts"]["passed"], 2)
+
+    def test_native_result_only_rejects_unowned_and_nonpassed_cases(self):
+        targets = [{
+            "targetName": "CoreTests",
+            "targetIdentifier": "PokedexCoreTests",
+            "sourceTests": ["CoreTests/testOne"],
+            "conditionalSourceTestCandidates": [],
+        }]
+        cases = [
+            {"identifier": "CoreTests/testOne", "result": "Passed"},
+            {"identifier": "ForeignTests/testUnexpected", "result": "Passed"},
+        ]
+        report = verification.reconcile_results([case["identifier"] for case in cases], cases, 2)
+
+        verification.record_target_results(targets, cases, report, native_result_only=True)
+
+        self.assertFalse(report["passed"])
+        self.assertIn("target_membership_mismatch", report["issues"])
+
+        failed_cases = [{"identifier": "CoreTests/testOne", "result": "Failed"}]
+        failed_report = verification.reconcile_results([case["identifier"] for case in failed_cases], failed_cases, 1)
+        verification.record_target_results(targets, failed_cases, failed_report, native_result_only=True)
+        self.assertFalse(failed_report["passed"])
+        self.assertIn("failed", failed_report["issues"])
+
     def test_conditional_target_with_compiled_case_passes(self):
         (self.root / "Design/Tests.swift").write_text(
             "#if DEBUG\nfinal class DesignTests: XCTestCase { func testExample() {} }\n#endif",
@@ -948,8 +991,9 @@ Executed 2 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
                 tests_document=self.valid_tests,
             )
 
-            _, result = self.assert_incomplete_result(runner, evidence)
+            error, result = self.assert_incomplete_result(runner, evidence)
 
+            self.assertEqual(error.failure_kind, "incomplete")
             self.assertTrue(any("summary" in issue.lower() for issue in result["xcresultEvidenceIssues"]))
             self.assertFalse(result["xcresultEvidenceValid"])
             self.assertIsNone(result["xcresultSummaryCount"])
@@ -1799,9 +1843,8 @@ class ArtifactScopeTests(unittest.TestCase):
                 runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
                 runner.evidence = evidence
                 runner.configuration = {"suites": [{"name": "Modules", "platform": "ios-simulator"}]}
-                runner.gate_names = ["enumerate_Modules", "execute_Modules"]
+                runner.gate_names = ["execute_Modules"]
                 runner.gates = {
-                    "enumerate_Modules": {"status": "passed"},
                     "execute_Modules": {"status": "passed"},
                 }
                 expected = ["ExampleTests/testOne", "ExampleTests/testTwo"]
@@ -1815,9 +1858,6 @@ class ArtifactScopeTests(unittest.TestCase):
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text("", encoding="utf-8")
                     path.with_suffix(".exit").write_text("0\n", encoding="utf-8")
-                inventory = evidence / "inventory/Modules.json"
-                inventory.parent.mkdir()
-                inventory.write_text("{}", encoding="utf-8")
                 results = evidence / "results"
                 results.mkdir()
                 (results / "Modules.xcresult").mkdir()
@@ -1868,14 +1908,19 @@ class ArtifactScopeTests(unittest.TestCase):
             runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
             runner.evidence = evidence
             runner.configuration = {"suites": [{"name": "Modules", "platform": "ios-simulator"}]}
-            runner.gate_names = ["enumerate_Modules", "execute_Modules"]
+            runner.gate_names = ["execute_Modules"]
             runner.gates = {
-                "enumerate_Modules": {"status": "passed"},
                 "execute_Modules": {"status": "passed"},
             }
-            expected = ["ExampleTests/testOne", "ExampleTests/testTwo"]
+            expected = ["CoreTests/testOne", "CoreTests/testTwo"]
+            targets = [{
+                "targetName": "CoreTests",
+                "targetIdentifier": "PokedexCoreTests",
+                "sourceTests": expected,
+                "conditionalSourceTestCandidates": [],
+            }]
             runner.suite_records = {
-                "Modules": {"executionStarted": True, "compiledExecutableTests": expected}
+                "Modules": {"executionStarted": True, "targets": targets}
             }
             for name in ("manifest.json", "provenance.json", "toolchain.json"):
                 (evidence / name).write_text("{}", encoding="utf-8")
@@ -1884,9 +1929,6 @@ class ArtifactScopeTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("", encoding="utf-8")
                 path.with_suffix(".exit").write_text("0\n", encoding="utf-8")
-            inventory = evidence / "inventory/Modules.json"
-            inventory.parent.mkdir()
-            inventory.write_text("{}", encoding="utf-8")
             results = evidence / "results"
             results.mkdir()
             (results / "Modules.xcresult").mkdir()
@@ -1898,6 +1940,7 @@ class ArtifactScopeTests(unittest.TestCase):
             }
             cases = verification._result_nodes(tests_document)
             result_report = verification.reconcile_results(expected, cases, 2)
+            verification.record_target_results(targets, cases, result_report, native_result_only=True)
             (results / "Modules-tests.json").write_text(json.dumps(tests_document), encoding="utf-8")
             (results / "Modules-summary.json").write_text('{"totalTestCount": 2}', encoding="utf-8")
             (results / "Modules-structured-results.json").write_text(
