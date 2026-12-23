@@ -882,6 +882,11 @@ def _validate_xcresult_evidence(
     if result_expectations is None:
         result_expectations = [case.get("identifier", "") for case in cases or []]
     verification = reconcile_results(result_expectations, cases or [], summary_count)
+    if expected is None and isinstance(summary_document, dict):
+        failed_count = summary_document.get("failedTests")
+        if summary_document.get("result") == "Failed" or (type(failed_count) is int and failed_count > 0):
+            # A summary can establish failure without identifying a failed case.
+            verification["issues"] = sorted(set(verification["issues"] + ["failed"]))
     if not valid:
         verification["issues"] = sorted(set(verification["issues"] + ["evidence_invalid"]))
         verification["passed"] = False
@@ -3361,6 +3366,8 @@ class VerificationRunner:
                 # Preserve partial counts for diagnosis. Console output cannot qualify a run.
                 identities = expected if expected is not None else [case["identifier"] for case in cases]
                 report = reconcile_results(identities, cases, reported_total)
+                if name == "Modules" and "failed" in xcresult["verification"]["issues"]:
+                    report["issues"].append("failed")
                 report["issues"] = sorted(set(report["issues"] + ["evidence_invalid"]))
                 report["passed"] = False
             record_target_results(inventory.get("targets", []), cases, report, native_result_only=name == "Modules")
@@ -3381,7 +3388,7 @@ class VerificationRunner:
             self._write_manifest()
             if code or not report["passed"] or not xcresult_evidence_valid:
                 issue_kind = classify_test_result_failure(log_text, report, parse_issues)
-                if not code and xcresult_evidence_issues and issue_kind not in {
+                if (not code or malformed_exports) and xcresult_evidence_issues and issue_kind not in {
                     "disk_exhaustion",
                     "infrastructure_unavailable",
                     "test_failure",
@@ -3405,6 +3412,7 @@ class VerificationRunner:
                         or devices[0].get("osBuildNumber") != "24A434"):
                     raise VerificationError("Unexpected Modules execution device")
                 self._check_modules_inputs(suite)
+                self._verify_packaged_candidate(log, suite["platform"])
             if suite.get("disposableSimulator") is True:
                 self._verify_installed_ui_catalog(log)
         else:
@@ -3530,6 +3538,9 @@ class VerificationRunner:
         except json.JSONDecodeError:
             if malformed_exports is not None:
                 malformed_exports.append(f"Malformed xcresult {kind} JSON.")
+            return None
+        if document is None and malformed_exports is not None:
+            malformed_exports.append(f"Null xcresult {kind} JSON.")
             return None
         atomic_json(destination, document)
         return document
