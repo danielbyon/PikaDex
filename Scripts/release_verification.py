@@ -861,7 +861,7 @@ def _validate_xcresult_evidence(
             )
         elif expected is None and (
             summary_document.get("result") != "Passed"
-            or summary_document.get("testFailures") != []
+            or summary_document.get("testFailures", []) != []
             or any(type(value) is not int or value != 0 for value in (
                 summary_document.get("failedTests"), summary_document.get("skippedTests")
             ))

@@ -659,6 +659,7 @@ class ResultReconciliationTests(unittest.TestCase):
         for plan_change, summary_change in (
             ({"result": "Failed"}, {}), ({"name": "Other"}, {}), ({"nodeType": "Test Suite"}, {}),
             ({}, {"result": "Failed"}), ({}, {"failedTests": 1}), ({}, {"skippedTests": 1}),
+            ({}, {"testFailures": None}), ({}, {"testFailures": {}}),
             ({}, {"testFailures": [{"message": "Lost connection to testmanagerd"}]}),
         ):
             with self.subTest(plan=plan_change, summary=summary_change):
@@ -2189,6 +2190,13 @@ class SwiftTestingHierarchyTests(unittest.TestCase):
         return verification._validate_xcresult_evidence(
             self.results, self.summary, self.expected, self.targets
         )["verification"]
+
+    def test_modules_accepts_captured_passing_summary_without_test_failures(self):
+        self.assertNotIn("testFailures", self.summary)
+        self.results["testNodes"][0]["name"] = "Modules"
+        result = verification._validate_xcresult_evidence(self.results, self.summary, None, self.targets)
+        self.assertTrue(result["valid"], result["issues"])
+        self.assertTrue(result["verification"]["passed"], result["verification"])
 
     def test_nested_paths_and_parameter_execution(self):
         compiled = verification.extract_enumerated_tests(self.enumeration, self.targets)
