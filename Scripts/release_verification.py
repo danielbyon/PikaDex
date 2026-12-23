@@ -3328,9 +3328,12 @@ class VerificationRunner:
             code = self._run_process(args, log, env=test_environment)
             log_text = log.read_text(encoding="utf-8", errors="replace")
             bundle_available = result_bundle.is_dir()
-            tests_json = self._export_xcresult(result_bundle, "tests", name, log)
-            summary_json = self._export_xcresult(result_bundle, "summary", name, log)
+            malformed_exports = [] if name == "Modules" else None
+            tests_json = self._export_xcresult(result_bundle, "tests", name, log, malformed_exports)
+            summary_json = self._export_xcresult(result_bundle, "summary", name, log, malformed_exports)
             xcresult = _validate_xcresult_evidence(tests_json, summary_json, expected, inventory.get("targets"))
+            if malformed_exports:
+                xcresult["issues"].extend(malformed_exports)
             xcresult_fields, _ = _xcresult_record_state(xcresult, bundle_available)
             parse_issues = xcresult["parseIssues"]
             fallback_notes = []
@@ -3385,7 +3388,10 @@ class VerificationRunner:
                     "unexpected_skip",
                 }:
                     missing_native = not bundle_available or tests_json is None or summary_json is None
-                    issue_kind = "incomplete" if name == "Modules" and missing_native else "evidence_invalid"
+                    if name == "Modules" and missing_native and not malformed_exports:
+                        issue_kind = "incomplete"
+                    else:
+                        issue_kind = "evidence_invalid"
                 elif code and results_reconciled and issue_kind == "inventory_mismatch":
                     issue_kind = "incomplete"
                 raise GateFailure(
@@ -3488,7 +3494,9 @@ class VerificationRunner:
         self._inspect_app_catalog_resources(bundle)
         atomic_json(self.evidence / "provenance.json", self.provenance)
 
-    def _export_xcresult(self, bundle: Path, kind: str, suite_name: str, log: Path) -> object | None:
+    def _export_xcresult(
+        self, bundle: Path, kind: str, suite_name: str, log: Path, malformed_exports: list[str] | None = None
+    ) -> object | None:
         destination = self.evidence / "results" / f"{suite_name}-{kind}.json"
         try:
             destination.unlink()
@@ -3520,6 +3528,8 @@ class VerificationRunner:
         try:
             document = json.loads(result.stdout)
         except json.JSONDecodeError:
+            if malformed_exports is not None:
+                malformed_exports.append(f"Malformed xcresult {kind} JSON.")
             return None
         atomic_json(destination, document)
         return document
