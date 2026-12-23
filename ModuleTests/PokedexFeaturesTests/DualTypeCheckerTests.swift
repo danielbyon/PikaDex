@@ -229,6 +229,69 @@ import Testing
         await store.finish()
     }
 
+    @Test func consecutiveInitialSelectionsKeepLatestRowsAfterCancelledReadReturns() async throws {
+        let initialRow = Self.row
+        let match = TypeMatch(
+            game: .sword, speciesIndex: 423, ordinal: 0, number: 423,
+            pokemonName: "Gastrodon", formName: "West Sea Form", primary: .water, secondary: .ground
+        )
+        let (pending, signal) = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
+        let initialCancelled = LockIsolated(false)
+        let store = Store(initialState: DualTypeChecker.State(game: .sword)) {
+            DualTypeChecker { _ in false }
+        } withDependencies: {
+            $0.typeMatches = .init { game, first, second in
+                #expect(game == .sword)
+                switch (first, second) {
+                case (.fire, .flying):
+                    await withCheckedContinuation { continuation in
+                        if case .terminated = signal.yield(continuation) { continuation.resume() }
+                    }
+                    initialCancelled.setValue(Task.isCancelled)
+                    return [initialRow]
+                case (.water, .flying):
+                    return []
+                case (.water, .ground):
+                    return [match]
+                default:
+                    Issue.record("Unexpected initial type selection")
+                    return []
+                }
+            }
+        }
+        let initial = store.send(.appeared)
+        let finished = Task {
+            await initial.finish()
+            signal.finish()
+        }
+        var iterator = pending.makeAsyncIterator()
+        let resume = try #require(await iterator.next())
+        signal.finish()
+
+        let intermediate = store.send(.primaryChanged(.water))
+        let latest = store.send(.secondaryChanged(.ground))
+        #expect(store.generation == 3)
+        #expect(store.selection.primary == .water)
+        #expect(store.selection.secondary == .ground)
+        #expect(store.loading)
+        #expect(!store.canNavigate)
+
+        await latest.finish()
+        #expect(store.loaded == store.selection)
+        #expect(store.rows == [match])
+        #expect(!store.loading)
+        #expect(!store.failed)
+        #expect(store.canNavigate)
+
+        resume.resume()
+        await finished.value
+        await intermediate.finish()
+        #expect(initialCancelled.value)
+        #expect(store.loaded == store.selection)
+        #expect(store.rows == [match])
+        #expect(store.canNavigate)
+    }
+
     @Test func cancelledReadThatReturnsAfterSuccessCannotReplaceRows() async {
         let row = Self.row
         let (pending, signal) = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
