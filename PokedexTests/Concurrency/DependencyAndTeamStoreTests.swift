@@ -2176,6 +2176,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         }
         var didConfigureRoot = false
         var didConfigureDualTypes = false
+        var readMountedSnapshot: (@MainActor () -> DualTypeReadSnapshot?)?
 
         var continuity = ContentViewContinuityProbe(
             transitionGeneration: { recorder.generation },
@@ -2207,6 +2208,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             recorder.record(snapshot)
         }
         continuity.onDualTypeActionsReady = { actions in
+            readMountedSnapshot = actions.readSnapshot
             recorder.recordDiagnostic("dual_actions_ready")
             guard !didConfigureDualTypes else { return }
             didConfigureDualTypes = true
@@ -2266,6 +2268,18 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         )
         recorder.recordDiagnostic("generation_0_expectations_registered")
         await fulfillment(of: [initialRoot, initialTypes, initialGeometry], timeout: 5)
+        if let mounted = readMountedSnapshot?() {
+            let observed = recorder.latestDualTypeSnapshot(for: 0)
+            recorder.recordDiagnostic(
+                "generation_0_mounted same_store=\(observed?.storeID == mounted.storeID) "
+                + "observed_game=\(String(describing: observed?.game)) game=\(mounted.game) "
+                + "first=\(mounted.firstType) second=\(mounted.secondType) read_generation=\(mounted.readGeneration) "
+                + "loading=\(mounted.loading) failed=\(mounted.failed) loaded_game=\(String(describing: mounted.loadedGame)) "
+                + "loaded_matches=\(mounted.loadedSelectionMatches) rows_count=\(mounted.rowCount) can_navigate=\(mounted.canNavigate)"
+            )
+        } else {
+            recorder.recordDiagnostic("generation_0_mounted unavailable")
+        }
         recorder.recordDiagnostic(
             "generation_0_wait_returned root=\(recorder.latestRootSnapshot(for: 0) != nil) dual=\(recorder.latestDualTypeSnapshot(for: 0) != nil) geometry=\(recorder.latestGeometry(for: 0) != nil)"
         )
