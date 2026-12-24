@@ -93,9 +93,38 @@ jobs:
           test "$(xcodebuild -version | sed -n '2p')" = "Build version 27B52"
           xcrun swift --version
 
+      - name: Mark Python regression tests start
+        id: python_regression_start
+        continue-on-error: true
+        shell: bash
+        run: |
+          phase_started_monotonic_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
+          phase_started_utc="$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          printf 'phase-start phase=python_regression_tests context=workflow_python_tests utc=%s monotonic_ns=%s\n' \
+            "$phase_started_utc" "$phase_started_monotonic_ns"
+          printf 'started_monotonic_ns=%s\n' "$phase_started_monotonic_ns" >> "$GITHUB_OUTPUT"
+
       - name: Run release verifier Python tests
         id: python_tests
         run: python3 -m Scripts.run_python_regression_tests
+
+      - name: Record Python regression tests result
+        id: python_tests_timing
+        if: >-
+          ${{ !cancelled() &&
+          steps.python_regression_start.outcome == 'success' &&
+          steps.python_tests.outcome != 'skipped' }}
+        continue-on-error: true
+        env:
+          PIKADEX_PYTHON_TESTS_STARTED_MONOTONIC_NS: ${{ steps.python_regression_start.outputs.started_monotonic_ns }}
+          PIKADEX_PYTHON_TESTS_STEP_OUTCOME: ${{ steps.python_tests.outcome }}
+        shell: bash
+        run: |
+          phase_finished_monotonic_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
+          phase_finished_utc="$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          phase_elapsed_ns=$((phase_finished_monotonic_ns - PIKADEX_PYTHON_TESTS_STARTED_MONOTONIC_NS))
+          printf 'phase-end phase=python_regression_tests context=workflow_python_tests outcome=%s elapsed_ns=%s utc=%s monotonic_ns=%s\n' \
+            "$PIKADEX_PYTHON_TESTS_STEP_OUTCOME" "$phase_elapsed_ns" "$phase_finished_utc" "$phase_finished_monotonic_ns"
 
       - name: Prepare catalog cache fingerprint
         id: cache_fingerprint
@@ -104,6 +133,21 @@ jobs:
           PIKADEX_SIMULATOR_DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.0
           PIKADEX_PYTHON_TEST_STEP_OUTCOME: ${{ steps.python_tests.outcome }}
         run: python3 Scripts/ci_catalog_verification.py prepare
+
+      - name: Mark catalog cache restore start
+        id: catalog_cache_restore_start
+        if: >-
+          steps.cache_fingerprint.outcome == 'success' &&
+          steps.cache_fingerprint.outputs.cache_usable == 'true' &&
+          env.PIKADEX_CACHE_FORCED != 'true'
+        continue-on-error: true
+        shell: bash
+        run: |
+          phase_started_monotonic_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
+          phase_started_utc="$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          printf 'phase-start phase=catalog_cache_restore context=actions_cache_restore utc=%s monotonic_ns=%s\n' \
+            "$phase_started_utc" "$phase_started_monotonic_ns"
+          printf 'started_monotonic_ns=%s\n' "$phase_started_monotonic_ns" >> "$GITHUB_OUTPUT"
 
       - name: Restore catalog cache
         id: catalog_cache_restore
@@ -120,6 +164,26 @@ jobs:
           path: build/ci-catalog-cache/payload
           key: ${{ steps.cache_fingerprint.outputs.key }}
 
+      - name: Record catalog cache restore result
+        id: catalog_cache_restore_timing
+        if: >-
+          ${{ !cancelled() &&
+          steps.catalog_cache_restore_start.outcome == 'success' &&
+          steps.cache_fingerprint.outcome == 'success' &&
+          steps.cache_fingerprint.outputs.cache_usable == 'true' &&
+          env.PIKADEX_CACHE_FORCED != 'true' }}
+        continue-on-error: true
+        env:
+          PIKADEX_CACHE_RESTORE_STARTED_MONOTONIC_NS: ${{ steps.catalog_cache_restore_start.outputs.started_monotonic_ns }}
+          PIKADEX_CACHE_RESTORE_STEP_OUTCOME: ${{ steps.catalog_cache_restore.outcome }}
+        shell: bash
+        run: |
+          phase_finished_monotonic_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
+          phase_finished_utc="$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          phase_elapsed_ns=$((phase_finished_monotonic_ns - PIKADEX_CACHE_RESTORE_STARTED_MONOTONIC_NS))
+          printf 'phase-end phase=catalog_cache_restore context=actions_cache_restore outcome=%s elapsed_ns=%s utc=%s monotonic_ns=%s\n' \
+            "$PIKADEX_CACHE_RESTORE_STEP_OUTCOME" "$phase_elapsed_ns" "$phase_finished_utc" "$phase_finished_monotonic_ns"
+
       - name: Verify or generate catalog
         id: catalog_stage
         if: always() && steps.cache_fingerprint.outcome == 'success'
@@ -131,6 +195,24 @@ jobs:
           PIKADEX_CACHE_PRIMARY_KEY: ${{ steps.catalog_cache_restore.outputs.cache-primary-key }}
           PIKADEX_CACHE_MATCHED_KEY: ${{ steps.catalog_cache_restore.outputs.cache-matched-key }}
         run: python3 Scripts/ci_catalog_verification.py catalog
+
+      - name: Mark catalog cache save start
+        id: catalog_cache_save_start
+        if: >-
+          always() &&
+          steps.cache_fingerprint.outcome == 'success' &&
+          steps.cache_fingerprint.outputs.cache_usable == 'true' &&
+          steps.catalog_stage.outcome == 'success' &&
+          steps.catalog_stage.outputs.cache_save_eligible == 'true' &&
+          env.PIKADEX_CACHE_FORCED != 'true'
+        continue-on-error: true
+        shell: bash
+        run: |
+          phase_started_monotonic_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
+          phase_started_utc="$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          printf 'phase-start phase=catalog_cache_save context=actions_cache_save utc=%s monotonic_ns=%s\n' \
+            "$phase_started_utc" "$phase_started_monotonic_ns"
+          printf 'started_monotonic_ns=%s\n' "$phase_started_monotonic_ns" >> "$GITHUB_OUTPUT"
 
       - name: Save verified catalog cache
         id: catalog_cache_save
@@ -148,7 +230,45 @@ jobs:
           path: build/ci-catalog-cache/payload
           key: ${{ steps.cache_fingerprint.outputs.key }}
 
+      - name: Record catalog cache save result
+        id: catalog_cache_save_timing
+        if: >-
+          ${{ !cancelled() &&
+          steps.catalog_cache_save_start.outcome == 'success' &&
+          steps.cache_fingerprint.outcome == 'success' &&
+          steps.cache_fingerprint.outputs.cache_usable == 'true' &&
+          steps.catalog_stage.outcome == 'success' &&
+          steps.catalog_stage.outputs.cache_save_eligible == 'true' &&
+          env.PIKADEX_CACHE_FORCED != 'true' }}
+        continue-on-error: true
+        env:
+          PIKADEX_CACHE_SAVE_STARTED_MONOTONIC_NS: ${{ steps.catalog_cache_save_start.outputs.started_monotonic_ns }}
+          PIKADEX_CACHE_SAVE_STEP_OUTCOME: ${{ steps.catalog_cache_save.outcome }}
+        shell: bash
+        run: |
+          phase_finished_monotonic_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
+          phase_finished_utc="$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          phase_elapsed_ns=$((phase_finished_monotonic_ns - PIKADEX_CACHE_SAVE_STARTED_MONOTONIC_NS))
+          printf 'phase-end phase=catalog_cache_save context=actions_cache_save outcome=%s elapsed_ns=%s utc=%s monotonic_ns=%s\n' \
+            "$PIKADEX_CACHE_SAVE_STEP_OUTCOME" "$phase_elapsed_ns" "$phase_finished_utc" "$phase_finished_monotonic_ns"
+
+      - name: Mark catalog-stage evidence upload start
+        id: catalog_evidence_upload_start
+        if: >-
+          always() &&
+          steps.cache_fingerprint.outcome == 'success' &&
+          steps.catalog_stage.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        run: |
+          phase_started_monotonic_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
+          phase_started_utc="$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          printf 'phase-start phase=artifact_upload context=catalog_stage_evidence utc=%s monotonic_ns=%s\n' \
+            "$phase_started_utc" "$phase_started_monotonic_ns"
+          printf 'started_monotonic_ns=%s\n' "$phase_started_monotonic_ns" >> "$GITHUB_OUTPUT"
+
       - name: Upload catalog-stage qualification evidence
+        id: catalog_evidence_upload
         if: >-
           always() &&
           steps.cache_fingerprint.outcome == 'success' &&
@@ -168,6 +288,25 @@ jobs:
             ${{ runner.temp }}/PikaDex-A2/evidence/reports/pokemon-reference/*.json
           if-no-files-found: error
           retention-days: 14
+
+      - name: Record catalog-stage evidence upload result
+        id: catalog_evidence_upload_timing
+        if: >-
+          ${{ !cancelled() &&
+          steps.catalog_evidence_upload_start.outcome == 'success' &&
+          steps.cache_fingerprint.outcome == 'success' &&
+          steps.catalog_stage.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          PIKADEX_CATALOG_UPLOAD_STARTED_MONOTONIC_NS: ${{ steps.catalog_evidence_upload_start.outputs.started_monotonic_ns }}
+          PIKADEX_CATALOG_UPLOAD_STEP_OUTCOME: ${{ steps.catalog_evidence_upload.outcome }}
+        shell: bash
+        run: |
+          phase_finished_monotonic_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
+          phase_finished_utc="$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          phase_elapsed_ns=$((phase_finished_monotonic_ns - PIKADEX_CATALOG_UPLOAD_STARTED_MONOTONIC_NS))
+          printf 'phase-end phase=artifact_upload context=catalog_stage_evidence outcome=%s elapsed_ns=%s utc=%s monotonic_ns=%s\n' \
+            "$PIKADEX_CATALOG_UPLOAD_STEP_OUTCOME" "$phase_elapsed_ns" "$phase_finished_utc" "$phase_finished_monotonic_ns"
 
       - name: Build app and run canonical suites
         id: app_stage
@@ -205,22 +344,45 @@ jobs:
         shell: bash
         run: |
           set +e
+          phase_started_monotonic_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
+          phase_started_utc="$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          printf 'phase-start phase=hosted_simulator_diagnostics context=workflow_diagnostics utc=%s monotonic_ns=%s\n' \
+            "$phase_started_utc" "$phase_started_monotonic_ns"
+          finish_diagnostics_phase() {
+            local exit_code="$1"
+            local outcome=passed
+            if [ "$exit_code" -ne 0 ]; then
+              outcome=failed
+            fi
+            if [[ "$phase_started_monotonic_ns" =~ ^[0-9]+$ ]]; then
+              local phase_finished_monotonic_ns
+              local phase_finished_utc
+              local phase_elapsed_ns
+              phase_finished_monotonic_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
+              phase_finished_utc="$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
+              phase_elapsed_ns=$((phase_finished_monotonic_ns - phase_started_monotonic_ns))
+              printf 'phase-end phase=hosted_simulator_diagnostics context=workflow_diagnostics outcome=%s exit_code=%s elapsed_ns=%s utc=%s monotonic_ns=%s\n' \
+                "$outcome" "$exit_code" "$phase_elapsed_ns" "$phase_finished_utc" "$phase_finished_monotonic_ns"
+            fi
+          }
+          fail_diagnostics_phase() {
+            printf '::error::%s\n' "$1"
+            finish_diagnostics_phase 1
+            exit 1
+          }
           umask 077
           build_root="${RUNNER_TEMP}/PikaDex-A2"
           evidence_dir="${build_root}/evidence"
           diagnostics_dir="${evidence_dir}/hosted-simulator-diagnostics"
           status_file="${diagnostics_dir}/collection-status.txt"
           if [ -L "$build_root" ] || [ -L "$evidence_dir" ] || [ -L "$diagnostics_dir" ]; then
-            printf '::error::Refusing symlinked simulator diagnostic paths\n'
-            exit 1
+            fail_diagnostics_phase 'Refusing symlinked simulator diagnostic paths'
           fi
           if ! mkdir -p "$diagnostics_dir"; then
-            printf '::error::Could not create simulator diagnostic directory\n'
-            exit 1
+            fail_diagnostics_phase 'Could not create simulator diagnostic directory'
           fi
           if [ -L "$evidence_dir" ] || [ -L "$diagnostics_dir" ] || [ -e "$status_file" ] || [ -L "$status_file" ]; then
-            printf '::error::Refusing unsafe or pre-existing simulator diagnostic status path\n'
-            exit 1
+            fail_diagnostics_phase 'Refusing unsafe or pre-existing simulator diagnostic status path'
           fi
           if ! (
             set -o noclobber
@@ -235,8 +397,7 @@ jobs:
               printf 'checkout_tree=%s\n' "$(git rev-parse 'HEAD^{tree}' 2>/dev/null || printf unavailable)"
             } > "$status_file"
           ); then
-            printf '::error::Could not safely initialize simulator diagnostic status\n'
-            exit 1
+            fail_diagnostics_phase 'Could not safely initialize simulator diagnostic status'
           fi
 
           # Publish the copy staged by the concurrent enumeration observer.
@@ -245,6 +406,9 @@ jobs:
 
           python3 -m Scripts.capture_simulator_failure snapshot "$build_root" \
             "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')"
+          diagnostics_exit_code=$?
+          finish_diagnostics_phase "$diagnostics_exit_code"
+          exit "$diagnostics_exit_code"
 
       - name: Finalize verification evidence
         id: finalize_verification
@@ -270,10 +434,39 @@ jobs:
         continue-on-error: true
         shell: bash
         run: |
+          phase_started_monotonic_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
+          phase_started_utc="$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          printf 'phase-start phase=simulator_failure_log_collection context=workflow_diagnostics utc=%s monotonic_ns=%s\n' \
+            "$phase_started_utc" "$phase_started_monotonic_ns"
+          set +e
           python3 -m Scripts.capture_simulator_failure collect "${RUNNER_TEMP}/PikaDex-A2" \
             "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')"
+          collection_exit_code=$?
+          collection_outcome=passed
+          if [ "$collection_exit_code" -ne 0 ]; then
+            collection_outcome=failed
+          fi
+          phase_finished_monotonic_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
+          phase_finished_utc="$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          phase_elapsed_ns=$((phase_finished_monotonic_ns - phase_started_monotonic_ns))
+          printf 'phase-end phase=simulator_failure_log_collection context=workflow_diagnostics outcome=%s exit_code=%s elapsed_ns=%s utc=%s monotonic_ns=%s\n' \
+            "$collection_outcome" "$collection_exit_code" "$phase_elapsed_ns" "$phase_finished_utc" "$phase_finished_monotonic_ns"
+          exit "$collection_exit_code"
+
+      - name: Mark verification evidence upload start
+        id: verification_evidence_upload_start
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          phase_started_monotonic_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
+          phase_started_utc="$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          printf 'phase-start phase=artifact_upload context=verification_evidence utc=%s monotonic_ns=%s\n' \
+            "$phase_started_utc" "$phase_started_monotonic_ns"
+          printf 'started_monotonic_ns=%s\n' "$phase_started_monotonic_ns" >> "$GITHUB_OUTPUT"
 
       - name: Upload verification evidence
+        id: verification_evidence_upload
         if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -281,3 +474,21 @@ jobs:
           path: ${{ runner.temp }}/PikaDex-A2/evidence/
           if-no-files-found: error
           retention-days: 14
+
+      - name: Record verification evidence upload result
+        id: verification_evidence_upload_timing
+        if: >-
+          ${{ !cancelled() &&
+          steps.verification_evidence_upload_start.outcome == 'success' &&
+          steps.verification_evidence_upload.outcome != 'skipped' }}
+        continue-on-error: true
+        env:
+          PIKADEX_VERIFICATION_UPLOAD_STARTED_MONOTONIC_NS: ${{ steps.verification_evidence_upload_start.outputs.started_monotonic_ns }}
+          PIKADEX_VERIFICATION_UPLOAD_STEP_OUTCOME: ${{ steps.verification_evidence_upload.outcome }}
+        shell: bash
+        run: |
+          phase_finished_monotonic_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
+          phase_finished_utc="$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          phase_elapsed_ns=$((phase_finished_monotonic_ns - PIKADEX_VERIFICATION_UPLOAD_STARTED_MONOTONIC_NS))
+          printf 'phase-end phase=artifact_upload context=verification_evidence outcome=%s elapsed_ns=%s utc=%s monotonic_ns=%s\n' \
+            "$PIKADEX_VERIFICATION_UPLOAD_STEP_OUTCOME" "$phase_elapsed_ns" "$phase_finished_utc" "$phase_finished_monotonic_ns"

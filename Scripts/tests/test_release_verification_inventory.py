@@ -2,7 +2,7 @@ import errno
 import hashlib
 import io
 import json
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 import tempfile
 import unittest
@@ -1314,9 +1314,9 @@ class FailureClassificationTests(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
 
-            def write(self, _value):
+            def write(self, value):
                 self.writes += 1
-                if self.writes == 2:
+                if value == b"build output\n":
                     raise OSError(errno.ENOSPC, "No space left on device")
 
             def flush(self):
@@ -1426,6 +1426,159 @@ class FailureClassificationTests(unittest.TestCase):
                 with self.assertRaises(verification.GateFailure) as raised:
                     runner._network_probe(Path(directory) / "network.log")
         self.assertEqual(raised.exception.failure_kind, "network_isolation_failure")
+
+
+class PhaseEventTests(unittest.TestCase):
+    def test_process_start_is_flushed_before_unchanged_command_launch(self):
+        class FlushTrackingStream(io.StringIO):
+            def __init__(self):
+                super().__init__()
+                self.flushed_contents = ""
+
+            def flush(self):
+                self.flushed_contents = self.getvalue()
+
+        runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
+        command = ["xcodebuild", "-scheme", "Modules", "test"]
+        process = Mock()
+        process.stdout = io.StringIO("BUILD SUCCEEDED\n")
+        process.wait.return_value = 0
+
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "execute_Modules.log"
+            live_output = FlushTrackingStream()
+
+            def launch(arguments, **kwargs):
+                marker = "phase-start phase=subprocess context=execute_Modules"
+                self.assertEqual(arguments, command)
+                self.assertIn(marker, log.read_text(encoding="utf-8"))
+                self.assertIn(marker, live_output.flushed_contents)
+                self.assertEqual(kwargs["cwd"], verification.REPOSITORY_ROOT)
+                self.assertIsNone(kwargs["env"])
+                return process
+
+            with (
+                redirect_stdout(live_output),
+                patch.object(verification.subprocess, "Popen", side_effect=launch) as spawn,
+            ):
+                self.assertEqual(runner._run_process(command, log), 0)
+
+            spawn.assert_called_once()
+            self.assertEqual(spawn.call_args.args[0], command)
+            self.assertIn("phase-end phase=subprocess context=execute_Modules outcome=passed", log.read_text())
+            self.assertIn("elapsed_ns=", live_output.flushed_contents)
+
+    def test_process_nonzero_exit_records_failure_duration(self):
+        runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
+        process = Mock()
+        process.stdout = io.StringIO()
+        process.wait.return_value = 7
+
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "execute_Modules.log"
+            with (
+                redirect_stdout(io.StringIO()),
+                patch.object(verification.subprocess, "Popen", return_value=process),
+            ):
+                self.assertEqual(runner._run_process(["xcodebuild"], log), 7)
+
+            text = log.read_text(encoding="utf-8")
+        self.assertIn("phase-end phase=subprocess context=execute_Modules outcome=failed", text)
+        self.assertIn("exit_code=7", text)
+        self.assertIn("elapsed_ns=", text)
+
+    def test_process_launch_failure_records_terminal_outcome(self):
+        runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
+
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "execute_Modules.log"
+            with (
+                redirect_stdout(io.StringIO()),
+                patch.object(
+                    verification.subprocess,
+                    "Popen",
+                    side_effect=FileNotFoundError("xcodebuild unavailable"),
+                ),
+            ):
+                self.assertEqual(runner._run_process(["xcodebuild"], log), 127)
+
+            text = log.read_text(encoding="utf-8")
+        self.assertIn("phase-end phase=subprocess context=execute_Modules outcome=launch_error", text)
+        self.assertIn("exit_code=127", text)
+        self.assertIn("elapsed_ns=", text)
+
+    def test_process_cancellation_has_no_fabricated_completion(self):
+        runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
+
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "execute_Modules.log"
+            with (
+                redirect_stdout(io.StringIO()),
+                patch.object(
+                    verification.subprocess, "Popen", side_effect=KeyboardInterrupt
+                ),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                runner._run_process(["xcodebuild"], log)
+
+            text = log.read_text(encoding="utf-8")
+        self.assertIn("phase-start phase=subprocess", text)
+        self.assertNotIn("phase-end phase=subprocess", text)
+
+    def test_gate_cancellation_keeps_started_phase_open(self):
+        runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
+        with tempfile.TemporaryDirectory() as directory:
+            runner.evidence = Path(directory) / "evidence"
+            logs = runner.evidence / "logs"
+            logs.mkdir(parents=True)
+            runner.gates = {"preflight": {"status": "not_run"}}
+            runner.first_failure = None
+            runner._write_manifest = lambda: None
+            runner._record_gate_simulator = lambda _name, _record: None
+
+            def interrupt(_log):
+                raise KeyboardInterrupt
+
+            with redirect_stdout(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+                runner._gate("preflight", interrupt)
+
+            record = runner.gates["preflight"]
+            text = (logs / "preflight.log").read_text(encoding="utf-8")
+
+        self.assertEqual(record["status"], "running")
+        self.assertIn("phaseStartedMonotonicNs", record)
+        self.assertNotIn("finishedAt", record)
+        self.assertNotIn("elapsedNanoseconds", record)
+        self.assertIn("phase-start phase=gate context=preflight", text)
+        self.assertNotIn("phase-end phase=gate context=preflight", text)
+
+    def test_simulator_cancellation_has_no_fabricated_command_completion(self):
+        runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
+
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory) / "evidence"
+            logs = evidence / "logs"
+            logs.mkdir(parents=True)
+            log = logs / "disposable_simulator_provision.log"
+            runner.evidence = evidence
+            runner.gates = {"disposable_simulator_provision": {"status": "running"}}
+            command = ["/usr/bin/xcrun", "simctl", "boot", "device"]
+
+            with (
+                redirect_stdout(io.StringIO()),
+                patch.object(verification.subprocess, "run", side_effect=KeyboardInterrupt),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                runner._run_recorded_simctl(log, command)
+
+            record = runner.gates["disposable_simulator_provision"]["simulatorCommands"][0]
+            text = log.read_text(encoding="utf-8")
+
+        self.assertEqual(record["outcome"], "interrupted")
+        self.assertNotIn("finishedAt", record)
+        self.assertNotIn("elapsedNanoseconds", record)
+        self.assertIn("phase-start phase=simulator_boot", text)
+        self.assertNotIn("phase-end phase=simulator_boot", text)
 
 
 class CrawlerProvisioningTests(unittest.TestCase):

@@ -1,10 +1,12 @@
 import hashlib
+import io
 import json
 import os
 import sqlite3
 from pathlib import Path
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from unittest.mock import patch
 
 from Scripts import ci_catalog_verification as ci_verification
@@ -99,6 +101,70 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertIn("PIKADEX_PYTHON_TEST_STEP_OUTCOME: ${{ steps.python_tests.outcome }}", workflow)
         self.assertTrue(runner_path.is_file())
         self.assertIn("PYTHON_REGRESSION_TEST_MODULES", runner_path.read_text(encoding="utf-8"))
+
+    def test_phase_markers_surround_existing_workflow_actions(self):
+        workflow = (
+            Path(release_verification.__file__).parents[1]
+            / ".github/workflows/ci.yml"
+        ).read_text(encoding="utf-8")
+
+        restore_start = workflow.index("id: catalog_cache_restore_start")
+        restore = workflow.index("id: catalog_cache_restore\n", restore_start)
+        restore_end = workflow.index("id: catalog_cache_restore_timing", restore)
+        catalog = workflow.index("id: catalog_stage", restore_end)
+        save_start = workflow.index("id: catalog_cache_save_start", catalog)
+        save = workflow.index("id: catalog_cache_save\n", save_start)
+        save_end = workflow.index("id: catalog_cache_save_timing", save)
+        python_start = workflow.index("id: python_regression_start")
+        python = workflow.index("id: python_tests\n", python_start)
+        python_end = workflow.index("id: python_tests_timing", python)
+        catalog_upload_start = workflow.index("id: catalog_evidence_upload_start")
+        catalog_upload = workflow.index("id: catalog_evidence_upload\n", catalog_upload_start)
+        catalog_upload_end = workflow.index("id: catalog_evidence_upload_timing", catalog_upload)
+        verification_upload_start = workflow.index("id: verification_evidence_upload_start")
+        verification_upload = workflow.index("id: verification_evidence_upload\n", verification_upload_start)
+        verification_upload_end = workflow.index("id: verification_evidence_upload_timing", verification_upload)
+        diagnostics_start = workflow.index("phase-start phase=hosted_simulator_diagnostics")
+        diagnostics_work = workflow.index("umask 077", diagnostics_start)
+        diagnostics_snapshot = workflow.index("capture_simulator_failure snapshot", diagnostics_work)
+        diagnostics_finish = workflow.index('finish_diagnostics_phase "$diagnostics_exit_code"', diagnostics_snapshot)
+        collection_start = workflow.index("phase-start phase=simulator_failure_log_collection")
+        collection_work = workflow.index("capture_simulator_failure collect", collection_start)
+        collection_end = workflow.index("phase-end phase=simulator_failure_log_collection", collection_work)
+
+        self.assertLess(python_start, python)
+        self.assertLess(python, python_end)
+        self.assertLess(restore_start, restore)
+        self.assertLess(restore, restore_end)
+        self.assertLess(catalog, save_start)
+        self.assertLess(save_start, save)
+        self.assertLess(save, save_end)
+        self.assertLess(catalog_upload_start, catalog_upload)
+        self.assertLess(catalog_upload, catalog_upload_end)
+        self.assertLess(verification_upload_start, verification_upload)
+        self.assertLess(verification_upload, verification_upload_end)
+        self.assertLess(diagnostics_start, diagnostics_work)
+        self.assertLess(diagnostics_work, diagnostics_snapshot)
+        self.assertLess(diagnostics_snapshot, diagnostics_finish)
+        self.assertLess(collection_start, collection_work)
+        self.assertLess(collection_work, collection_end)
+        for marker in (
+            "phase-start phase=python_regression_tests",
+            "phase-end phase=python_regression_tests",
+            "phase-start phase=catalog_cache_restore",
+            "phase-end phase=catalog_cache_restore",
+            "phase-start phase=catalog_cache_save",
+            "phase-end phase=catalog_cache_save",
+            "phase-start phase=artifact_upload context=catalog_stage_evidence",
+            "phase-end phase=artifact_upload context=catalog_stage_evidence",
+            "phase-start phase=artifact_upload context=verification_evidence",
+            "phase-end phase=artifact_upload context=verification_evidence",
+            "phase-start phase=hosted_simulator_diagnostics",
+            "phase-end phase=hosted_simulator_diagnostics",
+            "phase-start phase=simulator_failure_log_collection",
+            "phase-end phase=simulator_failure_log_collection",
+        ):
+            self.assertIn(marker, workflow)
 
     def _mark_catalog_prerequisites_passed(self):
         for name in ci_verification.CATALOG_PREREQUISITE_GATES:
@@ -891,6 +957,57 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertEqual(self.runner.cache_decision["pokemonReference"]["status"], "passed")
         self.assertFalse(self.runner.cache_save_eligible)
         self.assertEqual(self.runner.cache_decision["generation"]["status"], "not_run_exact_cache_hit")
+
+    def test_catalog_verify_records_restore_legacy_and_native_phases(self):
+        self._initialize_with_stage_state()
+        log = self.runner.evidence / "logs" / "catalog_verify.log"
+        self.runner.cache_fingerprint = {"key": "expected", "cacheUsable": False}
+        self.runner.cache_decision = {"generation": {"status": "not_run"}}
+        self.runner.cache_save_eligible = False
+        self.runner.provenance = {
+            "candidateDatabase": {"sha256": "a" * 64, "bytes": 1}
+        }
+
+        def capture_restore(_log):
+            self.runner.cache_restore = {
+                "accepted": False,
+                "cacheHit": "false",
+                "matchedKey": "different",
+                "expectedKey": "expected",
+            }
+
+        def generate_legacy(_log):
+            self.runner.provenance["candidateDatabase"] = {
+                "sha256": "a" * 64,
+                "bytes": 1,
+            }
+
+        with (
+            patch.object(self.runner, "_capture_cache_restore", side_effect=capture_restore),
+            patch.object(self.runner, "_validate_exact_cache_candidate") as validate_candidate,
+            patch.object(
+                release_verification.VerificationRunner,
+                "_select_legacy_catalog",
+                side_effect=generate_legacy,
+            ) as legacy,
+            patch.object(self.runner, "_verify_pokemon_reference") as native,
+            patch.object(self.runner, "_prepare_cache_save"),
+            patch.object(self.runner, "_write_cache_decision"),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.runner._catalog_verify(log)
+
+        validate_candidate.assert_not_called()
+        legacy.assert_called_once()
+        native.assert_called_once()
+        log_text = log.read_text(encoding="utf-8")
+        for phase in (
+            "cache_restore_observation",
+            "legacy_catalog_generation",
+            "native_catalog_verification",
+        ):
+            self.assertIn(f"phase-start phase={phase} context=catalog_verify", log_text)
+            self.assertIn(f"phase-end phase={phase} context=catalog_verify outcome=completed", log_text)
 
     def test_native_failure_is_terminal_after_either_legacy_selection(self):
         self._initialize_with_stage_state()

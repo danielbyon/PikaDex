@@ -1602,8 +1602,74 @@ class VerificationRunner:
             "statusSha256": hashlib.sha256(status.encode("utf-8")).hexdigest(),
         }
 
+    def _phase_start(self, log: Path | None, phase: str, context: str) -> int:
+        """Write a flushed start marker before an observed operation begins."""
+        started_monotonic_ns = time.monotonic_ns()
+        event = (
+            f"phase-start phase={phase} context={context} "
+            f"utc={utc_now()} monotonic_ns={started_monotonic_ns}"
+        )
+        if log is not None:
+            with log.open("a", encoding="utf-8") as output:
+                output.write(event + "\n")
+                output.flush()
+        try:
+            print(event, flush=True)
+        except OSError:
+            pass
+        return started_monotonic_ns
+
+    def _phase_finish(
+        self,
+        log: Path | None,
+        phase: str,
+        context: str,
+        started_monotonic_ns: int,
+        outcome: str,
+        exit_code: int | None = None,
+    ) -> int:
+        """Record the observed outcome and monotonic duration."""
+        finished_monotonic_ns = time.monotonic_ns()
+        elapsed_ns = max(0, finished_monotonic_ns - started_monotonic_ns)
+        event = (
+            f"phase-end phase={phase} context={context} outcome={outcome} "
+            f"elapsed_ns={elapsed_ns} utc={utc_now()} "
+            f"monotonic_ns={finished_monotonic_ns}"
+        )
+        if exit_code is not None:
+            event += f" exit_code={exit_code}"
+        try:
+            print(event, flush=True)
+        except OSError:
+            pass
+        if log is not None:
+            try:
+                with log.open("a", encoding="utf-8") as output:
+                    output.write(event + "\n")
+                    output.flush()
+            except OSError as error:
+                print(
+                    f"Phase completion log write failed ({type(error).__name__})",
+                    file=sys.stderr,
+                    flush=True,
+                )
+        return elapsed_ns
+
+    def _observe_phase(self, log: Path | None, phase: str, context: str, action):
+        """Measure an existing operation and return its result."""
+        started_monotonic_ns = self._phase_start(log, phase, context)
+        try:
+            result = action()
+        except Exception:
+            self._phase_finish(log, phase, context, started_monotonic_ns, "failed")
+            raise
+        self._phase_finish(log, phase, context, started_monotonic_ns, "completed")
+        return result
+
     def _run_process(self, args: list[str], log_path: Path, env: dict | None = None) -> int:
         log_path.parent.mkdir(parents=True, exist_ok=True)
+        phase_context = log_path.stem
+        started_monotonic_ns = self._phase_start(log_path, "subprocess", phase_context)
         with log_path.open("ab") as log:
             log.write(("$ " + " ".join(args) + "\n").encode("utf-8", errors="replace"))
             log.flush()
@@ -1620,6 +1686,10 @@ class VerificationRunner:
                 )
             except OSError as error:
                 log.write(f"process launch failed: {error}\n".encode())
+                self._phase_finish(
+                    log_path, "subprocess", phase_context, started_monotonic_ns,
+                    "launch_error", 127,
+                )
                 return 127
             assert process.stdout is not None
             try:
@@ -1645,17 +1715,29 @@ class VerificationRunner:
                     except OSError:
                         pass
                     process.wait()
+                self._phase_finish(
+                    log_path, "subprocess", phase_context, started_monotonic_ns, "log_io_error"
+                )
                 raise
-            return process.wait()
+            exit_code = process.wait()
+        self._phase_finish(
+            log_path, "subprocess", phase_context, started_monotonic_ns,
+            "passed" if exit_code == 0 else "failed", exit_code,
+        )
+        return exit_code
 
     def _gate(self, name: str, action) -> bool:
         record = self.gates[name]
         log_path = self.evidence / "logs" / f"{name}.log"
+        phase_started_monotonic_ns = None
+        phase_outcome = None
         print(f"Gate started: {name}", flush=True)
         try:
             record["status"] = "running"
             record["startedAt"] = utc_now()
             (self.evidence / "logs" / f"{name}.exit").write_text("in_progress\n", encoding="utf-8")
+            phase_started_monotonic_ns = self._phase_start(log_path, "gate", name)
+            record["phaseStartedMonotonicNs"] = phase_started_monotonic_ns
             self._write_manifest()
             code = action(log_path)
             if code not in (None, 0):
@@ -1663,10 +1745,12 @@ class VerificationRunner:
                 raise GateFailure(f"{name} exited with status {code}", code, classify_failure(text))
             record["status"] = "passed"
             record["exitCode"] = 0
+            phase_outcome = "passed"
             (self.evidence / "logs" / f"{name}.exit").write_text("0\n", encoding="utf-8")
             print(f"Gate passed: {name}", flush=True)
             return True
         except GateFailure as error:
+            phase_outcome = "failed"
             failure_kind = error.failure_kind or classify_failure(
                 log_path.read_text(encoding="utf-8", errors="replace")
             )
@@ -1691,6 +1775,7 @@ class VerificationRunner:
             print(f"Gate failed: {name} ({record['failureKind']}, exit {error.exit_code})", flush=True)
             return False
         except VerificationError as error:
+            phase_outcome = "failed"
             with log_path.open("a", encoding="utf-8") as output:
                 output.write(f"\nVERIFICATION ERROR: {error}\n")
             record["status"] = "failed"
@@ -1708,6 +1793,7 @@ class VerificationRunner:
             print(f"Gate failed: {name} (incomplete, exit 2)", flush=True)
             return False
         except Exception as error:  # evidence must survive unexpected runner errors
+            phase_outcome = "failed"
             disk_full = isinstance(error, OSError) and error.errno == errno.ENOSPC
             if disk_full:
                 self._release_failure_reserve()
@@ -1728,8 +1814,14 @@ class VerificationRunner:
             print(f"Gate failed: {name} ({record['failureKind']}): {error}", flush=True)
             return False
         finally:
-            record["finishedAt"] = utc_now()
             self._record_gate_simulator(name, record)
+            if phase_started_monotonic_ns is not None and phase_outcome is not None:
+                record["elapsedNanoseconds"] = self._phase_finish(
+                    log_path, "gate", name, phase_started_monotonic_ns,
+                    phase_outcome, record.get("exitCode"),
+                )
+                record["phaseOutcome"] = phase_outcome
+                record["finishedAt"] = utc_now()
             self._write_manifest()
 
     def _require_process(self, args: list[str], log: Path, env: dict | None = None) -> None:
@@ -1778,6 +1870,7 @@ class VerificationRunner:
         command = [sys.executable, "-m", "Scripts.run_python_regression_tests"]
         python_environment = os.environ.copy()
         python_environment["PYTHONDONTWRITEBYTECODE"] = "1"
+        phase_started_monotonic_ns = self._phase_start(log, "python_regression_tests", log.stem)
         try:
             result = subprocess.run(
                 command,
@@ -1790,6 +1883,8 @@ class VerificationRunner:
             )
         except (OSError, subprocess.TimeoutExpired) as error:
             outcome = "timed_out" if isinstance(error, subprocess.TimeoutExpired) else "launch_error"
+            self._phase_finish(
+                log, "python_regression_tests", log.stem, phase_started_monotonic_ns, outcome)
             with log.open("a", encoding="utf-8") as output:
                 output.write(f"$ {' '.join(command)}\n{type(error).__name__}: {error}\n")
             raise GateFailure(
@@ -1802,11 +1897,19 @@ class VerificationRunner:
             output.write(result.stdout)
             output.write(result.stderr)
         if result.returncode:
+            self._phase_finish(
+                log, "python_regression_tests", log.stem, phase_started_monotonic_ns,
+                "failed", result.returncode,
+            )
             raise GateFailure(
                 f"Python verifier regression tests exited with status {result.returncode}",
                 result.returncode,
                 "python_test_failure",
             )
+        self._phase_finish(
+            log, "python_regression_tests", log.stem, phase_started_monotonic_ns,
+            "passed", result.returncode,
+        )
 
     def _resolve_simulator(self, log: Path) -> None:
         result = self._run_recorded_simctl(
@@ -1845,8 +1948,18 @@ class VerificationRunner:
             record["simulatorObservation"] = {"unavailable": type(error).__name__}
 
     def _record_simulator_command(
-        self, log: Path, command: list[str], started: str, elapsed: float,
-        timeout: int | None, outcome: str, exit_code: int | None,
+        self,
+        log: Path,
+        command: list[str],
+        started: str,
+        elapsed: float | None,
+        timeout: int | None,
+        outcome: str,
+        exit_code: int | None,
+        *,
+        started_monotonic_ns: int | None = None,
+        elapsed_ns: int | None = None,
+        finished: str | None = None,
     ) -> None:
         """Attach bounded command timings to the gate that issued the command."""
         try:
@@ -1862,11 +1975,25 @@ class VerificationRunner:
             if len(commands) >= 16:
                 commands.pop(0)
                 gate["simulatorCommandsEvicted"] = gate.get("simulatorCommandsEvicted", 0) + 1
-            commands.append({
-                "command": arguments, "startedAt": started, "finishedAt": utc_now(),
-                "elapsedSeconds": elapsed, "timeoutSeconds": timeout,
-                "outcome": outcome, "exitCode": exit_code,
-            })
+            observation = {
+                "command": arguments,
+                "startedAt": started,
+                "timeoutSeconds": timeout,
+                "outcome": outcome,
+                "exitCode": exit_code,
+            }
+            if elapsed is not None:
+                observation["elapsedSeconds"] = elapsed
+            if started_monotonic_ns is not None:
+                observation["startedMonotonicNs"] = started_monotonic_ns
+            if elapsed_ns is not None:
+                observation["elapsedNanoseconds"] = elapsed_ns
+                observation["elapsedSeconds"] = elapsed_ns / 1_000_000_000
+            if finished is not None:
+                observation["finishedAt"] = finished
+            elif outcome != "interrupted":
+                observation["finishedAt"] = utc_now()
+            commands.append(observation)
         except Exception as error:
             print(f"Simulator command metadata unavailable ({type(error).__name__})", file=sys.stderr)
 
@@ -1874,21 +2001,53 @@ class VerificationRunner:
         self, log: Path, command: list[str], timeout: int | None = None,
     ) -> subprocess.CompletedProcess[str]:
         started = utc_now()
-        clock_start = time.monotonic()
-        outcome = "unavailable"
+        operation = command[2] if len(command) > 2 else ""
+        phase = {
+            "create": "simulator_create",
+            "boot": "simulator_boot",
+            "bootstatus": "simulator_bootstatus",
+            "delete": "simulator_cleanup_delete",
+            "shutdown": "simulator_cleanup_shutdown",
+            "spawn": "simulator_environment_setup",
+        }.get(operation, "simulator_command")
+        started_monotonic_ns = self._phase_start(log, phase, log.stem)
+        elapsed_ns = None
         exit_code = None
+        finished = None
+        outcome = "interrupted"
         try:
             options = {"timeout": timeout} if timeout is not None else {}
             result = subprocess.run(command, capture_output=True, text=True, check=False, **options)
-            outcome = "completed"
             exit_code = result.returncode
+            outcome = "completed"
+            elapsed_ns = max(0, time.monotonic_ns() - started_monotonic_ns)
+            finished = utc_now()
+            self._phase_finish(
+                log, phase, log.stem, started_monotonic_ns,
+                "passed" if exit_code == 0 else "failed", exit_code,
+            )
             return result
         except (OSError, subprocess.TimeoutExpired) as error:
             outcome = "timed_out" if isinstance(error, subprocess.TimeoutExpired) else "launch_error"
+            elapsed_ns = max(0, time.monotonic_ns() - started_monotonic_ns)
+            finished = utc_now()
+            self._phase_finish(log, phase, log.stem, started_monotonic_ns, outcome)
+            raise
+        except BaseException:
+            outcome = "interrupted"
             raise
         finally:
             self._record_simulator_command(
-                log, command, started, time.monotonic() - clock_start, timeout, outcome, exit_code
+                log,
+                command,
+                started,
+                elapsed_ns / 1_000_000_000 if elapsed_ns is not None else None,
+                timeout,
+                outcome,
+                exit_code,
+                started_monotonic_ns=started_monotonic_ns,
+                elapsed_ns=elapsed_ns,
+                finished=finished,
             )
 
     def _run_simulator_command(self, arguments: list[str], log: Path, timeout: int = 180) -> str:
@@ -3068,6 +3227,18 @@ class VerificationRunner:
     def _verify_packaged_candidate(
         self, log: Path, platform: str, require_app_bundle: bool = False
     ) -> None:
+        self._observe_phase(
+            log,
+            "packaged_candidate_binding",
+            log.stem,
+            lambda: self._verify_packaged_candidate_contents(
+                log, platform, require_app_bundle=require_app_bundle
+            ),
+        )
+
+    def _verify_packaged_candidate_contents(
+        self, log: Path, platform: str, require_app_bundle: bool = False
+    ) -> None:
         """Require each packaged catalog file to match the validated pair."""
         products = self.derived_data / "Build" / "Products"
         pair = self._reference_artifacts()["pair"]
@@ -3438,6 +3609,7 @@ class VerificationRunner:
 
     def _export_xcresult(self, bundle: Path, kind: str, suite_name: str, log: Path) -> object | None:
         destination = self.evidence / "results" / f"{suite_name}-{kind}.json"
+        phase_started_monotonic_ns = self._phase_start(log, "xcresult_export", f"{suite_name}_{kind}")
         try:
             destination.unlink()
         except FileNotFoundError:
@@ -3445,13 +3617,25 @@ class VerificationRunner:
         except OSError as error:
             with log.open("a", encoding="utf-8") as output:
                 output.write(f"Could not remove stale xcresult export {destination}: {error}\n")
+            self._phase_finish(
+                log, "xcresult_export", f"{suite_name}_{kind}",
+                phase_started_monotonic_ns, "stale_export_removal_failed",
+            )
             return None
         if not bundle.is_dir():
+            self._phase_finish(
+                log, "xcresult_export", f"{suite_name}_{kind}",
+                phase_started_monotonic_ns, "missing_bundle",
+            )
             return None
         args = ["/usr/bin/xcrun", "xcresulttool", "get", "test-results", kind, "--path", str(bundle), "--compact"]
         try:
             result = subprocess.run(args, capture_output=True, text=True, check=False)
         except OSError as error:
+            self._phase_finish(
+                log, "xcresult_export", f"{suite_name}_{kind}",
+                phase_started_monotonic_ns, "launch_error",
+            )
             try:
                 with log.open("a", encoding="utf-8") as output:
                     output.write("$ " + " ".join(args) + "\n")
@@ -3464,12 +3648,31 @@ class VerificationRunner:
             output.write(result.stdout)
             output.write(result.stderr)
         if result.returncode:
+            self._phase_finish(
+                log, "xcresult_export", f"{suite_name}_{kind}",
+                phase_started_monotonic_ns, "failed", result.returncode,
+            )
             return None
         try:
             document = json.loads(result.stdout)
         except json.JSONDecodeError:
+            self._phase_finish(
+                log, "xcresult_export", f"{suite_name}_{kind}",
+                phase_started_monotonic_ns, "invalid_output", result.returncode,
+            )
             return None
-        atomic_json(destination, document)
+        try:
+            atomic_json(destination, document)
+        except Exception:
+            self._phase_finish(
+                log, "xcresult_export", f"{suite_name}_{kind}",
+                phase_started_monotonic_ns, "evidence_write_failed", result.returncode,
+            )
+            raise
+        self._phase_finish(
+            log, "xcresult_export", f"{suite_name}_{kind}",
+            phase_started_monotonic_ns, "passed", result.returncode,
+        )
         return document
 
     def _source_database_integrity(self, log: Path) -> None:
