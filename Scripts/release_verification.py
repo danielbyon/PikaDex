@@ -1679,7 +1679,9 @@ class VerificationRunner:
         if phase_context.startswith("build_for_testing_"):
             phase = "suite_build"
         elif phase_context.startswith("enumerate_"):
-            phase = "suite_enumeration"
+            phase = (
+                "suite_build" if "build-for-testing" in args else "suite_enumeration"
+            )
         elif phase_context.startswith("discover_"):
             phase = "suite_discovery"
         elif phase_context.startswith("execute_"):

@@ -1510,6 +1510,97 @@ class PhaseEventTests(unittest.TestCase):
                         log.read_text(encoding="utf-8"),
                     )
 
+    def test_shared_ui_enumeration_log_distinguishes_build_and_enumerate_invocations(self):
+        class FlushTrackingStream(io.StringIO):
+            def __init__(self):
+                super().__init__()
+                self.flushed_contents = ""
+
+            def flush(self):
+                self.flushed_contents = self.getvalue()
+
+        runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
+        runner.evidence = Path("/private/tmp/pikadex-phase-event-evidence")
+        runner.derived_data = Path("/private/tmp/pikadex-phase-event-derived-data")
+        runner.candidate = Path("/private/tmp/pikadex-phase-event-candidate.sqlite")
+        runner.work = Path("/private/tmp/pikadex-phase-event-work")
+        runner.provenance = {}
+        runner.macro_validation_flags = []
+        runner.ui_simulator_destination = "platform=iOS Simulator,id=A2CFE618-12AB-4937-B260-5CE009AC93E3"
+        runner.ui_simulator_info = {"identifier": "A2CFE618-12AB-4937-B260-5CE009AC93E3"}
+        runner.suite_records = {
+            "UserJourneyUITests": {
+                "sourceTests": ["PokedexUITests/testLaunch"],
+                "conditionalSourceTestCandidates": [],
+                "targets": [],
+            }
+        }
+        runner._reference_artifacts = Mock(return_value={
+            "pair": {"nativeSha256": "a" * 64, "descriptorSha256": "b" * 64}
+        })
+        runner._verify_packaged_candidate = Mock()
+        runner._write_manifest = Mock()
+        suite = {
+            "name": "UserJourneyUITests",
+            "scheme": "UserJourneyUITests",
+            "targetName": "PokedexUITests",
+            "targetIdentifier": "UI-TESTS",
+            "platform": "ios-simulator",
+            "disposableSimulator": True,
+        }
+
+        with tempfile.TemporaryDirectory() as directory:
+            runner.evidence = Path(directory) / "evidence"
+            log = runner.evidence / "logs" / "enumerate_UserJourneyUITests.log"
+            live_output = FlushTrackingStream()
+            launched_arguments = []
+
+            def launch(arguments, **_kwargs):
+                launched_arguments.append(arguments)
+                if "-test-enumeration-output-path" in arguments:
+                    output = Path(arguments[arguments.index("-test-enumeration-output-path") + 1])
+                    output.write_text(
+                        json.dumps({
+                            "testNodes": [{
+                                "nodeType": "Test Case",
+                                "nodeIdentifier": "PokedexUITests/testLaunch",
+                            }]
+                        }),
+                        encoding="utf-8",
+                    )
+                    phase = "suite_enumeration"
+                else:
+                    phase = "suite_build"
+                marker = f"phase-start phase={phase} context=enumerate_UserJourneyUITests"
+                self.assertIn(marker, log.read_text(encoding="utf-8"))
+                self.assertIn(marker, live_output.flushed_contents)
+                process = Mock()
+                process.stdout = io.StringIO()
+                process.wait.return_value = 0
+                return process
+
+            with (
+                redirect_stdout(live_output),
+                patch.object(verification.subprocess, "Popen", side_effect=launch) as spawn,
+            ):
+                runner._enumerate_suite(suite, log)
+
+            self.assertEqual(spawn.call_count, 2)
+            self.assertEqual(len(launched_arguments), 2)
+            build_args, enumerate_args = launched_arguments
+            self.assertIn("build-for-testing", build_args)
+            self.assertIn("test-without-building", enumerate_args)
+            self.assertIn("-enumerate-tests", enumerate_args)
+            self.assertEqual(build_args[0], "/usr/bin/xcodebuild")
+            self.assertEqual(enumerate_args[0], "/usr/bin/xcodebuild")
+            text = log.read_text(encoding="utf-8")
+
+        build_start = text.index("phase-start phase=suite_build context=enumerate_UserJourneyUITests")
+        enumerate_start = text.index("phase-start phase=suite_enumeration context=enumerate_UserJourneyUITests")
+        self.assertLess(build_start, enumerate_start)
+        self.assertEqual(text.count("phase-start phase=suite_build context=enumerate_UserJourneyUITests"), 1)
+        self.assertEqual(text.count("phase-start phase=suite_enumeration context=enumerate_UserJourneyUITests"), 1)
+
     def test_process_launch_failure_records_terminal_outcome(self):
         runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
 
