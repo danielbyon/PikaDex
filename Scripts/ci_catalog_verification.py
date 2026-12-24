@@ -22,6 +22,25 @@ else:
 STAGE_STATE_SCHEMA_VERSION = 2
 STAGE_HANDOFF_SCHEMA_VERSION = 5
 VERIFICATION_PURPOSE = "CI catalog verification"
+# The Actions runner retains up to ten notices per step. Report five pairs
+# across the app stage. An intervening failure ends the loop before the next pair.
+APP_PROGRESS_GATES = frozenset({
+    "pokedex_build",
+    "execute_Modules",
+    "execute_PokedexConcurrencyTests",
+    "disposable_simulator_provision",
+    "execute_UserJourneyUITests",
+})
+APP_FAILURE_ONLY_GATES = frozenset({
+    "stage_handoff_validation",
+    "enumerate_PokedexTests",
+    "execute_PokedexTests",
+    "enumerate_PokedexConcurrencyTests",
+    "enumerate_DatabasePipelineTests",
+    "build_for_testing_DatabasePipelineTests",
+    "execute_DatabasePipelineTests",
+    "enumerate_UserJourneyUITests",
+})
 CATALOG_PREREQUISITE_GATES = (
     "preflight",
     "toolchain_capture",
@@ -1564,7 +1583,17 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             self._record_stage_error("catalog", error)
         return int(self.first_failure["exitCode"]) if self.first_failure else 0
 
-    def _app(self) -> int:
+    def _app(self, *, notices: bool = False) -> int:
+        def notice(name: str, event: str) -> None:
+            if not notices or event not in ("started", "passed", "failed"):
+                return
+            if name not in APP_PROGRESS_GATES and not (event == "failed" and name in APP_FAILURE_ONLY_GATES):
+                return
+            try:
+                print(f"::notice::gate={name} status={event}", flush=True)
+            except (OSError, ValueError):
+                pass
+
         try:
             self._load_stage_state()
             if self.first_failure:
@@ -1572,8 +1601,11 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             actions = [("stage_handoff_validation", self._validate_stage_handoff), ("pokedex_build", self._app_build)]
             actions.extend(self._suite_plan())
             for name, action in actions:
+                notice(name, "started")
                 if not self._gate(name, action):
+                    notice(name, "failed")
                     break
+                notice(name, "passed")
                 self._save_stage_state()
             self._save_stage_state()
         except Exception as error:
@@ -1689,7 +1721,7 @@ class CICatalogVerificationRunner(release.VerificationRunner):
         if stage == "catalog":
             return self._catalog()
         if stage == "app":
-            return self._app()
+            return self._app(notices=os.environ.get("GITHUB_ACTIONS") == "true")
         if stage == "finalize":
             return self._finalize()
         raise release.VerificationError(f"Unknown CI verification stage: {stage}")

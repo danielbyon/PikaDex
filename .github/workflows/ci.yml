@@ -21,7 +21,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 150
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
       PIKADEX_CACHE_FORCED: ${{ github.event_name == 'workflow_dispatch' && inputs.force_database_regeneration }}
     steps:
       - name: Check out source
@@ -83,14 +83,14 @@ jobs:
             ( set -o noclobber; printf '%s\n' "$marker_text" > "$marker" )
           fi
 
-      - name: Verify Xcode 27.2
+      - name: Verify Xcode 27.3
         id: verify_xcode
         shell: bash
         run: |
           test -d "$DEVELOPER_DIR"
           xcodebuild -version
-          test "$(xcodebuild -version | sed -n '1p')" = "Xcode 27.2"
-          test "$(xcodebuild -version | sed -n '2p')" = "Build version 27B52"
+          test "$(xcodebuild -version | sed -n '1p')" = "Xcode 27.3"
+          test "$(xcodebuild -version | sed -n '2p')" = "Build version 27C47"
           xcrun swift --version
 
       - name: Run release verifier Python tests

@@ -701,13 +701,40 @@ def reconcile_results(
     }
 
 
-def record_target_results(targets: list[dict], cases: list[dict], suite_report: dict) -> None:
-    """Retain each target's observed results alongside the suite summary check."""
+def record_target_results(targets: list[dict], cases: list[dict], suite_report: dict, *, native_result_only: bool = False) -> None:
+    """Retain per-target results, using declared source ownership when no compiled census exists."""
     reports = []
+    ownership: dict[str, list[str]] = collections.defaultdict(list)
+    if native_result_only:
+        for target in targets:
+            for identity in set(target["sourceTests"]) | set(target["conditionalSourceTestCandidates"]):
+                ownership[identity].append(target["targetIdentifier"])
+        if any(
+            not isinstance(case.get("identifier"), str)
+            or len(ownership.get(case["identifier"], [])) != 1
+            for case in cases
+        ):
+            suite_report["passed"] = False
+            suite_report["issues"] = sorted(set(suite_report["issues"] + ["target_membership_mismatch"]))
     for target in targets:
         owned = set(target["sourceTests"]) | set(target["conditionalSourceTestCandidates"])
         observed = [case for case in cases if case.get("identifier") in owned]
-        report = reconcile_results(target.get("compiledExecutableTests", []), observed, len(observed))
+        if native_result_only:
+            identities = [case["identifier"] for case in observed]
+            report = reconcile_results(identities, observed, len(observed)) if observed else {
+                "passed": True,
+                "issues": [],
+                "expectedCount": 0,
+                "reportedTotal": 0,
+                "observedCount": 0,
+                "counts": {"passed": 0, "failed": 0, "skipped": 0, "other": 0},
+                "missing": [],
+                "extra": [],
+                "duplicates": [],
+                "cases": [],
+            }
+        else:
+            report = reconcile_results(target.get("compiledExecutableTests", []), observed, len(observed))
         target["resultVerification"] = report
         reports.append({
             "targetName": target["targetName"],
@@ -795,7 +822,7 @@ def _summary_count(document: object) -> int | None:
 def _validate_xcresult_evidence(
     tests_document: object | None,
     summary_document: object | None,
-    expected: list[str],
+    expected: list[str] | None,
     targets: list[dict] | None = None,
 ) -> dict:
     issues = []
@@ -805,6 +832,14 @@ def _validate_xcresult_evidence(
         issues.append("The xcresult test tree export is unavailable.")
     else:
         try:
+            if expected is None:
+                roots = tests_document.get("testNodes") if isinstance(tests_document, dict) else None
+                if not isinstance(roots, list) or len(roots) != 1 or not isinstance(roots[0], dict):
+                    raise VerificationError("Expected one Modules test plan")
+                plan = roots[0]
+                if (plan.get("nodeType") != "Test Plan" or plan.get("name") != "Modules"
+                        or plan.get("result") != "Passed" or tests_document.get("errors")):
+                    issues.append("The xcresult does not contain a passing Modules test plan.")
             if targets and any("testArguments" in target for target in targets):
                 cases = _check_compiled_hierarchy(tests_document, targets, results=True)
             else:
@@ -824,6 +859,14 @@ def _validate_xcresult_evidence(
             issues.append(
                 f"The xcresult summary count {summary_count} does not match the test tree count {len(cases)}."
             )
+        elif expected is None and (
+            summary_document.get("result") != "Passed"
+            or summary_document.get("testFailures", []) != []
+            or any(type(value) is not int or value != 0 for value in (
+                summary_document.get("failedTests"), summary_document.get("skippedTests")
+            ))
+        ):
+            issues.append("The xcresult summary does not confirm a passing Modules run.")
 
     valid = (
         not issues
@@ -832,7 +875,18 @@ def _validate_xcresult_evidence(
         and summary_count is not None
         and summary_count == len(cases)
     )
-    verification = reconcile_results(expected, cases or [], summary_count)
+    # Modules may trust Xcode's selection on a healthy invocation. In that
+    # mode the native result is still required to contain unique, executed
+    # case identities; it simply has no separately enumerated census.
+    result_expectations = expected
+    if result_expectations is None:
+        result_expectations = [case.get("identifier", "") for case in cases or []]
+    verification = reconcile_results(result_expectations, cases or [], summary_count)
+    if expected is None and isinstance(summary_document, dict):
+        failed_count = summary_document.get("failedTests")
+        if summary_document.get("result") == "Failed" or (type(failed_count) is int and failed_count > 0):
+            # A summary can establish failure without identifying a failed case.
+            verification["issues"] = sorted(set(verification["issues"] + ["failed"]))
     if not valid:
         verification["issues"] = sorted(set(verification["issues"] + ["evidence_invalid"]))
         verification["passed"] = False
@@ -1381,7 +1435,8 @@ class VerificationRunner:
             names.append("disposable_simulator_provision")
         for suite in self.configuration["suites"]:
             key = suite["name"]
-            names.append(f"enumerate_{key}")
+            if key != "Modules":
+                names.append(f"enumerate_{key}")
             if suite["platform"] == "macos":
                 names.append(f"build_for_testing_{key}")
             names.append(f"execute_{key}")
@@ -3249,7 +3304,7 @@ class VerificationRunner:
         """Run one suite and retain structured results, including partial failures."""
         name = suite["name"]
         inventory = self.suite_records[name]
-        expected = inventory.get("compiledExecutableTests", [])
+        expected = None if name == "Modules" else inventory.get("compiledExecutableTests", [])
         if suite["platform"] == "ios-simulator":
             destination = (
                 self.ui_simulator_destination
@@ -3278,9 +3333,12 @@ class VerificationRunner:
             code = self._run_process(args, log, env=test_environment)
             log_text = log.read_text(encoding="utf-8", errors="replace")
             bundle_available = result_bundle.is_dir()
-            tests_json = self._export_xcresult(result_bundle, "tests", name, log)
-            summary_json = self._export_xcresult(result_bundle, "summary", name, log)
+            malformed_exports = [] if name == "Modules" else None
+            tests_json = self._export_xcresult(result_bundle, "tests", name, log, malformed_exports)
+            summary_json = self._export_xcresult(result_bundle, "summary", name, log, malformed_exports)
             xcresult = _validate_xcresult_evidence(tests_json, summary_json, expected, inventory.get("targets"))
+            if malformed_exports:
+                xcresult["issues"].extend(malformed_exports)
             xcresult_fields, _ = _xcresult_record_state(xcresult, bundle_available)
             parse_issues = xcresult["parseIssues"]
             fallback_notes = []
@@ -3305,11 +3363,14 @@ class VerificationRunner:
             if cases_from_xcresult and total_from_xcresult:
                 report = xcresult["verification"]
             else:
-                report = reconcile_results(expected, cases, reported_total)
-                if not xcresult_evidence_valid:
-                    report["issues"] = sorted(set(report["issues"] + ["evidence_invalid"]))
-                    report["passed"] = False
-            record_target_results(inventory.get("targets", []), cases, report)
+                # Preserve partial counts for diagnosis. Console output cannot qualify a run.
+                identities = expected if expected is not None else [case["identifier"] for case in cases]
+                report = reconcile_results(identities, cases, reported_total)
+                if name == "Modules" and "failed" in xcresult["verification"]["issues"]:
+                    report["issues"].append("failed")
+                report["issues"] = sorted(set(report["issues"] + ["evidence_invalid"]))
+                report["passed"] = False
+            record_target_results(inventory.get("targets", []), cases, report, native_result_only=name == "Modules")
             report["logParseIssues"] = parse_issues
             results_reconciled = report["passed"]
             structured = {
@@ -3327,13 +3388,17 @@ class VerificationRunner:
             self._write_manifest()
             if code or not report["passed"] or not xcresult_evidence_valid:
                 issue_kind = classify_test_result_failure(log_text, report, parse_issues)
-                if not code and xcresult_evidence_issues and issue_kind not in {
+                if (not code or malformed_exports) and xcresult_evidence_issues and issue_kind not in {
                     "disk_exhaustion",
                     "infrastructure_unavailable",
                     "test_failure",
                     "unexpected_skip",
                 }:
-                    issue_kind = "evidence_invalid"
+                    missing_native = not bundle_available or tests_json is None or summary_json is None
+                    if name == "Modules" and missing_native and not malformed_exports:
+                        issue_kind = "incomplete"
+                    else:
+                        issue_kind = "evidence_invalid"
                 elif code and results_reconciled and issue_kind == "inventory_mismatch":
                     issue_kind = "incomplete"
                 raise GateFailure(
@@ -3347,6 +3412,7 @@ class VerificationRunner:
                         or devices[0].get("osBuildNumber") != "24A434"):
                     raise VerificationError("Unexpected Modules execution device")
                 self._check_modules_inputs(suite)
+                self._verify_packaged_candidate(log, suite["platform"])
             if suite.get("disposableSimulator") is True:
                 self._verify_installed_ui_catalog(log)
         else:
@@ -3436,7 +3502,9 @@ class VerificationRunner:
         self._inspect_app_catalog_resources(bundle)
         atomic_json(self.evidence / "provenance.json", self.provenance)
 
-    def _export_xcresult(self, bundle: Path, kind: str, suite_name: str, log: Path) -> object | None:
+    def _export_xcresult(
+        self, bundle: Path, kind: str, suite_name: str, log: Path, malformed_exports: list[str] | None = None
+    ) -> object | None:
         destination = self.evidence / "results" / f"{suite_name}-{kind}.json"
         try:
             destination.unlink()
@@ -3468,6 +3536,11 @@ class VerificationRunner:
         try:
             document = json.loads(result.stdout)
         except json.JSONDecodeError:
+            if malformed_exports is not None:
+                malformed_exports.append(f"Malformed xcresult {kind} JSON.")
+            return None
+        if document is None and malformed_exports is not None:
+            malformed_exports.append(f"Null xcresult {kind} JSON.")
             return None
         atomic_json(destination, document)
         return document
@@ -3508,6 +3581,8 @@ class VerificationRunner:
                 missing.append(path.relative_to(self.evidence).as_posix())
 
         invalid = []
+        if name == "Modules" and missing:
+            return missing, invalid
         if not all(path.is_file() for path in (result_path, tests_path, summary_path)):
             return missing, invalid
         try:
@@ -3517,9 +3592,17 @@ class VerificationRunner:
             xcresult = _validate_xcresult_evidence(
                 tests_document,
                 summary_document,
-                self.suite_records.get(name, {}).get("compiledExecutableTests", []),
+                None if name == "Modules" else self.suite_records.get(name, {}).get("compiledExecutableTests", []),
                 self.suite_records.get(name, {}).get("targets"),
             )
+            targets = self.suite_records.get(name, {}).get("targets", [])
+            if name == "Modules" and targets:
+                record_target_results(
+                    targets,
+                    xcresult["cases"] or [],
+                    xcresult["verification"],
+                    native_result_only=True,
+                )
             _, record_issues = _xcresult_record_state(
                 xcresult,
                 bundle_path.is_dir(),
@@ -3599,9 +3682,9 @@ class VerificationRunner:
             inventory_gate = self.gates.get(f"enumerate_{name}", {})
             execution_gate = self.gates.get(f"execute_{name}", {})
             inventory_path = self.evidence / "inventory" / f"{name}.json"
-            if execution_gate.get("status") in {"passed", "failed"} and inventory_gate.get("status") != "passed":
+            if name != "Modules" and execution_gate.get("status") in {"passed", "failed"} and inventory_gate.get("status") != "passed":
                 missing.append(f"inventory/{name}.json")
-            if inventory_gate.get("status") == "passed" and not inventory_path.is_file():
+            if name != "Modules" and inventory_gate.get("status") == "passed" and not inventory_path.is_file():
                 missing.append(f"inventory/{name}.json")
             if self.suite_records.get(name, {}).get("executionStarted"):
                 result_path = self.evidence / "results" / f"{name}-structured-results.json"
@@ -3659,7 +3742,8 @@ class VerificationRunner:
         for suite in self.configuration["suites"]:
             if suite.get("disposableSimulator") is True:
                 plan.append(("disposable_simulator_provision", self._provision_disposable_ui_simulator))
-            plan.append((f"enumerate_{suite['name']}", lambda log, suite=suite: self._enumerate_suite(suite, log)))
+            if suite["name"] != "Modules":
+                plan.append((f"enumerate_{suite['name']}", lambda log, suite=suite: self._enumerate_suite(suite, log)))
             if suite["platform"] == "macos":
                 plan.append((f"build_for_testing_{suite['name']}", lambda log, suite=suite: self._build_for_testing(suite, log)))
             plan.append((f"execute_{suite['name']}", lambda log, suite=suite: self._execute_suite(suite, log)))

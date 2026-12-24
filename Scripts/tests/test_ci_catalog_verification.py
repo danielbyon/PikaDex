@@ -112,7 +112,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
 
     def _toolchain_values(self):
         return {
-            "xcode": "Xcode 27.2",
+            "xcode": "Xcode 27.3",
             "swift": "Swift 6.2",
             "pythonVersion": "3.14.0",
             "macOS": "27.0",
@@ -638,7 +638,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             encoding="utf-8"
         )
         marker_step = workflow.index("- name: Establish release verifier ownership marker")
-        xcode_step = workflow.index("- name: Verify Xcode 27.2")
+        xcode_step = workflow.index("- name: Verify Xcode 27.3")
         python_step = workflow.index("- name: Run release verifier Python tests")
 
         self.assertLess(marker_step, xcode_step)
@@ -1776,7 +1776,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertEqual(
             self.runner._toolchain_fingerprint_fields(),
             {
-                "xcode": "Xcode 27.2",
+                "xcode": "Xcode 27.3",
                 "swift": "Swift 6.2",
                 "pythonVersion": "3.14.0",
                 "macOSVersion": "27.0",
@@ -2024,8 +2024,88 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertEqual(self.runner.gates["stage_handoff_validation"]["status"], "passed")
         self.assertEqual(self.runner.gates["disposable_simulator_provision"]["status"], "passed")
         for suite in self.runner.configuration["suites"]:
-            self.assertEqual(self.runner.gates[f"enumerate_{suite['name']}"]["status"], "passed")
+            if suite["name"] == "Modules":
+                self.assertNotIn("enumerate_Modules", self.runner.gates)
+            else:
+                self.assertEqual(self.runner.gates[f"enumerate_{suite['name']}"]["status"], "passed")
             self.assertEqual(self.runner.gates[f"execute_{suite['name']}"]["status"], "passed")
+
+    def test_app_notices_fit_one_step_and_report_the_first_failed_gate(self):
+        names = ["stage_handoff_validation", "pokedex_build"] + [name for name, _ in self.runner._suite_plan()]
+        for failure in [None, *names]:
+            with (
+                self.subTest(failure=failure),
+                patch.dict(os.environ, GITHUB_ACTIONS="true"),
+                patch.object(self.runner, "_load_stage_state"),
+                patch.object(self.runner, "_save_stage_state"),
+                patch.object(self.runner, "_gate", side_effect=lambda name, action: name != failure) as gate,
+                patch.object(ci_verification, "print", create=True) as output,
+            ):
+                self.runner.run_stage("app")
+                visited = names if failure is None else names[:names.index(failure) + 1]
+                self.assertEqual([call.args[0] for call in gate.call_args_list], visited)
+                expected = []
+                for name in visited:
+                    if name in ci_verification.APP_PROGRESS_GATES:
+                        expected.append(f"::notice::gate={name} status=started")
+                        if name != failure:
+                            expected.append(f"::notice::gate={name} status=passed")
+                if failure:
+                    expected.append(f"::notice::gate={failure} status=failed")
+                else:
+                    self.assertEqual(len(expected), 10)
+                self.assertLessEqual(len(expected), 10)
+                self.assertEqual([call.args[0] for call in output.call_args_list], expected)
+                self.assertTrue(all(call.kwargs == {"flush": True} for call in output.call_args_list))
+
+    def test_app_notices_ignore_untrusted_gate_names_and_stay_off_locally(self):
+        unsafe = "execute_Modules%0A\r\n::error::private"
+        for hosted in ("true", "false"):
+            with (
+                self.subTest(hosted=hosted),
+                patch.dict(os.environ, GITHUB_ACTIONS=hosted),
+                patch.object(self.runner, "_load_stage_state"),
+                patch.object(self.runner, "_save_stage_state"),
+                patch.object(self.runner, "_suite_plan", return_value=[(unsafe, None)]),
+                patch.object(self.runner, "_gate", side_effect=[True, True, False]),
+                patch.object(ci_verification, "print", create=True) as output,
+            ):
+                self.runner.run_stage("app")
+                self.assertEqual([call.args[0] for call in output.call_args_list], [
+                    "::notice::gate=pokedex_build status=started",
+                    "::notice::gate=pokedex_build status=passed",
+                ] if hosted == "true" else [])
+
+    def test_notice_write_failure_preserves_app_failure_and_evidence(self):
+        self._initialize_with_stage_state()
+        failure = release_verification.GateFailure("private diagnostic", 65, "test_failure")
+        with (
+            patch.dict(os.environ, GITHUB_ACTIONS="true"),
+            patch.object(self.runner, "_validate_stage_handoff", return_value=None),
+            patch.object(self.runner, "_app_build", side_effect=failure),
+            patch.object(ci_verification, "print", create=True, side_effect=BrokenPipeError) as output,
+        ):
+            self.assertEqual(self.runner.run_stage("app"), 65)
+        self.assertEqual([call.args[0] for call in output.call_args_list], [
+            "::notice::gate=pokedex_build status=started",
+            "::notice::gate=pokedex_build status=failed",
+        ])
+        self.assertEqual(self.runner.first_failure["gate"], "pokedex_build")
+        self.assertEqual(self.runner.first_failure["failureKind"], "test_failure")
+        self.assertEqual((self.runner.evidence / "logs/pokedex_build.exit").read_text().strip(), "65")
+        self.assertEqual(self.runner.gates["execute_Modules"]["status"], "not_run")
+
+    def test_modules_plan_has_execution_without_enumeration_and_other_suites_keep_both(self):
+        plan_names = [name for name, _ in self.runner._suite_plan()]
+        gate_names = self.runner._planned_gate_names()
+        self.assertEqual(plan_names.count("execute_Modules"), 1)
+        self.assertNotIn("enumerate_Modules", plan_names)
+        self.assertIn("execute_Modules", gate_names)
+        self.assertNotIn("enumerate_Modules", gate_names)
+        for suite in self.runner.configuration["suites"]:
+            if suite["name"] != "Modules":
+                self.assertIn(f"enumerate_{suite['name']}", plan_names)
+                self.assertIn(f"execute_{suite['name']}", plan_names)
 
     def test_modules_commands_keep_existing_actions_and_macro_scope(self):
         for runner_type, expected in ((release_verification.VerificationRunner, 0),

@@ -34,7 +34,23 @@ struct DualTypeChecker: View {
                 reportContinuity()
                 continuity?.onDualTypeActionsReady?(DualTypeContinuityActions(
                     setFirstType: { session.firstType.wrappedValue = $0 },
-                    setSecondType: { session.secondType.wrappedValue = $0 }
+                    setSecondType: { session.secondType.wrappedValue = $0 },
+                    readSnapshot: { [weak mountedSession = session] in
+                        guard let store = mountedSession?.store else { return nil }
+                        return DualTypeReadSnapshot(
+                            storeID: ObjectIdentifier(store),
+                            game: store.selection.game,
+                            firstType: store.selection.primary,
+                            secondType: store.selection.secondary,
+                            readGeneration: store.generation,
+                            loading: store.loading,
+                            failed: store.failed,
+                            loadedGame: store.loaded?.game,
+                            loadedSelectionMatches: store.loaded == store.selection,
+                            rowCount: store.rows.count,
+                            canNavigate: store.canNavigate
+                        )
+                    }
                 ))
             }
             #endif
@@ -93,5 +109,20 @@ struct DualTypeContinuitySnapshot {
 struct DualTypeContinuityActions {
     let setFirstType: (PokemonType) -> Void
     let setSecondType: (PokemonType) -> Void
+    let readSnapshot: @MainActor () -> DualTypeReadSnapshot?
+}
+
+struct DualTypeReadSnapshot {
+    let storeID: ObjectIdentifier
+    let game: Game
+    let firstType: PokemonType
+    let secondType: PokemonType
+    let readGeneration: Int
+    let loading: Bool
+    let failed: Bool
+    let loadedGame: Game?
+    let loadedSelectionMatches: Bool
+    let rowCount: Int
+    let canNavigate: Bool
 }
 #endif

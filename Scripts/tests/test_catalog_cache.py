@@ -34,7 +34,7 @@ class CatalogCacheImportModeTests(unittest.TestCase):
 
 
 TOOLCHAIN = {
-    "xcode": "Xcode 27.2\nBuild version 27B52",
+    "xcode": "Xcode 27.3\nBuild version 27C47",
     "swift": "Apple Swift version 6.2",
     "pythonVersion": "3.14.0",
     "macOSVersion": "27.0",
