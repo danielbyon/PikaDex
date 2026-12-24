@@ -1449,7 +1449,7 @@ class PhaseEventTests(unittest.TestCase):
             live_output = FlushTrackingStream()
 
             def launch(arguments, **kwargs):
-                marker = "phase-start phase=subprocess context=execute_Modules"
+                marker = "phase-start phase=suite_execution context=execute_Modules"
                 self.assertEqual(arguments, command)
                 self.assertIn(marker, log.read_text(encoding="utf-8"))
                 self.assertIn(marker, live_output.flushed_contents)
@@ -1465,7 +1465,7 @@ class PhaseEventTests(unittest.TestCase):
 
             spawn.assert_called_once()
             self.assertEqual(spawn.call_args.args[0], command)
-            self.assertIn("phase-end phase=subprocess context=execute_Modules outcome=passed", log.read_text())
+            self.assertIn("phase-end phase=suite_execution context=execute_Modules outcome=passed", log.read_text())
             self.assertIn("elapsed_ns=", live_output.flushed_contents)
 
     def test_process_nonzero_exit_records_failure_duration(self):
@@ -1483,9 +1483,32 @@ class PhaseEventTests(unittest.TestCase):
                 self.assertEqual(runner._run_process(["xcodebuild"], log), 7)
 
             text = log.read_text(encoding="utf-8")
-        self.assertIn("phase-end phase=subprocess context=execute_Modules outcome=failed", text)
+        self.assertIn("phase-end phase=suite_execution context=execute_Modules outcome=failed", text)
         self.assertIn("exit_code=7", text)
         self.assertIn("elapsed_ns=", text)
+
+    def test_process_phase_uses_bounded_workflow_purpose(self):
+        runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
+        cases = (
+            ("build_for_testing_DatabasePipelineTests", "suite_build"),
+            ("enumerate_Modules", "suite_enumeration"),
+            ("discover_Modules", "suite_discovery"),
+            ("execute_Modules", "suite_execution"),
+        )
+
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
+            for log_name, phase in cases:
+                with self.subTest(log_name=log_name):
+                    process = Mock()
+                    process.stdout = io.StringIO()
+                    process.wait.return_value = 0
+                    log = Path(directory) / f"{log_name}.log"
+                    with patch.object(verification.subprocess, "Popen", return_value=process):
+                        self.assertEqual(runner._run_process(["xcodebuild"], log), 0)
+                    self.assertIn(
+                        f"phase-start phase={phase} context={log_name}",
+                        log.read_text(encoding="utf-8"),
+                    )
 
     def test_process_launch_failure_records_terminal_outcome(self):
         runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
@@ -1503,7 +1526,7 @@ class PhaseEventTests(unittest.TestCase):
                 self.assertEqual(runner._run_process(["xcodebuild"], log), 127)
 
             text = log.read_text(encoding="utf-8")
-        self.assertIn("phase-end phase=subprocess context=execute_Modules outcome=launch_error", text)
+        self.assertIn("phase-end phase=suite_execution context=execute_Modules outcome=launch_error", text)
         self.assertIn("exit_code=127", text)
         self.assertIn("elapsed_ns=", text)
 
@@ -1522,8 +1545,160 @@ class PhaseEventTests(unittest.TestCase):
                 runner._run_process(["xcodebuild"], log)
 
             text = log.read_text(encoding="utf-8")
-        self.assertIn("phase-start phase=subprocess", text)
-        self.assertNotIn("phase-end phase=subprocess", text)
+        self.assertIn("phase-start phase=suite_execution", text)
+        self.assertNotIn("phase-end phase=suite_execution", text)
+
+    def test_timing_output_failures_do_not_change_process_success_or_failure(self):
+        class FailedOutput:
+            def write(self, _value):
+                raise OSError("timing output unavailable")
+
+            def flush(self):
+                raise OSError("timing output unavailable")
+
+        class FailedPhaseLog:
+            def __init__(self, failure):
+                self.failure = failure
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def write(self, _value):
+                if self.failure == "write":
+                    raise OSError("timing log write unavailable")
+
+            def flush(self):
+                if self.failure == "flush":
+                    raise OSError("timing log flush unavailable")
+
+        runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
+        command = ["xcodebuild", "-scheme", "Modules", "test"]
+
+        with tempfile.TemporaryDirectory() as directory:
+            for exit_code in (0, 7):
+                for failure in ("open", "write", "flush"):
+                    with self.subTest(exit_code=exit_code, failure=failure):
+                        log = Path(directory) / f"execute_Modules_{exit_code}_{failure}.log"
+                        process = Mock()
+                        process.stdout = io.StringIO()
+                        process.wait.return_value = exit_code
+                        original_open = Path.open
+
+                        def fail_phase_log(path, mode="r", *args, **kwargs):
+                            if path == log and mode == "a":
+                                if failure == "open":
+                                    raise OSError("timing log open unavailable")
+                                return FailedPhaseLog(failure)
+                            return original_open(path, mode, *args, **kwargs)
+
+                        with (
+                            redirect_stdout(FailedOutput()),
+                            redirect_stderr(FailedOutput()),
+                            patch.object(Path, "open", autospec=True, side_effect=fail_phase_log),
+                            patch.object(verification.subprocess, "Popen", return_value=process) as spawn,
+                        ):
+                            self.assertEqual(runner._run_process(command, log), exit_code)
+
+                        spawn.assert_called_once()
+                        self.assertIn("$ xcodebuild -scheme Modules test", log.read_text(encoding="utf-8"))
+
+    def test_cleanup_command_runs_when_phase_log_and_console_writes_fail(self):
+        class FailedOutput:
+            def write(self, _value):
+                raise OSError("timing output unavailable")
+
+            def flush(self):
+                raise OSError("timing output unavailable")
+
+        runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
+
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory) / "evidence"
+            logs = evidence / "logs"
+            logs.mkdir(parents=True)
+            log = logs / "disposable_simulator_cleanup.log"
+            log.touch()
+            runner.evidence = evidence
+            runner.gates = {"disposable_simulator_cleanup": {"status": "running"}}
+            original_open = Path.open
+
+            def fail_phase_log(path, mode="r", *args, **kwargs):
+                if path == log and mode == "a":
+                    raise OSError("timing log unavailable")
+                return original_open(path, mode, *args, **kwargs)
+
+            result = verification.subprocess.CompletedProcess(
+                ["/usr/bin/xcrun", "simctl", "delete", "device"], 0, "", ""
+            )
+            with (
+                redirect_stdout(FailedOutput()),
+                redirect_stderr(FailedOutput()),
+                patch.object(Path, "open", autospec=True, side_effect=fail_phase_log),
+                patch.object(verification.subprocess, "run", return_value=result) as run,
+            ):
+                observed = runner._run_recorded_simctl(
+                    log, ["/usr/bin/xcrun", "simctl", "delete", "device"]
+                )
+
+            self.assertIs(observed, result)
+            run.assert_called_once_with(
+                ["/usr/bin/xcrun", "simctl", "delete", "device"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+    def test_simulator_resolver_appends_inventory_without_erasing_prior_log(self):
+        runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
+        inventory = {
+            "devices": {
+                "com.apple.CoreSimulator.SimRuntime.iOS-27-0": [
+                    {
+                        "name": "iPhone 17",
+                        "udid": "A2CFE618-12AB-4937-B260-5CE009AC93E3",
+                        "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17",
+                        "isAvailable": True,
+                    }
+                ]
+            }
+        }
+
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory) / "evidence"
+            logs = evidence / "logs"
+            logs.mkdir(parents=True)
+            log = logs / "preflight.log"
+            log.write_text("prior gate event\n", encoding="utf-8")
+            runner.evidence = evidence
+            runner.gates = {"preflight": {"status": "running"}}
+            runner.simulator_destination_text = "platform=iOS Simulator,name=iPhone 17,OS=27.0"
+
+            result = verification.subprocess.CompletedProcess(
+                ["/usr/bin/xcrun", "simctl", "list"],
+                0,
+                json.dumps(inventory),
+                "inventory stderr\n",
+            )
+            with redirect_stdout(io.StringIO()), patch.object(
+                verification.subprocess, "run", return_value=result
+            ) as run:
+                runner._resolve_simulator(log)
+
+            text = log.read_text(encoding="utf-8")
+
+        run.assert_called_once()
+        self.assertEqual(
+            runner.simulator_destination,
+            "platform=iOS Simulator,id=A2CFE618-12AB-4937-B260-5CE009AC93E3",
+        )
+        self.assertTrue(text.startswith("prior gate event\n"))
+        self.assertIn("phase-start phase=simulator_command context=preflight", text)
+        self.assertIn("phase-end phase=simulator_command context=preflight outcome=passed", text)
+        self.assertIn(json.dumps(inventory), text)
+        self.assertIn("inventory stderr", text)
 
     def test_gate_cancellation_keeps_started_phase_open(self):
         runner = verification.VerificationRunner.__new__(verification.VerificationRunner)

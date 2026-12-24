@@ -1610,9 +1610,12 @@ class VerificationRunner:
             f"utc={utc_now()} monotonic_ns={started_monotonic_ns}"
         )
         if log is not None:
-            with log.open("a", encoding="utf-8") as output:
-                output.write(event + "\n")
-                output.flush()
+            try:
+                with log.open("a", encoding="utf-8") as output:
+                    output.write(event + "\n")
+                    output.flush()
+            except OSError:
+                pass
         try:
             print(event, flush=True)
         except OSError:
@@ -1648,11 +1651,14 @@ class VerificationRunner:
                     output.write(event + "\n")
                     output.flush()
             except OSError as error:
-                print(
-                    f"Phase completion log write failed ({type(error).__name__})",
-                    file=sys.stderr,
-                    flush=True,
-                )
+                try:
+                    print(
+                        f"Phase completion log write failed ({type(error).__name__})",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                except OSError:
+                    pass
         return elapsed_ns
 
     def _observe_phase(self, log: Path | None, phase: str, context: str, action):
@@ -1669,7 +1675,16 @@ class VerificationRunner:
     def _run_process(self, args: list[str], log_path: Path, env: dict | None = None) -> int:
         log_path.parent.mkdir(parents=True, exist_ok=True)
         phase_context = log_path.stem
-        started_monotonic_ns = self._phase_start(log_path, "subprocess", phase_context)
+        phase = "subprocess"
+        if phase_context.startswith("build_for_testing_"):
+            phase = "suite_build"
+        elif phase_context.startswith("enumerate_"):
+            phase = "suite_enumeration"
+        elif phase_context.startswith("discover_"):
+            phase = "suite_discovery"
+        elif phase_context.startswith("execute_"):
+            phase = "suite_execution"
+        started_monotonic_ns = self._phase_start(log_path, phase, phase_context)
         with log_path.open("ab") as log:
             log.write(("$ " + " ".join(args) + "\n").encode("utf-8", errors="replace"))
             log.flush()
@@ -1687,7 +1702,7 @@ class VerificationRunner:
             except OSError as error:
                 log.write(f"process launch failed: {error}\n".encode())
                 self._phase_finish(
-                    log_path, "subprocess", phase_context, started_monotonic_ns,
+                    log_path, phase, phase_context, started_monotonic_ns,
                     "launch_error", 127,
                 )
                 return 127
@@ -1716,12 +1731,12 @@ class VerificationRunner:
                         pass
                     process.wait()
                 self._phase_finish(
-                    log_path, "subprocess", phase_context, started_monotonic_ns, "log_io_error"
+                    log_path, phase, phase_context, started_monotonic_ns, "log_io_error"
                 )
                 raise
             exit_code = process.wait()
         self._phase_finish(
-            log_path, "subprocess", phase_context, started_monotonic_ns,
+            log_path, phase, phase_context, started_monotonic_ns,
             "passed" if exit_code == 0 else "failed", exit_code,
         )
         return exit_code
@@ -1915,7 +1930,9 @@ class VerificationRunner:
         result = self._run_recorded_simctl(
             log, ["/usr/bin/xcrun", "simctl", "list", "devices", "available", "--json"]
         )
-        log.write_text(result.stdout + result.stderr, encoding="utf-8")
+        with log.open("a", encoding="utf-8") as output:
+            output.write(result.stdout)
+            output.write(result.stderr)
         if result.returncode:
             raise VerificationError(f"Unable to list available iOS simulators: {result.stderr.strip()}")
         try:

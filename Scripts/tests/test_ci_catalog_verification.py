@@ -102,69 +102,92 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertTrue(runner_path.is_file())
         self.assertIn("PYTHON_REGRESSION_TEST_MODULES", runner_path.read_text(encoding="utf-8"))
 
-    def test_phase_markers_surround_existing_workflow_actions(self):
+    def test_workflow_phase_starts_are_non_gating_and_actions_own_completion(self):
         workflow = (
             Path(release_verification.__file__).parents[1]
             / ".github/workflows/ci.yml"
         ).read_text(encoding="utf-8")
 
-        restore_start = workflow.index("id: catalog_cache_restore_start")
-        restore = workflow.index("id: catalog_cache_restore\n", restore_start)
-        restore_end = workflow.index("id: catalog_cache_restore_timing", restore)
-        catalog = workflow.index("id: catalog_stage", restore_end)
-        save_start = workflow.index("id: catalog_cache_save_start", catalog)
-        save = workflow.index("id: catalog_cache_save\n", save_start)
-        save_end = workflow.index("id: catalog_cache_save_timing", save)
-        python_start = workflow.index("id: python_regression_start")
-        python = workflow.index("id: python_tests\n", python_start)
-        python_end = workflow.index("id: python_tests_timing", python)
-        catalog_upload_start = workflow.index("id: catalog_evidence_upload_start")
-        catalog_upload = workflow.index("id: catalog_evidence_upload\n", catalog_upload_start)
-        catalog_upload_end = workflow.index("id: catalog_evidence_upload_timing", catalog_upload)
-        verification_upload_start = workflow.index("id: verification_evidence_upload_start")
-        verification_upload = workflow.index("id: verification_evidence_upload\n", verification_upload_start)
-        verification_upload_end = workflow.index("id: verification_evidence_upload_timing", verification_upload)
-        diagnostics_start = workflow.index("phase-start phase=hosted_simulator_diagnostics")
-        diagnostics_work = workflow.index("umask 077", diagnostics_start)
-        diagnostics_snapshot = workflow.index("capture_simulator_failure snapshot", diagnostics_work)
-        diagnostics_finish = workflow.index('finish_diagnostics_phase "$diagnostics_exit_code"', diagnostics_snapshot)
-        collection_start = workflow.index("phase-start phase=simulator_failure_log_collection")
-        collection_work = workflow.index("capture_simulator_failure collect", collection_start)
-        collection_end = workflow.index("phase-end phase=simulator_failure_log_collection", collection_work)
+        def step(name):
+            start = workflow.index(f"      - name: {name}\n")
+            end = workflow.find("\n      - name:", start + 1)
+            return workflow[start:] if end < 0 else workflow[start:end]
 
-        self.assertLess(python_start, python)
-        self.assertLess(python, python_end)
-        self.assertLess(restore_start, restore)
-        self.assertLess(restore, restore_end)
-        self.assertLess(catalog, save_start)
-        self.assertLess(save_start, save)
-        self.assertLess(save, save_end)
-        self.assertLess(catalog_upload_start, catalog_upload)
-        self.assertLess(catalog_upload, catalog_upload_end)
-        self.assertLess(verification_upload_start, verification_upload)
-        self.assertLess(verification_upload, verification_upload_end)
-        self.assertLess(diagnostics_start, diagnostics_work)
-        self.assertLess(diagnostics_work, diagnostics_snapshot)
-        self.assertLess(diagnostics_snapshot, diagnostics_finish)
-        self.assertLess(collection_start, collection_work)
-        self.assertLess(collection_work, collection_end)
-        for marker in (
-            "phase-start phase=python_regression_tests",
-            "phase-end phase=python_regression_tests",
-            "phase-start phase=catalog_cache_restore",
-            "phase-end phase=catalog_cache_restore",
-            "phase-start phase=catalog_cache_save",
-            "phase-end phase=catalog_cache_save",
-            "phase-start phase=artifact_upload context=catalog_stage_evidence",
-            "phase-end phase=artifact_upload context=catalog_stage_evidence",
-            "phase-start phase=artifact_upload context=verification_evidence",
-            "phase-end phase=artifact_upload context=verification_evidence",
-            "phase-start phase=hosted_simulator_diagnostics",
-            "phase-end phase=hosted_simulator_diagnostics",
-            "phase-start phase=simulator_failure_log_collection",
-            "phase-end phase=simulator_failure_log_collection",
-        ):
-            self.assertIn(marker, workflow)
+        def condition(block):
+            lines = block.splitlines()
+            for index, line in enumerate(lines):
+                if not line.startswith("        if:"):
+                    continue
+                value = line.split(":", 1)[1].strip()
+                if value != ">-":
+                    return value
+                continuation = []
+                for following in lines[index + 1:]:
+                    if following.strip() and not following.startswith("          "):
+                        break
+                    if following.strip():
+                        continuation.append(following.strip())
+                return " ".join(continuation)
+            return None
+
+        marker_actions = (
+            ("Mark Python regression tests start", "Run release verifier Python tests", "phase=python_regression_tests"),
+            ("Mark catalog cache restore start", "Restore catalog cache", "phase=catalog_cache_restore"),
+            ("Mark catalog cache save start", "Save verified catalog cache", "phase=catalog_cache_save"),
+            ("Mark catalog-stage evidence upload start", "Upload catalog-stage qualification evidence", "phase=artifact_upload context=catalog_stage_evidence"),
+            ("Mark verification evidence upload start", "Upload verification evidence", "phase=artifact_upload context=verification_evidence"),
+        )
+        for marker_name, action_name, phase in marker_actions:
+            with self.subTest(marker=marker_name):
+                marker = step(marker_name)
+                action = step(action_name)
+                self.assertLess(workflow.index(marker_name), workflow.index(action_name))
+                self.assertIn("continue-on-error: true", marker)
+                self.assertIn("phase-start " + phase, marker)
+                self.assertEqual(condition(marker), condition(action))
+                self.assertNotIn("GITHUB_OUTPUT", marker)
+
+        diagnostics = step("Capture hosted simulator diagnostics")
+        script_start = diagnostics.index("        run: |\n") + len("        run: |\n")
+        script = "\n".join(
+            line[10:] for line in diagnostics[script_start:].splitlines()
+            if line.startswith("          ")
+        )
+        script_lines = [line for line in script.splitlines() if line.strip()]
+        self.assertEqual(script_lines[0], "set +e")
+        self.assertLess(script.index("phase-start phase=hosted_simulator_diagnostics"), script.index("umask 077"))
+        self.assertLess(script.index("umask 077"), script.index("capture_simulator_failure snapshot"))
+
+        collect = step("Collect simulator failure logs")
+        collect_script_start = collect.index("        run: |\n") + len("        run: |\n")
+        collect_lines = [
+            line[10:] for line in collect[collect_script_start:].splitlines()
+            if line.startswith("          ")
+        ]
+        self.assertEqual(next(line for line in collect_lines if line.strip()), "set +e")
+        self.assertLess(
+            collect.index("phase-start phase=simulator_failure_log_collection"),
+            collect.index("capture_simulator_failure collect"),
+        )
+        self.assertNotIn("phase-end phase=", workflow)
+        self.assertIn("PIKADEX_PYTHON_TEST_STEP_OUTCOME: ${{ steps.python_tests.outcome }}", workflow)
+        self.assertIn("PIKADEX_CACHE_SAVE_OUTCOME: ${{ steps.catalog_cache_save.outcome }}", workflow)
+
+        with tempfile.TemporaryDirectory() as directory:
+            sentinel = Path(directory) / "diagnostics-continued"
+            marker_prefix = script[:script.index("umask 077")]
+            marker_lines = marker_prefix.splitlines()
+            executable_prefix = "\n".join(
+                [marker_lines[0], "exec 1>&-", *marker_lines[1:], f': > "{sentinel}"']
+            )
+            completed = release_verification.subprocess.run(
+                ["/bin/bash", "-c", executable_prefix],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertTrue(sentinel.is_file())
 
     def _mark_catalog_prerequisites_passed(self):
         for name in ci_verification.CATALOG_PREREQUISITE_GATES:
