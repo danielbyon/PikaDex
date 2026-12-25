@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -37,6 +38,13 @@ class EnumerationResultSelectionTests(unittest.TestCase):
         self.test_logs.mkdir(parents=True)
         self.logs.mkdir(parents=True)
         self.diagnostics.mkdir(parents=True)
+
+    def write_modules_mode(self, mode: str) -> None:
+        inventory = self.build_root / "evidence" / "inventory" / "Modules.json"
+        inventory.parent.mkdir(parents=True, exist_ok=True)
+        inventory.write_text(
+            json.dumps({"executionPlan": {"mode": mode}}), encoding="utf-8"
+        )
 
     def make_bundle(self, name: str, payload: bytes) -> Path:
         bundle = self.test_logs / name
@@ -130,6 +138,25 @@ class EnumerationResultSelectionTests(unittest.TestCase):
             )
 
         self.assertIn("reason=enumerate_Modules_gate_not_reached", outcome)
+
+    def test_legacy_only_observer_skips_bound_modules_result_path(self) -> None:
+        self.write_modules_mode("build_once")
+
+        outcome = CAPTURE.observe_enumeration_result(
+            self.build_root,
+            os.getpid(),
+            timeout_seconds=1,
+            legacy_fallback_only=True,
+        )
+        published = CAPTURE._publish_staged_capture(
+            self.build_root, legacy_fallback_only=True
+        )
+
+        self.assertIn("not_applicable", outcome)
+        self.assertIn("not_applicable", published)
+        self.assertFalse(
+            (self.build_root / "diagnostic-staging" / "enumeration-capture").exists()
+        )
 
     def test_empty_or_partial_marker_reads_retry_until_terminal_status(self) -> None:
         marker = self.logs / "enumerate_Modules.exit"
@@ -335,6 +362,28 @@ class EnumerationResultSelectionTests(unittest.TestCase):
         self.assertFalse(bundle_path.exists())
         self.assertEqual(staged.read_bytes(), b"transient-modules-result")
 
+    def test_legacy_only_observer_stages_fallback_enumeration(self) -> None:
+        self.write_modules_mode("legacy_fallback")
+        bundle = self.make_bundle("Test-Modules-fallback.xcresult", b"fallback-result")
+        self.report_result(bundle)
+
+        outcome = CAPTURE.observe_enumeration_result(
+            self.build_root,
+            os.getpid(),
+            timeout_seconds=1,
+            legacy_fallback_only=True,
+        )
+
+        staged = (
+            self.build_root
+            / "diagnostic-staging"
+            / "enumeration-capture"
+            / "enumerate_Modules.xcresult"
+            / "payload.bin"
+        )
+        self.assertTrue(outcome.startswith("enumeration_xcresult_capture=staged"), outcome)
+        self.assertEqual(staged.read_bytes(), b"fallback-result")
+
     def test_reported_symlink_is_rejected_without_reading_outside_bundle(self) -> None:
         outside = self.root / "outside.xcresult"
         outside.mkdir()
@@ -500,7 +549,7 @@ class EnumerationResultSelectionTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, canonical_status, result.stderr)
                 if observer_status:
-                    self.assertIn("Enumeration result observer failed", result.stdout)
+                    self.assertIn("Legacy enumeration observer failed", result.stdout)
 
 
 if __name__ == "__main__":

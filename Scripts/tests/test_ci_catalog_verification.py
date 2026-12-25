@@ -576,6 +576,52 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertEqual(next_stage.gates["catalog_verify"]["failureKind"], "runner_interrupted")
         self.assertEqual(next_stage.first_failure["gate"], "catalog_verify")
 
+    def test_interrupted_modules_execution_finalizes_observed_absence_without_receipt(self):
+        self._initialize_with_stage_state()
+        suite = next(item for item in self.runner.configuration["suites"] if item["name"] == "Modules")
+        execution_plan = {
+            "mode": "legacy_fallback",
+            "reason": "synthetic binding unavailable",
+            "destination": "platform=iOS Simulator,id=simulator-id",
+            "locale": "en",
+            "region": "US",
+            "runnerTimezone": "UTC",
+        }
+        self.runner.gates["build_for_testing_Modules"] = {"status": "passed", "exitCode": 0}
+        self.runner.gates["execute_Modules"] = {
+            "status": "running",
+            "startedAt": "2026-12-24T20:00:00+00:00",
+        }
+        self.runner.suite_records["Modules"] = {
+            "executionStarted": True,
+            "executionPlan": execution_plan,
+            "sourceReconciliation": {"passed": True},
+        }
+        inventory = self.runner.evidence / "inventory" / "Modules.json"
+        inventory.parent.mkdir(parents=True, exist_ok=True)
+        inventory.write_text(json.dumps({"executionPlan": execution_plan}), encoding="utf-8")
+        (self.runner.evidence / "toolchain.json").write_text("{}", encoding="utf-8")
+        self.runner._write_manifest()
+        self.runner._save_stage_state()
+
+        resumed = ci_verification.CICatalogVerificationRunner()
+        resumed._load_stage_state()
+        self.assertEqual(resumed.gates["execute_Modules"]["failureKind"], "runner_interrupted")
+        self.assertEqual(resumed.first_failure["gate"], "execute_Modules")
+        resumed._evidence_completeness(resumed.evidence / "logs" / "interrupted-finalize.log")
+
+        report = json.loads((resumed.evidence / "evidence-completeness.json").read_text())
+        modules_evidence = next(item for item in report["partialResultEvidence"] if item["suite"] == "Modules")
+        self.assertEqual(modules_evidence["state"], "unavailable")
+        self.assertEqual(modules_evidence["gateFailureKind"], "runner_interrupted")
+        self.assertFalse(modules_evidence["receiptPresent"])
+        self.assertFalse(
+            any(
+                "failed execution retention receipt" in item
+                for item in report["invalidRequiredEvidence"]
+            )
+        )
+
     def test_load_stage_state_rejects_another_workflow_attempt_and_symlinked_state(self):
         self._initialize_with_stage_state()
         manifest_path = self.runner.evidence / "manifest.json"
@@ -2155,6 +2201,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             patch.object(self.runner, "_validate_stage_handoff", return_value=None),
             patch.object(self.runner, "_app_build", return_value=None),
             patch.object(self.runner, "_provision_disposable_ui_simulator", return_value=None),
+            patch.object(self.runner, "_prepare_modules_execution", return_value=None),
             patch.object(self.runner, "_enumerate_suite", return_value=None),
             patch.object(self.runner, "_build_for_testing", return_value=None),
             patch.object(self.runner, "_execute_suite", return_value=None),
@@ -2164,7 +2211,12 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertEqual(self.runner.gates["stage_handoff_validation"]["status"], "passed")
         self.assertEqual(self.runner.gates["disposable_simulator_provision"]["status"], "passed")
         for suite in self.runner.configuration["suites"]:
-            self.assertEqual(self.runner.gates[f"enumerate_{suite['name']}"]["status"], "passed")
+            inventory_gate = (
+                "build_for_testing_Modules"
+                if suite["name"] == "Modules"
+                else f"enumerate_{suite['name']}"
+            )
+            self.assertEqual(self.runner.gates[inventory_gate]["status"], "passed")
             self.assertEqual(self.runner.gates[f"execute_{suite['name']}"]["status"], "passed")
 
     def test_modules_commands_keep_existing_actions_and_macro_scope(self):
@@ -2175,7 +2227,9 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             suite = runner._modules_suite()
             destination = "platform=iOS Simulator,id=base"
             runner.simulator_destination = destination
-            runner.suite_records["Modules"] = {}
+            runner.suite_records["Modules"] = {
+                "executionPlan": {"mode": "legacy_fallback"}
+            }
             runner.evidence.mkdir(exist_ok=True, parents=True)
             with (
                 patch.object(runner, "_check_modules_inputs"),

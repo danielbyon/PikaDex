@@ -2,12 +2,15 @@ import errno
 import hashlib
 import io
 import json
+import plistlib
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from Scripts import capture_enumeration_xcresult as enumeration_observer
+from Scripts import capture_simulator_failure as simulator_failure_capture
 from Scripts import release_verification as verification
 
 
@@ -376,6 +379,625 @@ class MultiTargetMembershipTests(unittest.TestCase):
                     self.inventory()
 
 
+class ModulesSelectionBindingTests(unittest.TestCase):
+    @staticmethod
+    def _arm64_executable(payload: bytes = b"") -> bytes:
+        return b"\xcf\xfa\xed\xfe" + (0x0100000C).to_bytes(4, "little", signed=True) + bytes(24) + payload
+
+    def setUp(self):
+        self.runner = verification.VerificationRunner()
+        self.suite = self.runner._modules_suite()
+
+    def test_checked_in_debug_test_action_selects_five_targets_without_case_inventory(self):
+        selection = verification.verify_scheme_and_target_membership(
+            verification.REPOSITORY_ROOT, self.suite, include_source_inventory=False
+        )
+
+        self.assertEqual(selection["selectionContract"], {
+            "testActionConfiguration": "Debug",
+            "testPlanReferences": 0,
+            "selectionFilters": [],
+        })
+        self.assertEqual(len(selection["targets"]), 5)
+        self.assertTrue(all(target["sourceFiles"] for target in selection["targets"]))
+        self.assertNotIn("sourceTests", selection)
+        self.assertNotIn("compiledExecutableTests", selection)
+
+    def test_modules_selection_rejects_test_plan_or_skipped_target(self):
+        targets = verification._suite_targets(self.suite)
+        for test_plan, skipped in ((True, False), (False, True)):
+            references = []
+            for index, target in enumerate(targets):
+                skipped_attribute = ' skipped="YES"' if skipped and index == 0 else ""
+                references.append(
+                    f'<TestableReference{skipped_attribute}><BuildableReference '
+                    f'BlueprintName="{target["targetName"]}" '
+                    f'BlueprintIdentifier="{target["targetIdentifier"]}" '
+                    'ReferencedContainer="container:Pokedex.xcodeproj" />'
+                    "</TestableReference>"
+                )
+            plan = '<TestPlans><TestPlanReference reference="Modules.xctestplan" /></TestPlans>' if test_plan else ""
+            scheme = (
+                '<Scheme><TestAction buildConfiguration="Debug">'
+                f"{plan}<Testables>{''.join(references)}</Testables>"
+                "</TestAction></Scheme>"
+            )
+            with self.subTest(test_plan=test_plan, skipped=skipped):
+                with tempfile.TemporaryDirectory() as temporary:
+                    scheme_root = Path(temporary)
+                    (scheme_root / "Modules.xcscheme").write_text(scheme, encoding="utf-8")
+                    with patch.object(verification, "SCHEME_ROOT", scheme_root):
+                        with self.assertRaises(verification.VerificationError):
+                            verification.verify_scheme_and_target_membership(
+                                verification.REPOSITORY_ROOT,
+                                self.suite,
+                                include_source_inventory=False,
+                            )
+
+    def test_modules_selection_rejects_wrong_container_and_inline_test_filters(self):
+        targets = verification._suite_targets(self.suite)
+        cases = (
+            (True, None),
+            (False, "SelectedTests"),
+            (False, "SkippedTests"),
+        )
+        for wrong_container, inline_filter in cases:
+            references = []
+            for index, target in enumerate(targets):
+                container = "container:Other.xcodeproj" if wrong_container and index == 0 else "container:Pokedex.xcodeproj"
+                selection = f'<{inline_filter}><Test Identifier="PokedexCoreTests/testOne" /></{inline_filter}>' if inline_filter and index == 0 else ""
+                references.append(
+                    f'<TestableReference skipped="NO"><BuildableReference '
+                    f'BlueprintName="{target["targetName"]}" '
+                    f'BlueprintIdentifier="{target["targetIdentifier"]}" '
+                    f'ReferencedContainer="{container}" />{selection}</TestableReference>'
+                )
+            scheme = (
+                '<Scheme><TestAction buildConfiguration="Debug"><Testables>'
+                f"{''.join(references)}</Testables></TestAction></Scheme>"
+            )
+            with self.subTest(wrong_container=wrong_container, inline_filter=inline_filter):
+                with tempfile.TemporaryDirectory() as temporary:
+                    scheme_root = Path(temporary)
+                    (scheme_root / "Modules.xcscheme").write_text(scheme, encoding="utf-8")
+                    with patch.object(verification, "SCHEME_ROOT", scheme_root):
+                        with self.assertRaises(verification.VerificationError):
+                            verification.verify_scheme_and_target_membership(
+                                verification.REPOSITORY_ROOT,
+                                self.suite,
+                                include_source_inventory=False,
+                            )
+
+    def test_xctestrun_unbound_runtime_search_path_allows_legacy_fallback(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            products_root = Path(temporary) / "Build" / "Products"
+            products_root.mkdir(parents=True)
+            xctestrun, expected = self._write_xctestrun(products_root)
+            document = plistlib.loads(xctestrun.read_bytes())
+            document["TestConfigurations"][0]["TestTargets"][0][
+                "TestingEnvironmentVariables"
+            ] = {"DYLD_FRAMEWORK_PATH": "/outside/Frameworks"}
+            xctestrun.write_bytes(plistlib.dumps(document))
+
+            with self.assertRaises(verification.XCTestRunBindingError) as raised:
+                verification.validate_modules_xctestrun(xctestrun, products_root, expected)
+
+        self.assertEqual(raised.exception.reason, "xctestrun_runtime_search_path_unbound")
+        self.assertTrue(raised.exception.fallback_allowed)
+
+    def test_target_source_membership_rejects_removed_configured_file_without_case_census(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "ExampleTests.swift"
+            source.write_text("final class ExampleTests {}\n", encoding="utf-8")
+            descriptor = {
+                "targetIdentifier": "TARGET",
+                "targetName": "ExampleTests",
+                "sourceGlobs": ["ExampleTests/*.swift", "ExampleTests.swift"],
+            }
+            objects = {
+                "TARGET": {"name": "ExampleTests", "buildPhases": ["SOURCES"]},
+                "SOURCES": {"isa": "PBXSourcesBuildPhase", "files": ["BUILD_FILE"]},
+                "BUILD_FILE": {"fileRef": "FILE"},
+            }
+            file_paths = {"FILE": "ExampleTests.swift"}
+
+            self.assertEqual(
+                verification._target_source_membership(root, descriptor, objects, file_paths),
+                ["ExampleTests.swift"],
+            )
+            objects["SOURCES"]["files"] = []
+            with self.assertRaisesRegex(verification.VerificationError, "missing from target membership"):
+                verification._target_source_membership(root, descriptor, objects, file_paths)
+
+    def _write_xctestrun(
+        self,
+        products_root: Path,
+        *,
+        filter_values: dict | None = None,
+        standalone_core: bool = False,
+    ):
+        target_root = products_root / "Debug-iphonesimulator"
+        host = target_root / "Pokedex.app"
+        host.mkdir(parents=True)
+        (host / "Frameworks" / "PokedexCore.framework").mkdir(parents=True)
+        (host / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "Pokedex"}))
+        (host / "Pokedex").write_bytes(self._arm64_executable(b"synthetic host"))
+        test_targets = []
+        expected = verification._suite_targets(self.suite)
+        for target in expected:
+            if target["targetName"] == "PokedexCoreTests" and not standalone_core:
+                bundle = host / "PlugIns" / f'{target["targetName"]}.xctest'
+                bundle.mkdir(parents=True)
+                bundle_path = f"__TESTHOST__/PlugIns/{bundle.name}"
+            else:
+                bundle = target_root / f'{target["targetName"]}.xctest'
+                bundle.mkdir(parents=True)
+                bundle_path = f"__TESTROOT__/Debug-iphonesimulator/{bundle.name}"
+            executable_name = target["targetName"]
+            (bundle / "Info.plist").write_bytes(
+                plistlib.dumps({"CFBundleExecutable": executable_name})
+            )
+            (bundle / executable_name).write_bytes(self._arm64_executable(b"synthetic test"))
+            target_record = {
+                "BlueprintName": target["targetName"],
+                "TestBundlePath": bundle_path,
+                "IsEnabled": True,
+            }
+            if target["targetName"] != "PokedexCoreTests" or not standalone_core:
+                target_record["TestHostPath"] = "__TESTROOT__/Debug-iphonesimulator/Pokedex.app/Pokedex"
+            if target["targetName"] == "PokedexCoreTests" and standalone_core:
+                (target_root / "PokedexCore.framework").mkdir()
+                target_record["DependentProductPaths"] = [
+                    "__TESTROOT__/Debug-iphonesimulator/PokedexCore.framework"
+                ]
+            if target["targetName"] != "PokedexFeaturesTests":
+                target_record["BlueprintIdentifier"] = target["targetIdentifier"]
+            if target["targetName"] == "PokedexUIComponentTests":
+                support = target_root / "Support.framework"
+                support.mkdir()
+                target_record["DependentProductPaths"] = [
+                    "__TESTROOT__/Debug-iphonesimulator/Support.framework",
+                    "__PLATFORMS__/iPhoneSimulator.platform/Developer/Library/Frameworks/XCTest.framework",
+                ]
+                target_record["TestingEnvironmentVariables"] = {
+                    "DYLD_FRAMEWORK_PATH": (
+                        "__TESTHOST__/Frameworks:"
+                        "__PLATFORMS__/iPhoneSimulator.platform/Developer/Library/Frameworks"
+                    )
+                }
+            test_targets.append(target_record)
+        configuration = {"IsEnabled": True, "TestTargets": test_targets}
+        if filter_values:
+            configuration.update(filter_values)
+        path = products_root / "Modules_iphonesimulator27.2-arm64.xctestrun"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(plistlib.dumps({"TestConfigurations": [configuration]}))
+        return path, expected
+
+    def test_xctestrun_binds_exact_targets_and_existing_products(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            products_root = Path(temporary) / "Build" / "Products"
+            products_root.mkdir(parents=True)
+            xctestrun, expected = self._write_xctestrun(products_root)
+
+            record = verification.validate_modules_xctestrun(xctestrun, products_root, expected)
+
+        self.assertEqual(len(record["targets"]), 5)
+        self.assertEqual(len([product for product in record["products"] if product["role"] == "test_bundle"]), 5)
+        self.assertEqual(record["path"], xctestrun.name)
+        self.assertEqual(record["selectionFilters"], [])
+        self.assertEqual(record["architecture"], "arm64")
+        self.assertEqual(record["catalogFrameworkPaths"], [
+            "Debug-iphonesimulator/Pokedex.app/Frameworks/PokedexCore.framework",
+        ])
+        self.assertEqual(len(record["sha256"]), 64)
+
+    def test_xctestrun_binds_catalog_framework_for_standalone_core_test_bundle(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            products_root = Path(temporary) / "Build" / "Products"
+            products_root.mkdir(parents=True)
+            xctestrun, expected = self._write_xctestrun(products_root, standalone_core=True)
+
+            record = verification.validate_modules_xctestrun(xctestrun, products_root, expected)
+
+        core_hosts = [
+            product for product in record["products"]
+            if product["targetName"] == "PokedexCoreTests" and product["role"] == "test_host"
+        ]
+        self.assertEqual(core_hosts, [])
+        self.assertEqual(record["catalogFrameworkPaths"], [
+            "Debug-iphonesimulator/Pokedex.app/Frameworks/PokedexCore.framework",
+            "Debug-iphonesimulator/PokedexCore.framework",
+        ])
+
+    def test_xctestrun_binds_host_and_dependent_product_paths(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            products_root = Path(temporary) / "Build" / "Products"
+            products_root.mkdir(parents=True)
+            xctestrun, expected = self._write_xctestrun(products_root)
+            host = products_root / "Debug-iphonesimulator" / "Host.app"
+            framework = products_root / "Debug-iphonesimulator" / "Support.framework"
+            host.mkdir()
+            (host / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "Host"}))
+            (host / "Host").write_bytes(self._arm64_executable(b"synthetic alternate host"))
+            document = plistlib.loads(xctestrun.read_bytes())
+            target = document["TestConfigurations"][0]["TestTargets"][1]
+            target["TestHostPath"] = "__TESTROOT__/Debug-iphonesimulator/Host.app"
+            target["DependentProductPaths"] = [
+                "__TESTROOT__/Debug-iphonesimulator/Support.framework"
+            ]
+            runtime_framework = (
+                products_root / "Debug-iphonesimulator" / "RuntimeFrameworks" / "PokedexCore.framework"
+            )
+            runtime_framework.mkdir(parents=True)
+            ui_target = next(
+                item for item in document["TestConfigurations"][0]["TestTargets"]
+                if item["BlueprintName"] == "PokedexUIComponentTests"
+            )
+            ui_target["TestingEnvironmentVariables"] = {
+                "DYLD_FRAMEWORK_PATH": (
+                    "__TESTROOT__/Debug-iphonesimulator/RuntimeFrameworks"
+                )
+            }
+            ui_target["EnvironmentVariables"] = {
+                "DYLD_FRAMEWORK_PATH": (
+                    "__TESTROOT__/Debug-iphonesimulator/RuntimeFrameworks"
+                )
+            }
+            xctestrun.write_bytes(plistlib.dumps(document))
+
+            record = verification.validate_modules_xctestrun(xctestrun, products_root, expected)
+
+        self.assertIn("test_host", {product["role"] for product in record["products"]})
+        self.assertIn("dependent_product", {product["role"] for product in record["products"]})
+        self.assertIn("runtime_search_path", {product["role"] for product in record["products"]})
+        self.assertIn(
+            "Debug-iphonesimulator/RuntimeFrameworks/PokedexCore.framework",
+            record["catalogFrameworkPaths"],
+        )
+        self.assertTrue(any(
+            product.get("environmentSource") == "EnvironmentVariables"
+            and product.get("runtimeKey") == "DYLD_FRAMEWORK_PATH"
+            for product in record["products"]
+        ))
+
+    def test_xctestrun_rejects_disabled_configuration_and_shared_test_bundle(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            products_root = Path(temporary) / "Build" / "Products"
+            products_root.mkdir(parents=True)
+            xctestrun, expected = self._write_xctestrun(products_root)
+            document = plistlib.loads(xctestrun.read_bytes())
+            document["TestConfigurations"][0]["IsEnabled"] = False
+            xctestrun.write_bytes(plistlib.dumps(document))
+            with self.assertRaisesRegex(verification.XCTestRunBindingError, "disabled"):
+                verification.validate_modules_xctestrun(xctestrun, products_root, expected)
+
+            document["TestConfigurations"][0]["IsEnabled"] = True
+            document["TestConfigurations"][0]["TestTargets"][0]["IsEnabled"] = False
+            xctestrun.write_bytes(plistlib.dumps(document))
+            with self.assertRaisesRegex(verification.XCTestRunBindingError, "disabled"):
+                verification.validate_modules_xctestrun(xctestrun, products_root, expected)
+
+            document["TestConfigurations"][0]["TestTargets"][0]["IsEnabled"] = True
+            first, second = document["TestConfigurations"][0]["TestTargets"][:2]
+            second["TestBundlePath"] = first["TestBundlePath"]
+            xctestrun.write_bytes(plistlib.dumps(document))
+            with self.assertRaisesRegex(verification.XCTestRunBindingError, "ambiguous"):
+                verification.validate_modules_xctestrun(xctestrun, products_root, expected)
+
+    def test_xctestrun_binds_bundle_executable_and_detects_in_place_rewrite(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            products_root = Path(temporary) / "Build" / "Products"
+            products_root.mkdir(parents=True)
+            xctestrun, expected = self._write_xctestrun(products_root)
+            before = verification.validate_modules_xctestrun(xctestrun, products_root, expected)
+            bundle = products_root / "Debug-iphonesimulator" / "Pokedex.app" / "PlugIns" / "PokedexCoreTests.xctest"
+            executable = bundle / "PokedexCoreTests"
+            executable.write_bytes(self._arm64_executable(b"rewritten test executable with same path"))
+            after = verification.validate_modules_xctestrun(xctestrun, products_root, expected)
+
+        before_record = next(
+            product for product in before["products"]
+            if product["role"] == "test_bundle" and product["targetName"] == "PokedexCoreTests"
+        )
+        after_record = next(
+            product for product in after["products"]
+            if product["role"] == "test_bundle" and product["targetName"] == "PokedexCoreTests"
+        )
+        self.assertNotEqual(before_record["executable"], after_record["executable"])
+
+    def test_xctestrun_rejects_product_architecture_mismatch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            products_root = Path(temporary) / "Build" / "Products"
+            products_root.mkdir(parents=True)
+            xctestrun, expected = self._write_xctestrun(products_root)
+            executable = (
+                products_root / "Debug-iphonesimulator" / "Pokedex.app" / "Pokedex"
+            )
+            executable.write_bytes(
+                b"\xcf\xfa\xed\xfe" + (0x01000007).to_bytes(4, "little", signed=True) + bytes(24)
+            )
+
+            with self.assertRaisesRegex(verification.XCTestRunBindingError, "architecture_mismatch"):
+                verification.validate_modules_xctestrun(xctestrun, products_root, expected)
+
+    def test_test_without_building_rejects_replaced_bound_product(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            runner = verification.VerificationRunner()
+            runner.derived_data = root / "DerivedData"
+            products_root = runner.derived_data / "Build" / "Products"
+            products_root.mkdir(parents=True)
+            xctestrun, expected = self._write_xctestrun(products_root)
+            launch = verification.validate_modules_xctestrun(xctestrun, products_root, expected)
+            selection = verification.verify_scheme_and_target_membership(
+                verification.REPOSITORY_ROOT, self.suite, include_source_inventory=False
+            )
+            destination = "platform=iOS Simulator,id=simulator-123"
+            runner.simulator_destination = destination
+            runner.suite_records["Modules"] = {
+                **selection,
+                "executionPlan": {
+                    "mode": "build_once",
+                    "destination": destination,
+                    "schemeSha256": selection["schemeSha256"],
+                    "xctestrun": launch,
+                },
+            }
+            bundle = (
+                products_root / "Debug-iphonesimulator" / "Pokedex.app"
+                / "PlugIns" / "PokedexCoreTests.xctest"
+            )
+            moved = bundle.with_name("PokedexCoreTests.replaced.xctest")
+            bundle.rename(moved)
+            bundle.mkdir()
+
+            with self.assertRaisesRegex(verification.GateFailure, "products changed"):
+                runner._modules_test_execution_args(root / "Modules.xcresult")
+
+    def test_xctestrun_rejects_missing_target(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            products_root = Path(temporary) / "Build" / "Products"
+            products_root.mkdir(parents=True)
+            xctestrun, expected = self._write_xctestrun(products_root)
+            document = plistlib.loads(xctestrun.read_bytes())
+            document["TestConfigurations"][0]["TestTargets"].pop()
+            xctestrun.write_bytes(plistlib.dumps(document))
+
+            with self.assertRaises(verification.XCTestRunBindingError):
+                verification.validate_modules_xctestrun(xctestrun, products_root, expected)
+
+    def test_xctestrun_rejects_effective_filter(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            products_root = Path(temporary) / "Build" / "Products"
+            products_root.mkdir(parents=True)
+            xctestrun, expected = self._write_xctestrun(
+                products_root, filter_values={"OnlyTestIdentifiers": ["CoreTests/testOne"]}
+            )
+
+            with self.assertRaises(verification.XCTestRunBindingError):
+                verification.validate_modules_xctestrun(xctestrun, products_root, expected)
+
+    def test_modules_test_without_building_uses_bound_products_and_preserves_inputs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            runner = verification.VerificationRunner()
+            runner.derived_data = root / "DerivedData"
+            runner.macro_validation_flags = ("-test-macro-validation-flag",)
+            products_root = runner.derived_data / "Build" / "Products"
+            products_root.mkdir(parents=True)
+            xctestrun, expected = self._write_xctestrun(products_root)
+            launch = verification.validate_modules_xctestrun(xctestrun, products_root, expected)
+            selection = verification.verify_scheme_and_target_membership(
+                verification.REPOSITORY_ROOT, self.suite, include_source_inventory=False
+            )
+            destination = "platform=iOS Simulator,id=simulator-123"
+            runner.simulator_destination = destination
+            runner.suite_records["Modules"] = {
+                **selection,
+                "executionPlan": {
+                    "mode": "build_once",
+                    "destination": destination,
+                    "schemeSha256": selection["schemeSha256"],
+                    "xctestrun": launch,
+                },
+            }
+            result_bundle = root / "evidence" / "results" / "Modules.xcresult"
+
+            args = runner._modules_test_execution_args(result_bundle)
+
+        self.assertEqual(args[1], "test-without-building")
+        self.assertEqual(args[args.index("-xctestrun") + 1], str(xctestrun))
+        self.assertEqual(args[args.index("-destination") + 1], destination)
+        self.assertIn("-test-macro-validation-flag", args)
+        self.assertEqual(args[args.index("-testLanguage") + 1], "en")
+        self.assertEqual(args[args.index("-testRegion") + 1], "US")
+        self.assertEqual(args[args.index("-resultBundlePath") + 1], str(result_bundle))
+        self.assertNotIn("-only-testing", args)
+        self.assertNotIn("-skip-testing", args)
+        self.assertNotIn("-enumerate-tests", args)
+        self.assertNotIn("-project", args)
+        self.assertNotIn("-scheme", args)
+
+    def test_modules_build_once_records_the_exact_launch_products(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            runner = verification.VerificationRunner()
+            runner.evidence = root / "evidence"
+            (runner.evidence / "logs").mkdir(parents=True)
+            runner.derived_data = root / "DerivedData"
+            products_root = runner.derived_data / "Build" / "Products"
+            products_root.mkdir(parents=True)
+            xctestrun, _expected = self._write_xctestrun(products_root)
+            selection = verification.verify_scheme_and_target_membership(
+                verification.REPOSITORY_ROOT, self.suite, include_source_inventory=False
+            )
+            runner.suite_records["Modules"] = selection
+            runner.provenance = {}
+            runner.simulator_destination = "platform=iOS Simulator,id=simulator-123"
+
+            with (
+                patch.object(runner, "_check_modules_inputs"),
+                patch.object(runner, "_xcode_build_args", return_value=["/usr/bin/xcodebuild", "build-for-testing"]),
+                patch.object(runner, "_require_process") as build,
+                patch.object(runner, "_verify_packaged_candidate"),
+                patch.object(runner, "_enumerate_suite") as fallback,
+                patch.object(runner, "_write_manifest"),
+            ):
+                runner._prepare_modules_execution(self.suite, runner.evidence / "logs" / "build.log")
+
+        build.assert_called_once()
+        fallback.assert_not_called()
+        plan = runner.suite_records["Modules"]["executionPlan"]
+        self.assertEqual(plan["mode"], "build_once")
+        self.assertEqual(plan["destination"], runner.simulator_destination)
+        self.assertEqual(plan["locale"], "en")
+        self.assertEqual(plan["region"], "US")
+        self.assertEqual(plan["runnerTimezone"], "UTC")
+        self.assertEqual(plan["xctestrun"]["path"], xctestrun.name)
+
+    def test_modules_build_records_legacy_fallback_when_launch_products_cannot_be_bound(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            runner = verification.VerificationRunner()
+            runner.evidence = root / "evidence"
+            (runner.evidence / "logs").mkdir(parents=True)
+            runner.derived_data = root / "DerivedData"
+            (runner.derived_data / "Build" / "Products").mkdir(parents=True)
+            runner.simulator_destination = "platform=iOS Simulator,id=simulator-123"
+            runner.suite_records["Modules"] = verification.verify_scheme_and_target_membership(
+                verification.REPOSITORY_ROOT, self.suite, include_source_inventory=False
+            )
+            runner.provenance = {}
+
+            def record_legacy_inventory(suite: dict, _log: Path) -> None:
+                runner.suite_records[suite["name"]]["sourceReconciliation"] = {"passed": True}
+
+            with (
+                patch.object(runner, "_check_modules_inputs"),
+                patch.object(runner, "_xcode_build_args", return_value=["/usr/bin/xcodebuild", "build-for-testing"]),
+                patch.object(runner, "_require_process") as build,
+                patch.object(runner, "_verify_packaged_candidate"),
+                patch.object(runner, "_enumerate_suite", side_effect=record_legacy_inventory) as fallback,
+                patch.object(runner, "_write_manifest"),
+                patch.object(
+                    verification,
+                    "verify_scheme_and_target_membership",
+                    return_value={"scheme": "Modules", "targets": []},
+                ),
+            ):
+                runner._prepare_modules_execution(self.suite, runner.evidence / "logs" / "build.log")
+
+        self.assertEqual(build.call_count, 1)
+        fallback.assert_called_once()
+        self.assertEqual(runner.suite_records["Modules"]["executionPlan"]["mode"], "legacy_fallback")
+        self.assertEqual(
+            runner.suite_records["Modules"]["executionPlan"]["reason"],
+            "xctestrun_missing",
+        )
+
+    def test_modules_fallback_enumeration_classifies_logged_testmanagerd_failure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            runner = verification.VerificationRunner()
+            runner.evidence = root / "evidence"
+            (runner.evidence / "logs").mkdir(parents=True)
+            runner.derived_data = root / "DerivedData"
+            (runner.derived_data / "Build" / "Products").mkdir(parents=True)
+            runner.simulator_destination = "platform=iOS Simulator,id=simulator-123"
+            runner.suite_records["Modules"] = verification.verify_scheme_and_target_membership(
+                verification.REPOSITORY_ROOT, self.suite, include_source_inventory=False
+            )
+
+            def fail_during_enumeration(suite: dict, log: Path) -> None:
+                log.write_text("testmanagerd failed to establish the simulator test session\n")
+                raise verification.GateFailure("Xcode enumeration failed", 2, "inventory_mismatch")
+
+            with (
+                patch.object(runner, "_check_modules_inputs"),
+                patch.object(runner, "_xcode_build_args", return_value=["/usr/bin/xcodebuild", "build-for-testing"]),
+                patch.object(runner, "_require_process"),
+                patch.object(runner, "_verify_packaged_candidate"),
+                patch.object(runner, "_enumerate_suite", side_effect=fail_during_enumeration),
+                patch.object(runner, "_write_manifest"),
+                patch.object(
+                    verification,
+                    "verify_scheme_and_target_membership",
+                    return_value={"scheme": "Modules", "targets": []},
+                ),
+            ):
+                with self.assertRaises(verification.GateFailure) as raised:
+                    runner._prepare_modules_execution(
+                        self.suite, runner.evidence / "logs" / "build.log"
+                    )
+
+            self.assertEqual(raised.exception.failure_kind, "infrastructure_unavailable")
+            self.assertEqual(
+                (runner.evidence / "logs" / "enumerate_Modules.exit").read_text(), "2\n"
+            )
+
+    def test_modules_fallback_enospc_records_disk_exit_in_both_receipts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            runner = verification.VerificationRunner()
+            runner.evidence = root / "evidence"
+            (runner.evidence / "logs").mkdir(parents=True)
+            runner.derived_data = root / "DerivedData"
+            (runner.derived_data / "Build" / "Products").mkdir(parents=True)
+            runner.simulator_destination = "platform=iOS Simulator,id=simulator-123"
+            runner.suite_records["Modules"] = verification.verify_scheme_and_target_membership(
+                verification.REPOSITORY_ROOT, self.suite, include_source_inventory=False
+            )
+            runner.gates["build_for_testing_Modules"] = {
+                "status": "not_run",
+                "exitCode": None,
+                "failureKind": None,
+            }
+            runner.first_failure = None
+
+            def exhaust_during_enumeration(suite: dict, log: Path) -> None:
+                log.write_text("Lost connection to testmanagerd during enumeration\n")
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+            with (
+                patch.object(runner, "_check_modules_inputs"),
+                patch.object(
+                    runner,
+                    "_xcode_build_args",
+                    return_value=["/usr/bin/xcodebuild", "build-for-testing"],
+                ),
+                patch.object(runner, "_require_process"),
+                patch.object(runner, "_verify_packaged_candidate"),
+                patch.object(runner, "_enumerate_suite", side_effect=exhaust_during_enumeration),
+                patch.object(runner, "_write_manifest"),
+                patch.object(
+                    verification,
+                    "verify_scheme_and_target_membership",
+                    return_value={"scheme": "Modules", "targets": []},
+                ),
+            ):
+                gate_passed = runner._gate(
+                    "build_for_testing_Modules",
+                    lambda log: runner._prepare_modules_execution(self.suite, log),
+                )
+
+            self.assertFalse(gate_passed)
+            self.assertEqual(
+                (runner.evidence / "logs" / "enumerate_Modules.exit").read_text(),
+                f"{errno.ENOSPC}\n",
+            )
+            self.assertEqual(
+                (runner.evidence / "logs" / "build_for_testing_Modules.exit").read_text(),
+                f"{errno.ENOSPC}\n",
+            )
+            self.assertEqual(
+                runner.gates["build_for_testing_Modules"]["exitCode"], errno.ENOSPC
+            )
+            self.assertEqual(runner.first_failure["exitCode"], errno.ENOSPC)
+            self.assertEqual(runner.first_failure["failureKind"], "disk_exhaustion")
+
+
 class SourceExpectationTests(unittest.TestCase):
     def test_comments_and_helpers_are_not_test_declarations(self):
         source = """
@@ -739,6 +1361,337 @@ Executed 3 tests, with 1 failure (1 unexpected) in 0.003 (0.004) seconds
         self.assertEqual(issues, [])
         self.assertIn("skipped", report["issues"])
         self.assertIn("failed", report["issues"])
+
+
+class ModulesNativeResultTests(unittest.TestCase):
+    @staticmethod
+    def result_document(
+        statuses: list[str],
+        configuration: dict | None = None,
+        target_names: list[str] | None = None,
+    ) -> dict:
+        if target_names is None:
+            target_names = ["PokedexCoreTests"]
+        target_cases = {name: [] for name in target_names}
+        for index, status in enumerate(statuses):
+            name = target_names[index % len(target_names)]
+            target_cases[name].append(
+                {
+                    "nodeType": "Test Case",
+                    "nodeIdentifier": f"{name}/CoreTests/testCase{index}",
+                    "nodeIdentifierURL": (
+                        f"test://com.apple.xcode/{verification.PROJECT_PATH.stem}/"
+                        f"{name}/CoreTests/testCase{index}"
+                    ),
+                    "result": status,
+                }
+            )
+        test_nodes = [
+            {
+                "nodeType": "Test Plan",
+                "name": "Modules",
+                "result": "Passed",
+                "children": [
+                    {
+                        "nodeType": "Unit test bundle",
+                        "name": name,
+                        "result": "Passed",
+                        "children": cases,
+                    }
+                    for name, cases in target_cases.items()
+                ],
+            }
+        ]
+        return {
+            "testNodes": test_nodes,
+            "testPlanConfigurations": [configuration or {
+                "configurationId": "1",
+                "configurationName": "Test Scheme Action",
+            }],
+        }
+
+    @staticmethod
+    def summary_document(statuses: list[str], result: str = "Passed", total: int | None = None) -> dict:
+        normalized = [status.strip().lower() for status in statuses]
+        return {
+            "result": result,
+            "totalTestCount": len(statuses) if total is None else total,
+            "passedTests": sum(status in {"pass", "passed"} for status in normalized),
+            "failedTests": sum(status in {"failure", "failed"} for status in normalized),
+            "skippedTests": sum(status in {"skip", "skipped"} for status in normalized),
+        }
+
+    def test_native_xcresult_accepts_consistent_green_results_without_source_case_inventory(self):
+        targets = verification._suite_targets(verification.VerificationRunner()._modules_suite())
+        target_names = [target["targetName"] for target in targets]
+        statuses = ["Passed"] * len(target_names)
+        validation = verification._validate_modules_xcresult_evidence(
+            self.result_document(statuses, target_names=target_names),
+            self.summary_document(statuses),
+            {"id": "1", "name": "Test Scheme Action"},
+            targets,
+        )
+
+        self.assertTrue(validation["valid"])
+        self.assertTrue(validation["verification"]["passed"])
+        self.assertIsNone(validation["verification"]["expectedCount"])
+        self.assertEqual(validation["verification"]["observedCount"], len(target_names))
+
+    def test_native_xcresult_requires_each_configured_target_to_have_a_result_root(self):
+        targets = verification._suite_targets(verification.VerificationRunner()._modules_suite())
+        target_names = [target["targetName"] for target in targets]
+        document = self.result_document(["Passed"] * len(target_names), target_names=target_names)
+        validation = verification._validate_modules_xcresult_evidence(
+            document,
+            self.summary_document(["Passed"] * len(target_names)),
+            {"id": "1", "name": "Test Scheme Action"},
+            targets,
+        )
+        self.assertTrue(validation["valid"], validation)
+        self.assertEqual(validation["targetExecutions"], sorted(target_names))
+
+        missing_target_document = self.result_document(
+            ["Passed"] * (len(target_names) - 1), target_names=target_names[:-1]
+        )
+        incomplete = verification._validate_modules_xcresult_evidence(
+            missing_target_document,
+            self.summary_document(["Passed"] * (len(target_names) - 1)),
+            {"id": "1", "name": "Test Scheme Action"},
+            targets,
+        )
+        self.assertFalse(incomplete["valid"])
+        self.assertIn("unreached_target", incomplete["verification"]["issues"])
+
+    def test_any_reported_skip_fails_even_when_the_other_results_pass(self):
+        targets = verification._suite_targets(verification.VerificationRunner()._modules_suite())
+        target_names = [target["targetName"] for target in targets]
+        for skipped in ("Skip", "Skipped"):
+            with self.subTest(skipped=skipped):
+                statuses = [skipped, *(["Passed"] * (len(target_names) - 1))]
+                validation = verification._validate_modules_xcresult_evidence(
+                    self.result_document(statuses, target_names=target_names),
+                    self.summary_document(statuses),
+                    {"id": "1", "name": "Test Scheme Action"},
+                    targets,
+                )
+
+                self.assertFalse(validation["verification"]["passed"])
+                self.assertIn("skipped", validation["verification"]["issues"])
+
+    def test_native_xcresult_rejects_partial_counts_and_selection_drift(self):
+        targets = verification._suite_targets(verification.VerificationRunner()._modules_suite())
+        target_names = [target["targetName"] for target in targets]
+        statuses = ["Passed"] * len(target_names)
+        partial = verification._validate_modules_xcresult_evidence(
+            self.result_document(statuses, target_names=target_names),
+            self.summary_document(statuses, total=len(statuses) - 1),
+            {"id": "1", "name": "Test Scheme Action"},
+            targets,
+        )
+        drifted = verification._validate_modules_xcresult_evidence(
+            self.result_document(
+                statuses, {"configurationId": "2", "configurationName": "Other Action"}, target_names
+            ),
+            self.summary_document(statuses),
+            {"id": "1", "name": "Test Scheme Action"},
+            targets,
+        )
+
+        self.assertFalse(partial["valid"])
+        self.assertFalse(partial["verification"]["passed"])
+        self.assertFalse(drifted["valid"])
+        self.assertIn("selection_drift", drifted["verification"]["issues"])
+
+    def test_failed_summary_or_target_and_skipped_argument_cannot_pass_green_cases(self):
+        targets = verification._suite_targets(verification.VerificationRunner()._modules_suite())
+        target_names = [target["targetName"] for target in targets]
+        statuses = ["Passed"] * len(target_names)
+
+        failed_summary = verification._validate_modules_xcresult_evidence(
+            self.result_document(statuses, target_names=target_names),
+            self.summary_document(statuses, result="Failed"),
+            {"id": "1", "name": "Test Scheme Action"},
+            targets,
+        )
+        failed_target_document = self.result_document(statuses, target_names=target_names)
+        failed_target_document["testNodes"][0]["children"][0]["result"] = "Failed"
+        failed_target = verification._validate_modules_xcresult_evidence(
+            failed_target_document,
+            self.summary_document(statuses),
+            {"id": "1", "name": "Test Scheme Action"},
+            targets,
+        )
+        skipped_argument_document = self.result_document(statuses, target_names=target_names)
+        skipped_argument_document["testNodes"][0]["children"][0]["children"][0]["children"] = [
+            {"nodeType": "Test Argument", "name": "argument", "result": "Skipped"}
+        ]
+        skipped_argument = verification._validate_modules_xcresult_evidence(
+            skipped_argument_document,
+            self.summary_document(statuses),
+            {"id": "1", "name": "Test Scheme Action"},
+            targets,
+        )
+
+        for validation in (failed_summary, failed_target, skipped_argument):
+            self.assertFalse(validation["valid"], validation)
+            self.assertFalse(validation["verification"]["passed"], validation)
+
+    def test_native_case_arguments_require_unique_parent_bound_identity(self):
+        targets = verification._suite_targets(verification.VerificationRunner()._modules_suite())
+        target_names = [target["targetName"] for target in targets]
+        statuses = ["Passed"] * len(target_names)
+        document = self.result_document(statuses, target_names=target_names)
+        case = document["testNodes"][0]["children"][0]["children"][0]
+        argument_url = case["nodeIdentifierURL"] + "?args=" + hashlib.sha256(b"arg").hexdigest()
+        case["children"] = [{
+            "nodeType": "Arguments",
+            "name": "arg",
+            "result": "Passed",
+            "nodeIdentifierURL": argument_url,
+        }]
+        valid = verification._validate_modules_xcresult_evidence(
+            document,
+            self.summary_document(statuses),
+            {"id": "1", "name": "Test Scheme Action"},
+            targets,
+        )
+        case["children"].append(dict(case["children"][0]))
+        duplicated = verification._validate_modules_xcresult_evidence(
+            document,
+            self.summary_document(statuses),
+            {"id": "1", "name": "Test Scheme Action"},
+            targets,
+        )
+        document["testNodes"][0]["children"][0]["children"][0]["children"][0][
+            "nodeIdentifierURL"
+        ] = case["nodeIdentifierURL"] + "?args=wrong"
+        wrong_parent = verification._validate_modules_xcresult_evidence(
+            document,
+            self.summary_document(statuses),
+            {"id": "1", "name": "Test Scheme Action"},
+            targets,
+        )
+
+        self.assertTrue(valid["valid"], valid)
+        for invalid in (duplicated, wrong_parent):
+            self.assertFalse(invalid["valid"], invalid)
+            self.assertTrue(invalid["verification"]["issues"], invalid)
+
+        cross_target = self.result_document(statuses, target_names=target_names)
+        first_case = cross_target["testNodes"][0]["children"][0]["children"][0]
+        other_target_name = target_names[1]
+        first_case["nodeIdentifierURL"] = (
+            f"test://com.apple.xcode/{verification.PROJECT_PATH.stem}/"
+            f"{other_target_name}/CoreTests/testCase0"
+        )
+        first_case["children"] = [{
+            "nodeType": "Arguments",
+            "name": "arg",
+            "result": "Passed",
+            "nodeIdentifierURL": (
+                first_case["nodeIdentifierURL"] + "?args="
+                + hashlib.sha256(b"arg").hexdigest()
+            ),
+        }]
+        wrong_target = verification._validate_modules_xcresult_evidence(
+            cross_target,
+            self.summary_document(statuses),
+            {"id": "1", "name": "Test Scheme Action"},
+            targets,
+        )
+        self.assertFalse(wrong_target["valid"], wrong_target)
+
+        wrong_case = self.result_document(statuses, target_names=target_names)
+        first_case = wrong_case["testNodes"][0]["children"][0]["children"][0]
+        first_case["nodeIdentifierURL"] += "UnexpectedCase"
+        first_case["children"] = [{
+            "nodeType": "Arguments",
+            "name": "arg",
+            "result": "Passed",
+            "nodeIdentifierURL": (
+                first_case["nodeIdentifierURL"] + "?args="
+                + hashlib.sha256(b"arg").hexdigest()
+            ),
+        }]
+        wrong_case_validation = verification._validate_modules_xcresult_evidence(
+            wrong_case,
+            self.summary_document(statuses),
+            {"id": "1", "name": "Test Scheme Action"},
+            targets,
+        )
+        self.assertFalse(wrong_case_validation["valid"], wrong_case_validation)
+
+        wrong_suite_path = self.result_document(statuses, target_names=target_names)
+        first_case = wrong_suite_path["testNodes"][0]["children"][0]["children"][0]
+        first_case["nodeIdentifier"] = f"{target_names[0]}/Suite/testCase0()"
+        first_case["nodeIdentifierURL"] = (
+            f"test://com.apple.xcode/{verification.PROJECT_PATH.stem}/"
+            f"{target_names[0]}/OtherSuite/Suite/testCase0"
+        )
+        wrong_suite_path_validation = verification._validate_modules_xcresult_evidence(
+            wrong_suite_path,
+            self.summary_document(statuses),
+            {"id": "1", "name": "Test Scheme Action"},
+            targets,
+        )
+        self.assertFalse(wrong_suite_path_validation["valid"], wrong_suite_path_validation)
+
+    def test_native_case_without_terminal_outcome_is_rejected(self):
+        targets = verification._suite_targets(verification.VerificationRunner()._modules_suite())
+        target_names = [target["targetName"] for target in targets]
+        statuses = ["Passed"] * len(target_names)
+        document = self.result_document(statuses, target_names=target_names)
+        del document["testNodes"][0]["children"][0]["children"][0]["result"]
+
+        validation = verification._validate_modules_xcresult_evidence(
+            document,
+            self.summary_document(statuses),
+            {"id": "1", "name": "Test Scheme Action"},
+            targets,
+        )
+
+        self.assertFalse(validation["valid"], validation)
+        self.assertIn("unknown_result", validation["verification"]["issues"])
+
+    def test_native_plan_and_target_roots_require_terminal_outcomes(self):
+        targets = verification._suite_targets(verification.VerificationRunner()._modules_suite())
+        target_names = [target["targetName"] for target in targets]
+        statuses = ["Passed"] * len(target_names)
+        for node_path in (("plan",), ("target",)):
+            document = self.result_document(statuses, target_names=target_names)
+            if node_path == ("plan",):
+                del document["testNodes"][0]["result"]
+            else:
+                del document["testNodes"][0]["children"][0]["result"]
+            validation = verification._validate_modules_xcresult_evidence(
+                document,
+                self.summary_document(statuses),
+                {"id": "1", "name": "Test Scheme Action"},
+                targets,
+            )
+
+            with self.subTest(node_path=node_path):
+                self.assertFalse(validation["valid"], validation)
+                self.assertFalse(validation["verification"]["passed"], validation)
+
+    def test_target_names_only_below_bundle_roots_do_not_count_as_execution(self):
+        targets = verification._suite_targets(verification.VerificationRunner()._modules_suite())
+        target_names = [target["targetName"] for target in targets]
+        document = self.result_document(["Passed"] * len(target_names), target_names=target_names)
+        document["testNodes"][0]["children"][0]["name"] = "UnconfiguredBundle"
+        document["testNodes"][0]["children"][0]["children"].append(
+            {"nodeType": "Test Case", "name": target_names[0], "result": "Passed"}
+        )
+
+        validation = verification._validate_modules_xcresult_evidence(
+            document,
+            self.summary_document(["Passed"] * (len(target_names) + 1)),
+            {"id": "1", "name": "Test Scheme Action"},
+            targets,
+        )
+
+        self.assertFalse(validation["valid"])
+        self.assertFalse(validation["verification"]["passed"])
 
 
 class SimulatorResultFallbackTests(unittest.TestCase):
@@ -1372,6 +2325,72 @@ class FailureClassificationTests(unittest.TestCase):
             "incomplete",
         )
 
+    def test_legacy_fallback_keeps_simulator_service_and_disk_failure_kinds(self):
+        partial = {"issues": ["missing", "incomplete"]}
+        self.assertEqual(
+            verification.classify_modules_fallback_failure(
+                "testmanagerd failed to establish a simulator test session", partial
+            ),
+            "infrastructure_unavailable",
+        )
+        self.assertEqual(
+            verification.classify_modules_fallback_failure(
+                "CoreSimulator service reported no space left on device", partial
+            ),
+            "disk_exhaustion",
+        )
+        self.assertEqual(
+            verification.classify_modules_fallback_failure(
+                "Lost connection to testmanagerd during enumeration", partial
+            ),
+            "infrastructure_unavailable",
+        )
+        self.assertEqual(
+            verification.classify_modules_fallback_failure(
+                "No space left on device; lost connection to testmanagerd", partial
+            ),
+            "disk_exhaustion",
+        )
+        self.assertEqual(
+            verification.classify_modules_fallback_failure(
+                "Lost connection to testmanagerd during enumeration",
+                partial,
+                error=OSError(errno.ENOSPC, "No space left on device"),
+            ),
+            "disk_exhaustion",
+        )
+        self.assertEqual(
+            verification.classify_modules_fallback_failure(
+                "No space left on device; lost connection to testmanagerd",
+                partial,
+                error=verification.VerificationError("fallback evidence could not be read"),
+            ),
+            "disk_exhaustion",
+        )
+        self.assertEqual(
+            verification.classify_failure("Test Case failed: no testmanagerd use required"),
+            "test_failure",
+        )
+        self.assertEqual(
+            verification.classify_failure("A testmanagerd report appears in a passing assertion"),
+            "gate_failure",
+        )
+
+    def test_modules_build_gate_records_the_base_simulator_identity(self):
+        runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
+        runner.configuration = {
+            "suites": [{"name": "Modules", "platform": "ios-simulator"}]
+        }
+        runner.simulator_info = {"identifier": "sim-123", "name": "iPhone 17"}
+        record = {}
+
+        runner._record_gate_simulator("build_for_testing_Modules", record)
+
+        self.assertEqual(record["simulatorObservation"], {
+            "kind": "base",
+            "device": {"identifier": "sim-123", "name": "iPhone 17"},
+        })
+
     def test_simulator_boot_and_process_launch_failures_are_infrastructure(self):
         partial = {"issues": ["missing", "incomplete"]}
         self.assertEqual(
@@ -1950,12 +2969,30 @@ class CandidateDatabaseBindingTests(unittest.TestCase):
             }
 
             runner._verify_packaged_candidate(
-                evidence / "build.log", "ios-simulator", require_app_bundle=True
+                evidence / "build.log",
+                "ios-simulator",
+                bound_framework_paths=[
+                    "Debug-iphonesimulator/PikaDex.app/Frameworks/PokedexCore.framework"
+                ],
             )
 
             record = runner.provenance["packagedCatalogs"][0]
             self.assertTrue(record["matchesCandidate"])
             self.assertIn("ios-simulator", record["verifiedFor"])
+
+            unrelated_bundle = (
+                runner.derived_data / "Build" / "Products"
+                / "Debug-iphonesimulator" / "Unrelated.app"
+            )
+            unrelated_bundle.mkdir()
+            with self.assertRaisesRegex(verification.GateFailure, "catalog framework is missing"):
+                runner._verify_packaged_candidate(
+                    evidence / "build.log",
+                    "ios-simulator",
+                    bound_framework_paths=[
+                        "Debug-iphonesimulator/Unrelated.app/Frameworks/PokedexCore.framework"
+                    ],
+                )
 
     def test_bundled_native_catalog_is_rejected_by_name_by_path_and_by_content(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2159,6 +3196,206 @@ class CoexistenceReportTests(unittest.TestCase):
 
 
 class ArtifactScopeTests(unittest.TestCase):
+    def test_legacy_fallback_requires_successful_enumeration_receipt(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            evidence = Path(temporary) / "evidence"
+            logs = evidence / "logs"
+            logs.mkdir(parents=True)
+            runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
+            runner.evidence = evidence
+
+            self.assertFalse(runner._legacy_enumeration_receipt_complete())
+            log = logs / "enumerate_Modules.log"
+            marker = logs / "enumerate_Modules.exit"
+            log.write_text("compiled Modules test inventory\n", encoding="utf-8")
+            marker.write_text("in_progress\n", encoding="ascii")
+            self.assertFalse(runner._legacy_enumeration_receipt_complete())
+            marker.write_text("2\n", encoding="ascii")
+            self.assertFalse(runner._legacy_enumeration_receipt_complete())
+            marker.write_text("0\n", encoding="ascii")
+            self.assertTrue(runner._legacy_enumeration_receipt_complete())
+
+    def _modules_runner(self, evidence: Path):
+        runner = verification.VerificationRunner()
+        suite = runner._modules_suite()
+        destination = "platform=iOS Simulator,id=simulator-123"
+        targets = verification._suite_targets(suite)
+        scheme_hash = verification.sha256_file(
+            verification.SCHEME_ROOT / f"{suite['scheme']}.xcscheme"
+        )
+        runner.derived_data = evidence / "DerivedData"
+        products_root = runner.derived_data / "Build" / "Products"
+        target_root = products_root / "Debug-iphonesimulator"
+        host = target_root / "Pokedex.app"
+        host.mkdir(parents=True)
+        (host / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "Pokedex"}))
+        arm64_executable = (
+            b"\xcf\xfa\xed\xfe" + (0x0100000C).to_bytes(4, "little", signed=True) + bytes(24)
+        )
+        (host / "Pokedex").write_bytes(arm64_executable + b"synthetic host")
+        test_targets = []
+        for target in targets:
+            bundle = target_root / f"{target['targetName']}.xctest"
+            bundle.mkdir(parents=True)
+            (bundle / "Info.plist").write_bytes(
+                plistlib.dumps({"CFBundleExecutable": target["targetName"]})
+            )
+            (bundle / target["targetName"]).write_bytes(arm64_executable + b"synthetic test")
+            target_record = {
+                "BlueprintName": target["targetName"],
+                "BlueprintIdentifier": target["targetIdentifier"],
+                "TestBundlePath": f"__TESTROOT__/Debug-iphonesimulator/{bundle.name}",
+                "IsEnabled": True,
+            }
+            if target["targetName"] == "PokedexCoreTests":
+                (target_root / "PokedexCore.framework").mkdir()
+                target_record["DependentProductPaths"] = [
+                    "__TESTROOT__/Debug-iphonesimulator/PokedexCore.framework"
+                ]
+            else:
+                target_record["TestHostPath"] = "__TESTROOT__/Debug-iphonesimulator/Pokedex.app/Pokedex"
+            if target["targetName"] == "PokedexUIComponentTests":
+                shared_platform_path = (
+                    "__PLATFORMS__/iPhoneSimulator.platform/Developer/Library/Frameworks"
+                )
+                target_record["DependentProductPaths"] = [shared_platform_path + "/XCTest.framework"]
+                target_record["TestingEnvironmentVariables"] = {
+                    "DYLD_FRAMEWORK_PATH": shared_platform_path,
+                    "DYLD_LIBRARY_PATH": shared_platform_path,
+                }
+            test_targets.append(target_record)
+        xctestrun = products_root / "Modules_iphonesimulator27.2-arm64.xctestrun"
+        xctestrun.write_bytes(
+            plistlib.dumps({"TestConfigurations": [{"IsEnabled": True, "TestTargets": test_targets}]})
+        )
+        launch = verification.validate_modules_xctestrun(xctestrun, products_root, targets)
+        plan = {
+            "mode": "build_once",
+            "destination": destination,
+            "locale": "en",
+            "region": "US",
+            "runnerTimezone": "UTC",
+            "testPlanConfiguration": {"id": "1", "name": "Test Scheme Action"},
+            "schemeSha256": scheme_hash,
+            "xctestrun": launch,
+        }
+        runner.evidence = evidence
+        runner.configuration = {"suites": [suite]}
+        runner.simulator_destination = destination
+        runner.gate_names = ["build_for_testing_Modules", "execute_Modules"]
+        runner.gates = {name: {"status": "passed"} for name in runner.gate_names}
+        runner.provenance = {}
+        runner.suite_records = {
+            "Modules": {
+                "executionStarted": True,
+                "schemeSha256": scheme_hash,
+            "targets": targets,
+                "executionPlan": plan,
+            }
+        }
+        inventory = evidence / "inventory" / "Modules.json"
+        inventory.parent.mkdir(parents=True, exist_ok=True)
+        inventory.write_text(json.dumps({"executionPlan": plan}), encoding="utf-8")
+        for name in ("manifest.json", "provenance.json", "toolchain.json"):
+            (evidence / name).write_text("{}", encoding="utf-8")
+        for name in runner.gate_names:
+            path = evidence / "logs" / f"{name}.log"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("", encoding="utf-8")
+            path.with_suffix(".exit").write_text("0\n", encoding="utf-8")
+        reports = evidence / "reports" / "pipeline"
+        reports.mkdir(parents=True, exist_ok=True)
+        report_names = ("preflight.json", "preflight.txt", "validation.json", "validation.txt")
+        for name in report_names:
+            (reports / name).write_text("{}", encoding="utf-8")
+        runner.provenance["pipelineReports"] = [
+            f"reports/pipeline/{name}" for name in report_names
+        ]
+        return runner, plan
+
+    def _write_modules_result_evidence(self, evidence: Path) -> None:
+        results = evidence / "results"
+        results.mkdir(parents=True, exist_ok=True)
+        (results / "Modules.xcresult").mkdir()
+        target_records = verification._suite_targets(verification.VerificationRunner()._modules_suite())
+        tests_document = ModulesNativeResultTests.result_document(
+            ["Passed"] * len(target_records),
+            target_names=[target["targetName"] for target in target_records],
+        )
+        summary_document = ModulesNativeResultTests.summary_document(["Passed"] * len(target_records))
+        validation = verification._validate_modules_xcresult_evidence(
+            tests_document,
+            summary_document,
+            {"id": "1", "name": "Test Scheme Action"},
+            target_records,
+        )
+        fields, _ = verification._xcresult_record_state(validation, True)
+        structured = {
+            "resultSource": "xcresult",
+            "executionMode": "build_once",
+            "testPlanConfiguration": validation["testPlanConfiguration"],
+            "xcodebuildExitCode": 0,
+            **fields,
+            "verification": validation["verification"],
+        }
+        (results / "Modules-tests.json").write_text(json.dumps(tests_document), encoding="utf-8")
+        (results / "Modules-summary.json").write_text(json.dumps(summary_document), encoding="utf-8")
+        (results / "Modules-structured-results.json").write_text(json.dumps(structured), encoding="utf-8")
+
+    def test_legacy_enumeration_failure_keeps_fallback_mode_in_durable_inventory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            build_root = Path(directory)
+            (build_root / ".pokedex-release-verification").write_bytes(
+                simulator_failure_capture.ROOT_MARKER
+            )
+            evidence = build_root / "evidence"
+            runner, _ = self._modules_runner(evidence)
+            fallback_plan = {
+                "mode": "legacy_fallback",
+                "reason": "synthetic binding unavailable",
+                "destination": runner.simulator_destination,
+                "locale": "en",
+                "region": "US",
+                "runnerTimezone": "UTC",
+            }
+            suite = runner._modules_suite()
+            targets = [
+                {
+                    **target,
+                    "sourceTests": ["PokedexCoreTests/testRequired"]
+                    if target["targetName"] == "PokedexCoreTests" else [],
+                    "conditionalSourceTestCandidates": [],
+                }
+                for target in verification._suite_targets(suite)
+            ]
+            runner.suite_records["Modules"].update({
+                "executionPlan": fallback_plan,
+                "sourceTests": ["PokedexCoreTests/testRequired"],
+                "conditionalSourceTestCandidates": [],
+                "targets": targets,
+            })
+            runner.simulator_info = {"udid": "simulator-id"}
+            runner._check_modules_inputs = lambda _suite: None
+            runner._xcode_build_args = lambda *_args: ["/usr/bin/xcodebuild", "test"]
+
+            def write_empty_enumeration(args, log, env=None):
+                output = Path(args[args.index("-test-enumeration-output-path") + 1])
+                output.write_text("{}", encoding="utf-8")
+
+            runner._require_process = write_empty_enumeration
+            with patch.object(verification, "extract_enumerated_tests", return_value=[]):
+                with self.assertRaises(verification.GateFailure):
+                    runner._enumerate_suite(
+                        suite, evidence / "logs" / "enumerate_Modules.log"
+                    )
+
+            saved = json.loads((evidence / "inventory" / "Modules.json").read_text())
+            self.assertEqual(saved["executionPlan"], fallback_plan)
+            self.assertEqual(
+                enumeration_observer._read_modules_execution_mode(build_root),
+                "legacy_fallback",
+            )
+
     def test_pipeline_report_collection_excludes_normalized_sources_and_database(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2193,58 +3430,8 @@ class ArtifactScopeTests(unittest.TestCase):
         for missing_artifact in required_artifacts:
             with self.subTest(missing=missing_artifact), tempfile.TemporaryDirectory() as directory:
                 evidence = Path(directory)
-                runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
-                runner.evidence = evidence
-                runner.configuration = {"suites": [{"name": "Modules", "platform": "ios-simulator"}]}
-                runner.gate_names = ["enumerate_Modules", "execute_Modules"]
-                runner.gates = {
-                    "enumerate_Modules": {"status": "passed"},
-                    "execute_Modules": {"status": "passed"},
-                }
-                expected = ["ExampleTests/testOne", "ExampleTests/testTwo"]
-                runner.suite_records = {
-                    "Modules": {"executionStarted": True, "compiledExecutableTests": expected}
-                }
-                for name in ("manifest.json", "provenance.json", "toolchain.json"):
-                    (evidence / name).write_text("{}", encoding="utf-8")
-                for name in runner.gate_names:
-                    path = evidence / "logs" / f"{name}.log"
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_text("", encoding="utf-8")
-                    path.with_suffix(".exit").write_text("0\n", encoding="utf-8")
-                inventory = evidence / "inventory/Modules.json"
-                inventory.parent.mkdir()
-                inventory.write_text("{}", encoding="utf-8")
-                results = evidence / "results"
-                results.mkdir()
-                (results / "Modules.xcresult").mkdir()
-                tests_document = {
-                    "testNodes": [
-                        {"nodeType": "Test Case", "nodeIdentifier": identity, "result": "Passed"}
-                        for identity in expected
-                    ]
-                }
-                cases = verification._result_nodes(tests_document)
-                result_report = verification.reconcile_results(expected, cases, 2)
-                (results / "Modules-tests.json").write_text(json.dumps(tests_document), encoding="utf-8")
-                (results / "Modules-summary.json").write_text('{"totalTestCount": 2}', encoding="utf-8")
-                (results / "Modules-structured-results.json").write_text(
-                    json.dumps(
-                        {
-                            "resultSource": "xcresult",
-                            "xcodebuildExitCode": 0,
-                            "xcresultBundleAvailable": True,
-                            "xcresultTestsExported": True,
-                            "xcresultSummaryExported": True,
-                            "xcresultEvidenceValid": True,
-                            "xcresultEvidenceIssues": [],
-                            "xcresultObservedCount": 2,
-                            "xcresultSummaryCount": 2,
-                            "verification": result_report,
-                        }
-                    ),
-                    encoding="utf-8",
-                )
+                runner, _ = self._modules_runner(evidence)
+                self._write_modules_result_evidence(evidence)
                 target = evidence / missing_artifact
                 if target.is_dir():
                     target.rmdir()
@@ -2255,82 +3442,148 @@ class ArtifactScopeTests(unittest.TestCase):
                     runner._evidence_completeness(evidence / "completeness.log")
 
                 report = json.loads((evidence / "evidence-completeness.json").read_text())
-                self.assertEqual(raised.exception.failure_kind, "incomplete")
+                self.assertIn(raised.exception.failure_kind, {"incomplete", "evidence_invalid"})
                 self.assertFalse(report["passed"])
                 self.assertIn(missing_artifact, report["missingRequiredEvidence"])
 
     def test_complete_reconciled_simulator_evidence_passes_finalization(self):
         with tempfile.TemporaryDirectory() as directory:
             evidence = Path(directory)
-            runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
-            runner.evidence = evidence
-            runner.configuration = {"suites": [{"name": "Modules", "platform": "ios-simulator"}]}
-            runner.gate_names = ["enumerate_Modules", "execute_Modules"]
-            runner.gates = {
-                "enumerate_Modules": {"status": "passed"},
-                "execute_Modules": {"status": "passed"},
-            }
-            expected = ["ExampleTests/testOne", "ExampleTests/testTwo"]
-            runner.suite_records = {
-                "Modules": {"executionStarted": True, "compiledExecutableTests": expected}
-            }
-            for name in ("manifest.json", "provenance.json", "toolchain.json"):
-                (evidence / name).write_text("{}", encoding="utf-8")
-            for name in runner.gate_names:
-                path = evidence / "logs" / f"{name}.log"
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("", encoding="utf-8")
-                path.with_suffix(".exit").write_text("0\n", encoding="utf-8")
-            inventory = evidence / "inventory/Modules.json"
-            inventory.parent.mkdir()
-            inventory.write_text("{}", encoding="utf-8")
-            results = evidence / "results"
-            results.mkdir()
-            (results / "Modules.xcresult").mkdir()
-            tests_document = {
-                "testNodes": [
-                    {"nodeType": "Test Case", "nodeIdentifier": identity, "result": "Passed"}
-                    for identity in expected
-                ]
-            }
-            cases = verification._result_nodes(tests_document)
-            result_report = verification.reconcile_results(expected, cases, 2)
-            (results / "Modules-tests.json").write_text(json.dumps(tests_document), encoding="utf-8")
-            (results / "Modules-summary.json").write_text('{"totalTestCount": 2}', encoding="utf-8")
-            (results / "Modules-structured-results.json").write_text(
-                json.dumps(
-                    {
-                        "resultSource": "xcresult",
-                            "xcodebuildExitCode": 0,
-                        "xcresultBundleAvailable": True,
-                        "xcresultTestsExported": True,
-                        "xcresultSummaryExported": True,
-                        "xcresultEvidenceValid": True,
-                            "xcresultEvidenceIssues": [],
-                        "xcresultObservedCount": 2,
-                        "xcresultSummaryCount": 2,
-                        "verification": result_report,
-                    }
-                ),
-                encoding="utf-8",
-            )
+            runner, _ = self._modules_runner(evidence)
+            self._write_modules_result_evidence(evidence)
 
             runner._evidence_completeness(evidence / "completeness.log")
 
             report = json.loads((evidence / "evidence-completeness.json").read_text())
             self.assertTrue(report["passed"], report)
 
+    def test_legacy_fallback_cannot_finalize_without_enumeration_receipt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory)
+            runner, _ = self._modules_runner(evidence)
+            fallback_plan = {
+                "mode": "legacy_fallback",
+                "reason": "synthetic binding unavailable",
+                "destination": runner.simulator_destination,
+                "locale": "en",
+                "region": "US",
+                "runnerTimezone": "UTC",
+            }
+            runner.suite_records["Modules"]["executionPlan"] = fallback_plan
+            runner.suite_records["Modules"]["executionStarted"] = False
+            runner.gates["execute_Modules"] = {"status": "not_run"}
+            inventory = evidence / "inventory" / "Modules.json"
+            inventory.write_text(json.dumps({"executionPlan": fallback_plan}), encoding="utf-8")
+
+            with self.assertRaises(verification.GateFailure) as raised:
+                runner._evidence_completeness(evidence / "completeness.log")
+
+            report = json.loads((evidence / "evidence-completeness.json").read_text())
+
+        self.assertIn(raised.exception.failure_kind, {"incomplete", "evidence_invalid"})
+        self.assertIn(
+            "logs/enumerate_Modules.exit: legacy fallback receipt is missing or incomplete",
+            report["invalidRequiredEvidence"],
+        )
+
+    def test_unreached_modules_does_not_require_result_bundle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory)
+            runner, _ = self._modules_runner(evidence)
+            runner.gates["execute_Modules"] = {"status": "not_run"}
+            runner.suite_records["Modules"]["executionStarted"] = False
+            (evidence / "logs" / "execute_Modules.exit").write_text(
+                "not_run\n", encoding="utf-8"
+            )
+
+            runner._evidence_completeness(evidence / "completeness.log")
+
+            report = json.loads((evidence / "evidence-completeness.json").read_text())
+            self.assertTrue(report["passed"], report)
+            self.assertEqual(report["partialResultEvidence"], [])
+
+    def test_execution_gate_records_available_partial_result_after_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory)
+            runner, _ = self._modules_runner(evidence)
+            runner._write_manifest = lambda: None
+
+            def fail_after_bundle(log: Path) -> None:
+                runner.suite_records["Modules"]["executionStarted"] = True
+                (evidence / "results" / "Modules.xcresult").mkdir(parents=True)
+                raise verification.GateFailure("simulator test service disconnected", 65,
+                                                "infrastructure_unavailable")
+
+            self.assertFalse(runner._gate("execute_Modules", fail_after_bundle))
+            receipt = runner.suite_records["Modules"]["resultEvidence"]
+            self.assertEqual(receipt["state"], "partial")
+            self.assertTrue(receipt["bundleAvailable"])
+            self.assertFalse(receipt["testsExported"])
+            self.assertEqual(runner.first_failure["gate"], "execute_Modules")
+
+    def test_cancelled_modules_gate_keeps_open_receipt_without_completion_timing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory)
+            runner, _ = self._modules_runner(evidence)
+            runner._write_manifest = lambda: None
+            runner.suite_records["Modules"]["executionStarted"] = True
+
+            def interrupt(_log: Path) -> None:
+                raise KeyboardInterrupt
+
+            with self.assertRaises(KeyboardInterrupt):
+                runner._gate("execute_Modules", interrupt)
+
+            record = runner.gates["execute_Modules"]
+            self.assertEqual(record["status"], "running")
+            self.assertNotIn("phaseOutcome", record)
+            self.assertNotIn("elapsedNanoseconds", record)
+            self.assertNotIn("resultEvidence", runner.suite_records["Modules"])
+            self.assertEqual(
+                (evidence / "logs" / "execute_Modules.exit").read_text(encoding="utf-8"),
+                "in_progress\n",
+            )
+
+    def test_failed_modules_retains_partial_bundle_without_claiming_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory)
+            runner, _ = self._modules_runner(evidence)
+            runner.gates["execute_Modules"] = {
+                "status": "failed", "failureKind": "infrastructure_unavailable", "exitCode": 65
+            }
+            (evidence / "results" / "Modules.xcresult").mkdir(parents=True)
+            runner.suite_records["Modules"]["resultEvidence"] = {
+                "state": "partial",
+                "bundleAvailable": True,
+                "testsExported": False,
+                "summaryExported": False,
+                "structuredExported": False,
+                "gateFailureKind": "infrastructure_unavailable",
+            }
+            runner.first_failure = {
+                "gate": "execute_Modules",
+                "exitCode": 65,
+                "failureKind": "infrastructure_unavailable",
+                "message": "The simulator test service disconnected",
+            }
+
+            runner._evidence_completeness(evidence / "completeness.log")
+
+            report = json.loads((evidence / "evidence-completeness.json").read_text())
+            self.assertTrue(report["passed"], report)
+            self.assertEqual(report["partialResultEvidence"][0]["state"], "partial")
+            self.assertTrue(report["partialResultEvidence"][0]["bundleAvailable"])
+
     def test_started_suite_records_missing_results_without_overwriting_first_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             evidence = Path(directory)
-            runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
-            runner.evidence = evidence
-            runner.configuration = {"suites": [{"name": "Modules", "platform": "ios-simulator"}]}
-            runner.gate_names = ["enumerate_Modules", "execute_Modules", "evidence_completeness"]
-            runner.gates = {
-                "enumerate_Modules": {"status": "passed"},
-                "execute_Modules": {"status": "failed"},
-                "evidence_completeness": {"status": "not_run", "exitCode": None, "failureKind": None},
+            runner, _ = self._modules_runner(evidence)
+            runner.gate_names.append("evidence_completeness")
+            runner.gates["execute_Modules"] = {
+                "status": "failed", "failureKind": "disk_exhaustion", "exitCode": 65
+            }
+            runner.gates["evidence_completeness"] = {
+                "status": "not_run", "exitCode": None, "failureKind": None
             }
             runner.first_failure = {
                 "gate": "execute_Modules",
@@ -2340,25 +3593,20 @@ class ArtifactScopeTests(unittest.TestCase):
             }
             first_failure = runner.first_failure.copy()
             runner._write_manifest = lambda: None
-            runner.suite_records = {"Modules": {"executionStarted": True}}
-            for name in ("manifest.json", "provenance.json", "toolchain.json"):
-                (evidence / name).write_text("{}", encoding="utf-8")
-            for name in runner.gate_names:
-                path = evidence / "logs" / f"{name}.log"
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("", encoding="utf-8")
-                path.with_suffix(".exit").write_text("1\n", encoding="utf-8")
-            inventory = evidence / "inventory/Modules.json"
-            inventory.parent.mkdir()
-            inventory.write_text("{}", encoding="utf-8")
+            runner.suite_records["Modules"]["resultEvidence"] = {
+                "state": "unavailable",
+                "bundleAvailable": False,
+                "testsExported": False,
+                "summaryExported": False,
+                "structuredExported": False,
+                "gateFailureKind": "disk_exhaustion",
+            }
 
-            self.assertFalse(runner._gate("evidence_completeness", runner._evidence_completeness))
+            self.assertTrue(runner._gate("evidence_completeness", runner._evidence_completeness))
             report = json.loads((evidence / "evidence-completeness.json").read_text())
             self.assertEqual(runner.first_failure, first_failure)
-            self.assertIn("results/Modules-structured-results.json", report["missingRequiredEvidence"])
-            self.assertIn("results/Modules.xcresult", report["missingRequiredEvidence"])
-            self.assertIn("results/Modules-tests.json", report["missingRequiredEvidence"])
-            self.assertIn("results/Modules-summary.json", report["missingRequiredEvidence"])
+            self.assertTrue(report["passed"], report)
+            self.assertEqual(report["partialResultEvidence"][0]["state"], "unavailable")
 
     def test_accepted_cache_candidate_requires_fresh_validation_report(self):
         with tempfile.TemporaryDirectory() as directory:

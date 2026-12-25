@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Watch the Modules enumeration gate and retain its Xcode result bundle.
+"""Retain enumeration diagnostics when Modules uses the legacy fallback.
 
-The observer copies the result into private run staging as soon as the gate
-finishes. The workflow publishes that staged copy after canonical verification,
-so diagnostic files cannot affect the verifier's evidence checks.
+The bound Modules path writes its result bundle directly under evidence. The
+legacy fallback still stages the enumeration result for workflow publication.
 """
 
 from __future__ import annotations
@@ -266,6 +265,44 @@ def _read_enumeration_log(build_root: Path) -> tuple[str, bool]:
             os.close(log_fd)
     finally:
         os.close(descriptor)
+
+
+def _read_modules_execution_mode(build_root: Path) -> str | None:
+    try:
+        inventory_fd = _open_directory_chain(build_root, ("evidence", "inventory"))
+    except CaptureProblem as error:
+        if str(error).startswith("missing reason="):
+            return None
+        raise
+    try:
+        try:
+            descriptor = os.open(
+                "Modules.json",
+                os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+                dir_fd=inventory_fd,
+            )
+        except FileNotFoundError:
+            return None
+        except OSError as error:
+            raise CaptureProblem("inspection_failed reason=modules_plan_open") from error
+        try:
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_LOG_TAIL_BYTES:
+                raise CaptureProblem("inspection_failed reason=modules_plan_invalid")
+            raw = os.read(descriptor, MAX_LOG_TAIL_BYTES + 1)
+        finally:
+            os.close(descriptor)
+    finally:
+        os.close(inventory_fd)
+    try:
+        inventory = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise CaptureProblem("inspection_failed reason=modules_plan_invalid") from error
+    plan = inventory.get("executionPlan") if isinstance(inventory, dict) else None
+    mode = plan.get("mode") if isinstance(plan, dict) else None
+    if mode in {"build_once", "legacy_fallback"}:
+        return mode
+    return None
 
 
 def _reported_modules_name(build_root: Path) -> tuple[str | None, str | None]:
@@ -896,6 +933,17 @@ def _read_capture_record(stage_fd: int) -> dict:
 
 
 def publish_staged_capture(build_root: Path) -> str:
+    return _publish_staged_capture(build_root, legacy_fallback_only=False)
+
+
+def _publish_staged_capture(build_root: Path, *, legacy_fallback_only: bool) -> str:
+    if legacy_fallback_only:
+        mode = _read_modules_execution_mode(build_root)
+        if mode != "legacy_fallback":
+            outcome = status_line("not_applicable", reason="modules_legacy_fallback_not_selected")
+            if not append_status(build_root, outcome):
+                return "enumeration_xcresult_capture=inspection_failed reason=status_write"
+            return outcome
     stage_fd = None
     destination_fd = None
     record: dict = {
@@ -1095,11 +1143,22 @@ def _wait_for_modules_gate(
     verifier_pid: int,
     timeout_seconds: int,
     poll_seconds: float = OBSERVER_POLL_SECONDS,
+    legacy_fallback_only: bool = False,
 ) -> int | None:
     if verifier_pid <= 1 or timeout_seconds <= 0:
         raise CaptureProblem("inspection_failed reason=observer_arguments_invalid")
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
+        mode = None
+        if legacy_fallback_only:
+            mode = _read_modules_execution_mode(build_root)
+            if mode == "build_once":
+                return None
+            if mode is None:
+                if not _process_is_running(verifier_pid):
+                    return None
+                time.sleep(min(poll_seconds, max(0.0, deadline - time.monotonic())))
+                continue
         state, exit_code = _read_gate_exit(
             build_root,
             retry_seconds=min(
@@ -1112,6 +1171,8 @@ def _wait_for_modules_gate(
         if not _process_is_running(verifier_pid):
             if state == "in_progress":
                 raise CaptureProblem("inspection_failed reason=enumerate_Modules_gate_incomplete")
+            if mode == "legacy_fallback":
+                raise CaptureProblem("inspection_failed reason=legacy_enumeration_receipt_missing")
             return None
         time.sleep(min(poll_seconds, max(0.0, deadline - time.monotonic())))
     raise CaptureProblem(f"inspection_failed reason=enumeration_observer_timeout seconds={timeout_seconds}")
@@ -1126,13 +1187,20 @@ def observe_enumeration_result(
     max_bytes: int = MAX_BUNDLE_BYTES,
     copy_timeout_seconds: int = MAX_COPY_SECONDS,
     poll_seconds: float = OBSERVER_POLL_SECONDS,
+    legacy_fallback_only: bool = False,
 ) -> str:
     """Wait for the gate marker, then copy its logged result before later gates run."""
     try:
         gate_exit_code = _wait_for_modules_gate(
-            build_root, verifier_pid, timeout_seconds, poll_seconds
+            build_root,
+            verifier_pid,
+            timeout_seconds,
+            poll_seconds,
+            legacy_fallback_only=legacy_fallback_only,
         )
         if gate_exit_code is None:
+            if legacy_fallback_only:
+                return status_line("not_applicable", reason="modules_legacy_fallback_not_selected")
             raise CaptureProblem("missing reason=enumerate_Modules_gate_not_reached")
         record = _capture_to_staging(
             build_root,
@@ -1187,10 +1255,14 @@ def main() -> int:
     parser.add_argument("--watch-verifier-pid", type=int)
     parser.add_argument("--wait-timeout-seconds", type=int, default=MAX_OBSERVER_SECONDS)
     parser.add_argument("--publish-staged", action="store_true")
+    parser.add_argument("--legacy-fallback-only", action="store_true")
     arguments = parser.parse_args()
     try:
         if arguments.publish_staged:
-            outcome = publish_staged_capture(arguments.build_root)
+            outcome = _publish_staged_capture(
+                arguments.build_root,
+                legacy_fallback_only=arguments.legacy_fallback_only,
+            )
         elif arguments.watch_verifier_pid is not None:
             outcome = observe_enumeration_result(
                 arguments.build_root,
@@ -1199,6 +1271,7 @@ def main() -> int:
                 max_files=arguments.max_files,
                 max_bytes=arguments.max_bytes,
                 copy_timeout_seconds=arguments.copy_timeout_seconds,
+                legacy_fallback_only=arguments.legacy_fallback_only,
             )
         else:
             outcome = capture_enumeration_xcresult(

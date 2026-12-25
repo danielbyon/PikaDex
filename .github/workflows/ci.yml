@@ -232,6 +232,7 @@ jobs:
           python3 Scripts/ci_catalog_verification.py app &
           verifier_pid=$!
           python3 Scripts/capture_enumeration_xcresult.py "$PIKADEX_RELEASE_BUILD_ROOT" \
+            --legacy-fallback-only \
             --watch-verifier-pid "$verifier_pid" \
             --wait-timeout-seconds 7200 \
             --max-files 10000 \
@@ -244,11 +245,11 @@ jobs:
           wait "$observer_pid"
           observer_status=$?
           if [ "$observer_status" -ne 0 ]; then
-            printf '::error::Enumeration result observer failed with status %s; canonical verifier status is %s\n' "$observer_status" "$verifier_status"
+            printf '::error::Legacy enumeration observer failed with status %s; canonical verifier status is %s\n' "$observer_status" "$verifier_status"
           fi
           exit "$verifier_status"
 
-      # Publish the staged enumeration result and sample surviving processes before cleanup.
+      # Publish legacy fallback diagnostics and sample surviving processes before cleanup.
       - name: Capture hosted simulator diagnostics
         if: always()
         continue-on-error: true
@@ -294,9 +295,10 @@ jobs:
             exit 1
           fi
 
-          # Publish the copy staged by the concurrent enumeration observer.
+          # Publish only a legacy fallback copy staged by the existing observer.
           python3 Scripts/capture_enumeration_xcresult.py "$build_root" \
-            --publish-staged
+            --publish-staged \
+            --legacy-fallback-only
 
           python3 -m Scripts.capture_simulator_failure snapshot "$build_root" \
             "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')"
