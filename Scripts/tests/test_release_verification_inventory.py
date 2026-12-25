@@ -376,6 +376,491 @@ class MultiTargetMembershipTests(unittest.TestCase):
                     self.inventory()
 
 
+class ModulesNativePlanTests(unittest.TestCase):
+    def setUp(self):
+        self.suite = next(
+            suite for suite in verification._load_config()["suites"] if suite["name"] == "Modules"
+        )
+
+    def test_checked_in_plan_replaces_source_and_compiled_case_inventory(self):
+        record = verification.verify_scheme_and_target_membership(
+            verification.REPOSITORY_ROOT, self.suite
+        )
+
+        self.assertEqual(record["testPlan"], "ModulesNative")
+        self.assertEqual(record["testPlanConfiguration"], "Debug")
+        self.assertEqual(
+            {target["targetName"] for target in record["targets"]},
+            {
+                "PokedexUIComponentTests",
+                "DesignSystemTests",
+                "PokedexCoreTests",
+                "PokedexFeaturesTests",
+                "PokedexRenderingTests",
+            },
+        )
+        self.assertNotIn("sourceTests", record)
+
+    def test_scheme_test_action_configuration_matches_plan_configuration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / self.suite["testPlanPath"]).write_bytes(
+                (verification.REPOSITORY_ROOT / self.suite["testPlanPath"]).read_bytes()
+            )
+            scheme_root = root / "schemes"
+            scheme_root.mkdir()
+            scheme_path = scheme_root / "Modules.xcscheme"
+            scheme_path.write_text(
+                "<Scheme><TestAction buildConfiguration=\"Release\">"
+                "<TestPlans><TestPlanReference reference=\"container:ModulesNative.xctestplan\" "
+                "default=\"YES\" /></TestPlans></TestAction></Scheme>",
+                encoding="utf-8",
+            )
+            with patch.object(verification, "SCHEME_ROOT", scheme_root):
+                with self.assertRaisesRegex(verification.VerificationError, "configuration"):
+                    verification.verify_scheme_and_target_membership(root, self.suite)
+
+    def test_plan_rejects_filters_and_target_drift(self):
+        original = json.loads((verification.REPOSITORY_ROOT / "ModulesNative.xctestplan").read_text())
+        for mutate, message in (
+            (lambda plan: plan["testTargets"][0].update(skippedTests=["SomeTests/testOne"]), "filters"),
+            (lambda plan: plan["testTargets"][0]["target"].update(identifier="OTHER"), "targets differ"),
+        ):
+            with self.subTest(message=message), tempfile.TemporaryDirectory() as directory:
+                plan = json.loads(json.dumps(original))
+                mutate(plan)
+                path = Path(directory) / "ModulesNative.xctestplan"
+                path.write_text(json.dumps(plan), encoding="utf-8")
+                with self.assertRaisesRegex(verification.VerificationError, message):
+                    verification._validate_modules_test_plan(self.suite, path)
+
+
+class ModulesNativeResultEvidenceTests(unittest.TestCase):
+    target_names = (
+        "PokedexUIComponentTests",
+        "DesignSystemTests",
+        "PokedexCoreTests",
+        "PokedexFeaturesTests",
+        "PokedexRenderingTests",
+    )
+
+    def expected_context(self):
+        return {
+            "testPlan": "ModulesNative",
+            "configurationName": "Debug",
+            "device": {
+                "deviceId": "simulator-id",
+                "deviceName": "iPhone 17",
+                "platform": "iOS Simulator",
+                "osVersion": "27.0",
+                "osBuildNumber": "24A434",
+            },
+        }
+
+    def documents(self):
+        tests = {
+            "devices": [{
+                "deviceId": "simulator-id",
+                "deviceName": "iPhone 17",
+                "platform": "iOS Simulator",
+                "osVersion": "27.0",
+                "osBuildNumber": "24A434",
+            }],
+            "testPlanConfigurations": [{
+                "configurationId": "1",
+                "configurationName": "Debug",
+            }],
+            "testNodes": [
+                {
+                    "nodeType": "Test Plan",
+                    "name": "ModulesNative",
+                    "result": "Passed",
+                    "children": [
+                        {
+                            "nodeType": "Unit test bundle",
+                            "name": f"{name}.xctest",
+                            "result": "Passed",
+                            "children": [
+                                {
+                                    "nodeType": "Test Suite",
+                                    "name": f"{name} suite",
+                                    "result": "Passed",
+                                    "children": [
+                                        {"nodeType": "Test Case", "name": "testOne", "result": "Passed"}
+                                    ],
+                                }
+                            ],
+                        }
+                        for name in self.target_names
+                    ],
+                }
+            ]
+        }
+        summary = {
+            "result": "Passed",
+            "totalTestCount": 5,
+            "passedTests": 5,
+            "failedTests": 0,
+            "skippedTests": 0,
+            "devicesAndConfigurations": [{
+                "device": {
+                    "deviceId": "simulator-id",
+                    "deviceName": "iPhone 17",
+                    "platform": "iOS Simulator",
+                    "osVersion": "27.0",
+                    "osBuildNumber": "24A434",
+                },
+                "failedTests": 0,
+                "skippedTests": 0,
+                "testPlanConfiguration": {
+                    "configurationId": "1",
+                    "configurationName": "Debug",
+                },
+            }],
+        }
+        targets = [{"targetName": name} for name in self.target_names]
+        return tests, summary, targets
+
+    def test_all_required_bundles_need_nonempty_successful_results(self):
+        tests, summary, targets = self.documents()
+
+        result = verification._modules_native_result_evidence(
+            tests, summary, targets, self.expected_context()
+        )
+
+        self.assertTrue(result["valid"], result)
+        self.assertEqual(len(result["bundles"]), 5)
+        self.assertTrue(all(bundle["hasExecutedTest"] for bundle in result["bundles"]))
+
+    def test_missing_bundle_and_empty_bundle_fail_closed(self):
+        tests, summary, targets = self.documents()
+        del tests["testNodes"][0]["children"][0]
+        result = verification._modules_native_result_evidence(
+            tests, summary, targets, self.expected_context()
+        )
+        self.assertFalse(result["valid"])
+        self.assertTrue(any("every required" in issue for issue in result["issues"]))
+
+        tests, summary, targets = self.documents()
+        tests["testNodes"][0]["children"][0]["children"] = []
+        result = verification._modules_native_result_evidence(
+            tests, summary, targets, self.expected_context()
+        )
+        self.assertFalse(result["valid"])
+        self.assertTrue(any("no executed test case" in issue for issue in result["issues"]))
+
+    def test_any_reported_skip_or_failure_fails_even_when_other_results_pass(self):
+        tests, summary, targets = self.documents()
+        tests["testNodes"][0]["children"][0]["children"][0]["children"][0]["result"] = "Skipped"
+        result = verification._modules_native_result_evidence(
+            tests, summary, targets, self.expected_context()
+        )
+        self.assertFalse(result["valid"])
+        self.assertTrue(any("Skipped" in issue for issue in result["issues"]))
+
+        tests, summary, targets = self.documents()
+        tests["testNodes"][0]["children"][0]["children"][0]["children"][0]["result"] = "Failed"
+        summary["result"] = "Failed"
+        summary["passedTests"] = 4
+        summary["failedTests"] = 1
+        result = verification._modules_native_result_evidence(
+            tests, summary, targets, self.expected_context()
+        )
+        self.assertFalse(result["valid"])
+        self.assertTrue(any("Failed" in issue or "failed" in issue for issue in result["issues"]))
+
+    def test_aggregate_skip_and_empty_summary_fail_closed(self):
+        tests, summary, targets = self.documents()
+        summary.update(totalTestCount=5, passedTests=4, skippedTests=1)
+        result = verification._modules_native_result_evidence(
+            tests, summary, targets, self.expected_context()
+        )
+        self.assertFalse(result["valid"])
+        self.assertTrue(any("skipped tests" in issue for issue in result["issues"]))
+
+        tests, summary, targets = self.documents()
+        summary.update(totalTestCount=0, passedTests=0)
+        result = verification._modules_native_result_evidence(
+            tests, summary, targets, self.expected_context()
+        )
+        self.assertFalse(result["valid"])
+        self.assertTrue(any("no executed tests" in issue for issue in result["issues"]))
+
+    def test_native_plan_configuration_and_destination_must_match(self):
+        changes = (
+            ("plan", lambda tests, _summary: tests["testNodes"][0].update(name="OtherPlan"), "test plan"),
+            ("configuration", lambda tests, _summary: tests["testPlanConfigurations"][0].update(configurationName="Release"), "configuration"),
+            ("destination", lambda tests, _summary: tests["devices"][0].update(deviceId="other-simulator"), "destination"),
+            ("summary destination", lambda _tests, summary: summary["devicesAndConfigurations"][0]["device"].update(deviceName="Other iPhone"), "summary destination"),
+        )
+        for label, mutate, issue_text in changes:
+            with self.subTest(metadata=label):
+                tests, summary, targets = self.documents()
+                mutate(tests, summary)
+                result = verification._modules_native_result_evidence(
+                    tests, summary, targets, self.expected_context()
+                )
+                self.assertFalse(result["valid"], result)
+                self.assertTrue(any(issue_text in issue for issue in result["issues"]), result)
+
+    def test_missing_or_malformed_skip_count_is_not_an_explicit_skip(self):
+        for value in (None, "1"):
+            with self.subTest(skip_count=value):
+                tests, summary, targets = self.documents()
+                if value is None:
+                    del summary["skippedTests"]
+                else:
+                    summary["skippedTests"] = value
+                result = verification._modules_native_result_evidence(
+                    tests, summary, targets, self.expected_context()
+                )
+                self.assertFalse(result["valid"], result)
+                self.assertFalse(result["explicitSkip"], result)
+                self.assertTrue(any("valid skippedTests" in issue for issue in result["issues"]))
+
+    def test_explicit_summary_skip_is_reported_as_skip(self):
+        tests, summary, targets = self.documents()
+        summary["skippedTests"] = 1
+        result = verification._modules_native_result_evidence(
+            tests, summary, targets, self.expected_context()
+        )
+        self.assertFalse(result["valid"], result)
+        self.assertTrue(result["explicitSkip"], result)
+
+    def test_destination_failure_or_skip_count_overrides_green_aggregate(self):
+        for key, flag, issue_text in (
+            ("failedTests", "explicitFailure", "reported 1 failed tests"),
+            ("skippedTests", "explicitSkip", "reported 1 skipped tests"),
+        ):
+            with self.subTest(count=key):
+                tests, summary, targets = self.documents()
+                summary["devicesAndConfigurations"][0][key] = 1
+                result = verification._modules_native_result_evidence(
+                    tests, summary, targets, self.expected_context()
+                )
+                self.assertFalse(result["valid"], result)
+                self.assertTrue(result[flag], result)
+                self.assertTrue(any(issue_text in issue for issue in result["issues"]), result)
+
+    def test_malformed_destination_failure_or_skip_count_is_invalid(self):
+        for key in ("failedTests", "skippedTests"):
+            with self.subTest(count=key):
+                tests, summary, targets = self.documents()
+                summary["devicesAndConfigurations"][0][key] = "0"
+                result = verification._modules_native_result_evidence(
+                    tests, summary, targets, self.expected_context()
+                )
+                self.assertFalse(result["valid"], result)
+                self.assertTrue(any(f"invalid {key} count" in issue for issue in result["issues"]))
+
+
+class ModulesNativeExecutionTests(unittest.TestCase):
+    target_names = ModulesNativeResultEvidenceTests.target_names
+
+    def make_runner(self, evidence, tests_document, summary_document, *, exit_code=0, log_text="native test log\n"):
+        runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
+        runner.evidence = evidence
+        runner.provenance = {}
+        runner.manifest = {}
+        runner.work = evidence / "work"
+        runner.derived_data = evidence / "work/DerivedData"
+        runner.candidate = evidence / "work/candidate/Pokedex.sqlite"
+        runner.simulator_destination = "platform=iOS Simulator,id=simulator-id"
+        runner.simulator_info = {
+            "identifier": "simulator-id",
+            "name": "iPhone 17",
+            "runtime": "com.apple.CoreSimulator.SimRuntime.iOS-27-0",
+        }
+        runner.suite_records = {
+            "Modules": {
+                "targets": [{"targetName": name, "targetIdentifier": name} for name in self.target_names],
+                "testPlan": "ModulesNative",
+                "testPlanConfiguration": "Debug",
+            }
+        }
+        runner._write_manifest = lambda: None
+        runner._check_modules_inputs = lambda _suite: None
+        runner._reference_artifacts = lambda: {"pair": {
+            "nativeSha256": "a" * 64, "descriptorSha256": "b" * 64,
+        }}
+        result_bundle = evidence / "results/Modules.xcresult"
+
+        def run_process(_args, _log, *, env=None):
+            result_bundle.mkdir(parents=True, exist_ok=True)
+            return exit_code
+
+        documents = {"tests": tests_document, "summary": summary_document}
+        runner._run_process = run_process
+        runner._export_xcresult = lambda _bundle, kind, _name, _log: documents[kind]
+        log = evidence / "logs/execute_Modules.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(log_text, encoding="utf-8")
+        return runner, log
+
+    def test_execution_records_native_plan_evidence_without_case_reconciliation(self):
+        tests, summary, _targets = ModulesNativeResultEvidenceTests().documents()
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory) / "evidence"
+            runner, log = self.make_runner(evidence, tests, summary)
+
+            runner._execute_suite(
+                {"name": "Modules", "scheme": "Modules", "platform": "ios-simulator",
+                 "testPlan": "ModulesNative"},
+                log,
+            )
+
+            result = json.loads((evidence / "results/Modules-structured-results.json").read_text())
+            self.assertEqual(result["executionMode"], "native-test-plan")
+            self.assertEqual(result["testPlan"], "ModulesNative")
+            self.assertTrue(result["nativeEvidence"]["valid"])
+            self.assertNotIn("fallbackNotes", result)
+            self.assertNotIn("verification", result)
+
+    def test_passing_console_log_cannot_replace_missing_native_result(self):
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory) / "evidence"
+            runner, log = self.make_runner(evidence, None, None)
+
+            with self.assertRaises(verification.GateFailure) as raised:
+                runner._execute_suite(
+                    {"name": "Modules", "scheme": "Modules", "platform": "ios-simulator",
+                     "testPlan": "ModulesNative"},
+                    log,
+                )
+
+            result = json.loads((evidence / "results/Modules-structured-results.json").read_text())
+            self.assertEqual(raised.exception.exit_code, 1)
+            self.assertEqual(result["xcodebuildExitCode"], 0)
+            self.assertFalse(result["nativeEvidence"]["valid"])
+            self.assertEqual(result["resultSource"], "xcresult")
+            self.assertNotIn("fallbackNotes", result)
+
+    def test_missing_skip_count_is_invalid_evidence_not_an_explicit_skip(self):
+        tests, summary, _targets = ModulesNativeResultEvidenceTests().documents()
+        del summary["skippedTests"]
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory) / "evidence"
+            runner, log = self.make_runner(evidence, tests, summary)
+
+            with self.assertRaises(verification.GateFailure) as raised:
+                runner._execute_suite(
+                    {"name": "Modules", "scheme": "Modules", "platform": "ios-simulator",
+                     "testPlan": "ModulesNative"},
+                    log,
+                )
+
+            self.assertEqual(raised.exception.failure_kind, "evidence_invalid")
+            result = json.loads((evidence / "results/Modules-structured-results.json").read_text())
+            self.assertFalse(result["nativeEvidence"]["explicitSkip"])
+
+    def test_explicit_skip_is_classified_as_unexpected_skip(self):
+        tests, summary, _targets = ModulesNativeResultEvidenceTests().documents()
+        summary["skippedTests"] = 1
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory) / "evidence"
+            runner, log = self.make_runner(evidence, tests, summary)
+
+            with self.assertRaises(verification.GateFailure) as raised:
+                runner._execute_suite(
+                    {"name": "Modules", "scheme": "Modules", "platform": "ios-simulator",
+                     "testPlan": "ModulesNative"},
+                    log,
+                )
+
+            self.assertEqual(raised.exception.failure_kind, "unexpected_skip")
+
+    def test_recognized_command_failure_precedes_explicit_skip(self):
+        tests, summary, _targets = ModulesNativeResultEvidenceTests().documents()
+        summary["skippedTests"] = 1
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory) / "evidence"
+            runner, log = self.make_runner(
+                evidence,
+                tests,
+                summary,
+                exit_code=65,
+                log_text="Test Case '-[PokedexCoreTests Example testOne]' failed (0.001 seconds).\n",
+            )
+
+            with self.assertRaises(verification.GateFailure) as raised:
+                runner._execute_suite(
+                    {"name": "Modules", "scheme": "Modules", "platform": "ios-simulator",
+                     "testPlan": "ModulesNative"},
+                    log,
+                )
+
+            self.assertEqual(raised.exception.failure_kind, "test_failure")
+
+    def test_destination_failure_or_skip_rejects_otherwise_green_execution(self):
+        for key, failure_kind in (
+            ("failedTests", "test_failure"),
+            ("skippedTests", "unexpected_skip"),
+        ):
+            with self.subTest(count=key), tempfile.TemporaryDirectory() as directory:
+                tests, summary, _targets = ModulesNativeResultEvidenceTests().documents()
+                summary["devicesAndConfigurations"][0][key] = 1
+                evidence = Path(directory) / "evidence"
+                runner, log = self.make_runner(evidence, tests, summary)
+
+                with self.assertRaises(verification.GateFailure) as raised:
+                    runner._execute_suite(
+                        {"name": "Modules", "scheme": "Modules", "platform": "ios-simulator",
+                         "testPlan": "ModulesNative"},
+                        log,
+                    )
+
+                self.assertEqual(raised.exception.failure_kind, failure_kind)
+
+    def test_malformed_destination_count_is_invalid_evidence(self):
+        tests, summary, _targets = ModulesNativeResultEvidenceTests().documents()
+        summary["devicesAndConfigurations"][0]["skippedTests"] = "0"
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory) / "evidence"
+            runner, log = self.make_runner(evidence, tests, summary)
+
+            with self.assertRaises(verification.GateFailure) as raised:
+                runner._execute_suite(
+                    {"name": "Modules", "scheme": "Modules", "platform": "ios-simulator",
+                     "testPlan": "ModulesNative"},
+                    log,
+                )
+
+            self.assertEqual(raised.exception.failure_kind, "evidence_invalid")
+
+    def test_execution_rejects_native_destination_mismatch(self):
+        tests, summary, _targets = ModulesNativeResultEvidenceTests().documents()
+        tests["devices"][0]["deviceId"] = "different-simulator"
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory) / "evidence"
+            runner, log = self.make_runner(evidence, tests, summary)
+
+            with self.assertRaises(verification.GateFailure) as raised:
+                runner._execute_suite(
+                    {"name": "Modules", "scheme": "Modules", "platform": "ios-simulator",
+                     "testPlan": "ModulesNative"},
+                    log,
+                )
+
+            self.assertEqual(raised.exception.failure_kind, "evidence_invalid")
+
+    def test_nonzero_xcodebuild_exit_rejects_otherwise_successful_results(self):
+        tests, summary, _targets = ModulesNativeResultEvidenceTests().documents()
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory) / "evidence"
+            runner, log = self.make_runner(evidence, tests, summary, exit_code=65)
+
+            with self.assertRaises(verification.GateFailure) as raised:
+                runner._execute_suite(
+                    {"name": "Modules", "scheme": "Modules", "platform": "ios-simulator",
+                     "testPlan": "ModulesNative"},
+                    log,
+                )
+
+            result = json.loads((evidence / "results/Modules-structured-results.json").read_text())
+            self.assertEqual(raised.exception.exit_code, 65)
+            self.assertEqual(result["xcodebuildExitCode"], 65)
+
+
 class SourceExpectationTests(unittest.TestCase):
     def test_comments_and_helpers_are_not_test_declarations(self):
         source = """
@@ -1602,7 +2087,7 @@ class SuiteConfigurationTests(unittest.TestCase):
 
         self.assertEqual(
             actual_digest,
-            "3486423e3de8ac946c177ae663b3dc741ef069cf5a5abf07d9f2790e48a838bc",
+            "cc285d90ea7dc843e52cbe43b3dfc45bf1d6d7872d4cdf431dd3e51602563ad5",
         )
 
     def test_canonical_registry_requires_every_suite_and_all_target_memberships(self):
@@ -1740,6 +2225,129 @@ class CoexistenceReportTests(unittest.TestCase):
 
 
 class ArtifactScopeTests(unittest.TestCase):
+    module_target_names = (
+        "PokedexUIComponentTests",
+        "DesignSystemTests",
+        "PokedexCoreTests",
+        "PokedexFeaturesTests",
+        "PokedexRenderingTests",
+    )
+
+    @classmethod
+    def module_targets(cls):
+        return [{"targetName": name} for name in cls.module_target_names]
+
+    @classmethod
+    def module_suite_record(cls):
+        return {
+            "executionStarted": True,
+            "testPlan": "ModulesNative",
+            "testPlanConfiguration": "Debug",
+            "targets": cls.module_targets(),
+        }
+
+    @staticmethod
+    def module_simulator_info():
+        return {
+            "identifier": "simulator-id",
+            "name": "iPhone 17",
+            "runtime": "com.apple.CoreSimulator.SimRuntime.iOS-27-0",
+        }
+
+    @classmethod
+    def module_documents(cls):
+        tests = {
+            "devices": [{
+                "deviceId": "simulator-id",
+                "deviceName": "iPhone 17",
+                "platform": "iOS Simulator",
+                "osVersion": "27.0",
+                "osBuildNumber": "24A434",
+            }],
+            "testPlanConfigurations": [{
+                "configurationId": "1",
+                "configurationName": "Debug",
+            }],
+            "testNodes": [
+                {
+                    "nodeType": "Test Plan",
+                    "name": "ModulesNative",
+                    "result": "Passed",
+                    "children": [
+                        {
+                            "nodeType": "Unit test bundle",
+                            "name": f"{name}.xctest",
+                            "result": "Passed",
+                            "children": [
+                                {
+                                    "nodeType": "Test Suite",
+                                    "name": f"{name} suite",
+                                    "result": "Passed",
+                                    "children": [
+                                        {"nodeType": "Test Case", "name": "testOne", "result": "Passed"}
+                                    ],
+                                }
+                            ],
+                        }
+                        for name in cls.module_target_names
+                    ],
+                }
+            ]
+        }
+        summary = {
+            "result": "Passed",
+            "totalTestCount": len(cls.module_target_names),
+            "passedTests": len(cls.module_target_names),
+            "failedTests": 0,
+            "skippedTests": 0,
+            "devicesAndConfigurations": [{
+                "device": {
+                    "deviceId": "simulator-id",
+                    "deviceName": "iPhone 17",
+                    "platform": "iOS Simulator",
+                    "osVersion": "27.0",
+                    "osBuildNumber": "24A434",
+                },
+                "testPlanConfiguration": {
+                    "configurationId": "1",
+                    "configurationName": "Debug",
+                },
+            }],
+        }
+        return tests, summary
+
+    @classmethod
+    def write_module_result_artifacts(cls, evidence, *, execution_exit=0):
+        results = evidence / "results"
+        results.mkdir(parents=True, exist_ok=True)
+        (results / "Modules.xcresult").mkdir(exist_ok=True)
+        tests, summary = cls.module_documents()
+        (results / "Modules-tests.json").write_text(json.dumps(tests), encoding="utf-8")
+        (results / "Modules-summary.json").write_text(json.dumps(summary), encoding="utf-8")
+        native = verification._modules_native_result_evidence(
+            tests,
+            summary,
+            cls.module_targets(),
+            verification._modules_native_expected_context(
+                cls.module_suite_record(), cls.module_simulator_info()
+            ),
+        )
+        structured = {
+            "suite": "Modules",
+            "resultSource": "xcresult",
+            "executionMode": "native-test-plan",
+            "testPlan": "ModulesNative",
+            "selectedTargets": sorted(cls.module_target_names),
+            "xcodebuildExitCode": execution_exit,
+            "xcresultBundleAvailable": True,
+            "xcresultTestsExported": True,
+            "xcresultSummaryExported": True,
+            "nativeEvidence": native,
+        }
+        (results / "Modules-structured-results.json").write_text(
+            json.dumps(structured), encoding="utf-8"
+        )
+
     def test_pipeline_report_collection_excludes_normalized_sources_and_database(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1776,16 +2384,15 @@ class ArtifactScopeTests(unittest.TestCase):
                 evidence = Path(directory)
                 runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
                 runner.evidence = evidence
-                runner.configuration = {"suites": [{"name": "Modules", "platform": "ios-simulator"}]}
-                runner.gate_names = ["enumerate_Modules", "execute_Modules"]
+                runner.configuration = {"suites": [{
+                    "name": "Modules", "platform": "ios-simulator", "testPlan": "ModulesNative"
+                }]}
+                runner.gate_names = ["execute_Modules"]
                 runner.gates = {
-                    "enumerate_Modules": {"status": "passed"},
                     "execute_Modules": {"status": "passed"},
                 }
-                expected = ["ExampleTests/testOne", "ExampleTests/testTwo"]
-                runner.suite_records = {
-                    "Modules": {"executionStarted": True, "compiledExecutableTests": expected}
-                }
+                runner.simulator_info = self.module_simulator_info()
+                runner.suite_records = {"Modules": self.module_suite_record()}
                 for name in ("manifest.json", "provenance.json", "toolchain.json"):
                     (evidence / name).write_text("{}", encoding="utf-8")
                 for name in runner.gate_names:
@@ -1793,39 +2400,7 @@ class ArtifactScopeTests(unittest.TestCase):
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text("", encoding="utf-8")
                     path.with_suffix(".exit").write_text("0\n", encoding="utf-8")
-                inventory = evidence / "inventory/Modules.json"
-                inventory.parent.mkdir()
-                inventory.write_text("{}", encoding="utf-8")
-                results = evidence / "results"
-                results.mkdir()
-                (results / "Modules.xcresult").mkdir()
-                tests_document = {
-                    "testNodes": [
-                        {"nodeType": "Test Case", "nodeIdentifier": identity, "result": "Passed"}
-                        for identity in expected
-                    ]
-                }
-                cases = verification._result_nodes(tests_document)
-                result_report = verification.reconcile_results(expected, cases, 2)
-                (results / "Modules-tests.json").write_text(json.dumps(tests_document), encoding="utf-8")
-                (results / "Modules-summary.json").write_text('{"totalTestCount": 2}', encoding="utf-8")
-                (results / "Modules-structured-results.json").write_text(
-                    json.dumps(
-                        {
-                            "resultSource": "xcresult",
-                            "xcodebuildExitCode": 0,
-                            "xcresultBundleAvailable": True,
-                            "xcresultTestsExported": True,
-                            "xcresultSummaryExported": True,
-                            "xcresultEvidenceValid": True,
-                            "xcresultEvidenceIssues": [],
-                            "xcresultObservedCount": 2,
-                            "xcresultSummaryCount": 2,
-                            "verification": result_report,
-                        }
-                    ),
-                    encoding="utf-8",
-                )
+                self.write_module_result_artifacts(evidence)
                 target = evidence / missing_artifact
                 if target.is_dir():
                     target.rmdir()
@@ -1845,16 +2420,15 @@ class ArtifactScopeTests(unittest.TestCase):
             evidence = Path(directory)
             runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
             runner.evidence = evidence
-            runner.configuration = {"suites": [{"name": "Modules", "platform": "ios-simulator"}]}
-            runner.gate_names = ["enumerate_Modules", "execute_Modules"]
+            runner.configuration = {"suites": [{
+                "name": "Modules", "platform": "ios-simulator", "testPlan": "ModulesNative"
+            }]}
+            runner.gate_names = ["execute_Modules"]
             runner.gates = {
-                "enumerate_Modules": {"status": "passed"},
                 "execute_Modules": {"status": "passed"},
             }
-            expected = ["ExampleTests/testOne", "ExampleTests/testTwo"]
-            runner.suite_records = {
-                "Modules": {"executionStarted": True, "compiledExecutableTests": expected}
-            }
+            runner.simulator_info = self.module_simulator_info()
+            runner.suite_records = {"Modules": self.module_suite_record()}
             for name in ("manifest.json", "provenance.json", "toolchain.json"):
                 (evidence / name).write_text("{}", encoding="utf-8")
             for name in runner.gate_names:
@@ -1862,54 +2436,29 @@ class ArtifactScopeTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("", encoding="utf-8")
                 path.with_suffix(".exit").write_text("0\n", encoding="utf-8")
-            inventory = evidence / "inventory/Modules.json"
-            inventory.parent.mkdir()
-            inventory.write_text("{}", encoding="utf-8")
-            results = evidence / "results"
-            results.mkdir()
-            (results / "Modules.xcresult").mkdir()
-            tests_document = {
-                "testNodes": [
-                    {"nodeType": "Test Case", "nodeIdentifier": identity, "result": "Passed"}
-                    for identity in expected
-                ]
-            }
-            cases = verification._result_nodes(tests_document)
-            result_report = verification.reconcile_results(expected, cases, 2)
-            (results / "Modules-tests.json").write_text(json.dumps(tests_document), encoding="utf-8")
-            (results / "Modules-summary.json").write_text('{"totalTestCount": 2}', encoding="utf-8")
-            (results / "Modules-structured-results.json").write_text(
-                json.dumps(
-                    {
-                        "resultSource": "xcresult",
-                            "xcodebuildExitCode": 0,
-                        "xcresultBundleAvailable": True,
-                        "xcresultTestsExported": True,
-                        "xcresultSummaryExported": True,
-                        "xcresultEvidenceValid": True,
-                            "xcresultEvidenceIssues": [],
-                        "xcresultObservedCount": 2,
-                        "xcresultSummaryCount": 2,
-                        "verification": result_report,
-                    }
-                ),
-                encoding="utf-8",
-            )
+            self.write_module_result_artifacts(evidence)
 
             runner._evidence_completeness(evidence / "completeness.log")
 
             report = json.loads((evidence / "evidence-completeness.json").read_text())
             self.assertTrue(report["passed"], report)
+            tests_path = evidence / "results/Modules-tests.json"
+            tests = json.loads(tests_path.read_text())
+            tests["devices"][0]["deviceId"] = "different-simulator"
+            tests_path.write_text(json.dumps(tests), encoding="utf-8")
+            _missing, invalid = runner._validate_simulator_xcresult_artifacts("Modules")
+            self.assertTrue(any("destination differs" in item for item in invalid), invalid)
 
     def test_started_suite_records_missing_results_without_overwriting_first_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             evidence = Path(directory)
             runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
             runner.evidence = evidence
-            runner.configuration = {"suites": [{"name": "Modules", "platform": "ios-simulator"}]}
-            runner.gate_names = ["enumerate_Modules", "execute_Modules", "evidence_completeness"]
+            runner.configuration = {"suites": [{
+                "name": "Modules", "platform": "ios-simulator", "testPlan": "ModulesNative"
+            }]}
+            runner.gate_names = ["execute_Modules", "evidence_completeness"]
             runner.gates = {
-                "enumerate_Modules": {"status": "passed"},
                 "execute_Modules": {"status": "failed"},
                 "evidence_completeness": {"status": "not_run", "exitCode": None, "failureKind": None},
             }
@@ -1929,10 +2478,6 @@ class ArtifactScopeTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("", encoding="utf-8")
                 path.with_suffix(".exit").write_text("1\n", encoding="utf-8")
-            inventory = evidence / "inventory/Modules.json"
-            inventory.parent.mkdir()
-            inventory.write_text("{}", encoding="utf-8")
-
             self.assertFalse(runner._gate("evidence_completeness", runner._evidence_completeness))
             report = json.loads((evidence / "evidence-completeness.json").read_text())
             self.assertEqual(runner.first_failure, first_failure)

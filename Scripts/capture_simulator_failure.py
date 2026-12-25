@@ -15,15 +15,16 @@ import sys
 import time
 import uuid
 
-from Scripts.capture_enumeration_xcresult import _open_directory_chain
-
 UTC = dt.timezone.utc
 MIB = 1024 * 1024
 DIAGNOSTICS = "hosted-simulator-diagnostics"
 ROOT_MARKER = b"PikaDex A2 verification runner owns this directory.\n"
 SUITES = ("Modules", "PokedexTests", "PokedexConcurrencyTests", "UserJourneyUITests")
 SIMULATOR_GATES = {"disposable_simulator_provision", "disposable_simulator_cleanup"} | {
-    f"{action}_{suite}" for action in ("enumerate", "execute") for suite in SUITES
+    f"{action}_{suite}"
+    for action in ("enumerate", "execute")
+    for suite in SUITES
+    if not (action == "enumerate" and suite == "Modules")
 }
 PROCESS_PATTERN = re.compile(r"simctl|simulator|launchd_sim|xctest|testmanagerd|xcodebuild|pikadex|pokedex|modules", re.I)
 LOG_PREDICATE = (
@@ -33,6 +34,94 @@ LOG_PREDICATE = (
     'OR process CONTAINS[c] "Pokedex" OR process CONTAINS[c] "PikaDex"'
 )
 SAFE_READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+
+
+class CaptureProblem(Exception):
+    """A diagnostic directory could not be safely opened."""
+
+
+def _directory_flags():
+    directory = getattr(os, "O_DIRECTORY", 0)
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if not directory or not nofollow:
+        raise CaptureProblem("inspection_failed reason=no_follow_directory_support")
+    return os.O_RDONLY | directory | nofollow
+
+
+def _same_identity(first, second):
+    return (first.st_dev, first.st_ino) == (second.st_dev, second.st_ino)
+
+
+def _open_build_root(build_root):
+    root = Path(os.path.abspath(build_root))
+    try:
+        before = os.lstat(root)
+        if stat.S_ISLNK(before.st_mode) or not stat.S_ISDIR(before.st_mode):
+            raise CaptureProblem("inspection_failed reason=build_root_not_directory")
+        descriptor = os.open(root, _directory_flags())
+        after = os.fstat(descriptor)
+        if not _same_identity(before, after):
+            os.close(descriptor)
+            raise CaptureProblem("inspection_failed reason=build_root_replaced")
+        return root, descriptor
+    except CaptureProblem:
+        raise
+    except FileNotFoundError as error:
+        raise CaptureProblem("missing reason=build_root_missing") from error
+    except OSError as error:
+        raise CaptureProblem("inspection_failed reason=build_root_open") from error
+
+
+def _open_child_directory(
+    parent_fd,
+    name,
+    *,
+    missing_reason="directory_missing",
+    failure_reason="directory_open",
+):
+    try:
+        before = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        if stat.S_ISLNK(before.st_mode):
+            raise CaptureProblem(f"inspection_failed reason={failure_reason}_symlink")
+        if not stat.S_ISDIR(before.st_mode):
+            raise CaptureProblem(f"inspection_failed reason={failure_reason}_not_directory")
+        descriptor = os.open(name, _directory_flags(), dir_fd=parent_fd)
+        after = os.fstat(descriptor)
+        if not _same_identity(before, after):
+            os.close(descriptor)
+            raise CaptureProblem(f"inspection_failed reason={failure_reason}_replaced")
+        return descriptor
+    except CaptureProblem:
+        raise
+    except FileNotFoundError as error:
+        raise CaptureProblem(f"missing reason={missing_reason}") from error
+    except OSError as error:
+        raise CaptureProblem(f"inspection_failed reason={failure_reason}") from error
+
+
+def _open_directory_chain(build_root, components, *, create=False):
+    _root, descriptor = _open_build_root(build_root)
+    try:
+        for component in components:
+            if create:
+                try:
+                    os.mkdir(component, 0o700, dir_fd=descriptor)
+                except FileExistsError:
+                    pass
+                except OSError as error:
+                    raise CaptureProblem("copy_failed reason=artifact_directory_create") from error
+            child = _open_child_directory(
+                descriptor,
+                component,
+                missing_reason=f"{component}_directory_missing",
+                failure_reason=component.replace("-", "_") + "_directory",
+            )
+            os.close(descriptor)
+            descriptor = child
+        return descriptor
+    except BaseException:
+        os.close(descriptor)
+        raise
 
 
 def failure_windows(start, end, now):

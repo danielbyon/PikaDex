@@ -42,7 +42,7 @@ PROJECT_PATH = REPOSITORY_ROOT / "Pokedex.xcodeproj"
 SCHEME_ROOT = PROJECT_PATH / "xcshareddata" / "xcschemes"
 PIPELINE_MANIFEST = SCRIPT_ROOT / "DataPipeline" / "pipeline-manifest.json"
 CRAWLER_PIN = SCRIPT_ROOT / "DataPipeline" / "crawler-source.json"
-MODULES_LOCK_SHA256 = "213ced3245cf18e721a664239b4491b07461f56878de35fddc85ca2e930775f5"
+MODULES_LOCK_SHA256 = "9b4d93dbac959344192f4453ad2c8de5c673f4c6e0cd858670fd0deb40436cfc"
 PACKAGE_LOCK = SCRIPT_ROOT / "DataPipeline" / "Package.resolved"
 REFERENCE_BASELINE = SCRIPT_ROOT / "DataPipeline" / "PokemonReferenceBaseline" / "projection-manifest.json"
 PIPELINE_RUNNER = SCRIPT_ROOT / "pokedex-data-pipeline"
@@ -58,7 +58,6 @@ SOURCE_DATABASE_RELATIVE = Path("Modules/PokedexCore/Resources/Database/Pokedex.
 DATABASE_SIDECARS = ("-wal", "-shm", "-journal")
 PYTHON_REGRESSION_TEST_MODULES = (
     "Scripts.tests.test_release_verification_inventory",
-    "Scripts.tests.test_capture_enumeration_xcresult",
     "Scripts.tests.test_capture_simulator_failure",
     "Scripts.tests.test_catalog_cache",
     "Scripts.tests.test_ci_catalog_verification",
@@ -792,6 +791,275 @@ def _summary_count(document: object) -> int | None:
     return count
 
 
+def _modules_native_expected_context(suite_record: dict, simulator_info: dict) -> dict:
+    """Return the checked plan, configuration, and simulator destination."""
+    runtime = simulator_info.get("runtime")
+    runtime_prefix = "com.apple.CoreSimulator.SimRuntime.iOS-"
+    os_version = (
+        runtime[len(runtime_prefix):].replace("-", ".")
+        if isinstance(runtime, str) and runtime.startswith(runtime_prefix)
+        else None
+    )
+    return {
+        "testPlan": suite_record.get("testPlan"),
+        "configurationName": suite_record.get("testPlanConfiguration"),
+        "device": {
+            "deviceId": simulator_info.get("identifier"),
+            "deviceName": simulator_info.get("name"),
+            "platform": "iOS Simulator",
+            "osVersion": os_version,
+            "osBuildNumber": "24A434",
+        },
+    }
+
+
+def _modules_native_result_evidence(
+    tests_document: object | None,
+    summary_document: object | None,
+    targets: list[dict],
+    expected_context: dict,
+) -> dict:
+    """Check native status, selected context, and nonempty results for each Modules bundle."""
+    issues: list[str] = []
+    explicit_skip = False
+    explicit_failure = False
+    expected = [target.get("targetName") for target in targets if isinstance(target, dict)]
+    if (
+        not expected
+        or len(expected) != len(targets)
+        or any(not isinstance(name, str) or not name for name in expected)
+        or len(set(expected)) != len(expected)
+    ):
+        issues.append("required Modules target names are invalid")
+
+    summary_result = None
+    counts: dict[str, int | None] = {
+        "totalTestCount": None,
+        "passedTests": None,
+        "failedTests": None,
+        "skippedTests": None,
+    }
+    if not isinstance(summary_document, dict):
+        issues.append("xcresult summary export is unavailable or malformed")
+    else:
+        summary_result = summary_document.get("result")
+        if isinstance(summary_result, str) and summary_result.casefold() in {"skip", "skipped"}:
+            explicit_skip = True
+        if isinstance(summary_result, str) and summary_result.casefold() in {"fail", "failed"}:
+            explicit_failure = True
+        if summary_result != "Passed":
+            issues.append("xcresult summary did not report Passed")
+        for key in counts:
+            value = summary_document.get(key)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                issues.append(f"xcresult summary has no valid {key}")
+            else:
+                counts[key] = value
+        if counts["totalTestCount"] == 0:
+            issues.append("xcresult summary reported no executed tests")
+        if counts["failedTests"] is not None and counts["failedTests"] > 0:
+            issues.append("xcresult summary reported failed tests")
+            explicit_failure = True
+        if counts["skippedTests"] is not None and counts["skippedTests"] > 0:
+            issues.append("xcresult summary reported skipped tests")
+            explicit_skip = True
+        if (
+            counts["totalTestCount"] is not None
+            and counts["passedTests"] is not None
+            and counts["passedTests"] != counts["totalTestCount"]
+        ):
+            issues.append("xcresult summary pass count differs from total tests")
+
+    bundle_results: dict[str, dict] = {}
+    cases_by_bundle: set[str] = set()
+    roots = tests_document.get("testNodes") if isinstance(tests_document, dict) else None
+    if (
+        not isinstance(tests_document, dict)
+        or not isinstance(roots, list)
+        or not roots
+        or tests_document.get("errors") not in (None, [])
+    ):
+        issues.append("xcresult test tree is unavailable or malformed")
+        roots = []
+
+    execution_metadata = {
+        "testPlan": None,
+        "configurationName": None,
+        "configurationId": None,
+        "device": None,
+    }
+    if (
+        not isinstance(expected_context, dict)
+        or not isinstance(expected_context.get("testPlan"), str)
+        or not expected_context.get("testPlan")
+        or not isinstance(expected_context.get("configurationName"), str)
+        or not expected_context.get("configurationName")
+        or not isinstance(expected_context.get("device"), dict)
+        or any(
+            not isinstance(value, str) or not value
+            for value in expected_context.get("device", {}).values()
+        )
+    ):
+        issues.append("expected Modules native execution context is unavailable")
+        expected_context = {}
+
+    if expected_context:
+        plan_roots = [
+            root for root in roots
+            if isinstance(root, dict) and root.get("nodeType") == "Test Plan"
+        ]
+        if len(plan_roots) != 1:
+            issues.append("xcresult test tree does not contain one native test plan")
+        else:
+            execution_metadata["testPlan"] = plan_roots[0].get("name")
+            if plan_roots[0].get("name") != expected_context["testPlan"]:
+                issues.append("xcresult test plan differs from the selected Modules plan")
+
+        plan_configurations = (
+            tests_document.get("testPlanConfigurations")
+            if isinstance(tests_document, dict) else None
+        )
+        if not isinstance(plan_configurations, list) or len(plan_configurations) != 1 or not isinstance(plan_configurations[0], dict):
+            issues.append("xcresult test plan configuration is unavailable or ambiguous")
+            test_configuration = None
+        else:
+            test_configuration = plan_configurations[0]
+            execution_metadata["configurationName"] = test_configuration.get("configurationName")
+            execution_metadata["configurationId"] = test_configuration.get("configurationId")
+            if test_configuration.get("configurationName") != expected_context["configurationName"]:
+                issues.append("xcresult test plan configuration differs from the selected configuration")
+            if not isinstance(test_configuration.get("configurationId"), str) or not test_configuration["configurationId"]:
+                issues.append("xcresult test plan configuration identifier is invalid")
+
+        devices = tests_document.get("devices") if isinstance(tests_document, dict) else None
+        if not isinstance(devices, list) or len(devices) != 1 or not isinstance(devices[0], dict):
+            issues.append("xcresult test destination is unavailable or ambiguous")
+        else:
+            device_fields = expected_context["device"]
+            execution_metadata["device"] = {
+                key: devices[0].get(key) for key in device_fields
+            }
+            if execution_metadata["device"] != device_fields:
+                issues.append("xcresult test destination differs from the resolved simulator")
+
+        device_configurations = (
+            summary_document.get("devicesAndConfigurations")
+            if isinstance(summary_document, dict) else None
+        )
+        if not isinstance(device_configurations, list) or len(device_configurations) != 1 or not isinstance(device_configurations[0], dict):
+            issues.append("xcresult summary destination is unavailable or ambiguous")
+        else:
+            device_configuration = device_configurations[0]
+            summary_device = device_configuration.get("device")
+            if not isinstance(summary_device, dict):
+                issues.append("xcresult summary destination is malformed")
+            elif {
+                key: summary_device.get(key) for key in expected_context["device"]
+            } != expected_context["device"]:
+                issues.append("xcresult summary destination differs from the resolved simulator")
+
+            summary_configuration = device_configuration.get("testPlanConfiguration")
+            if (
+                not isinstance(summary_configuration, dict)
+                or summary_configuration.get("configurationName") != expected_context["configurationName"]
+            ):
+                issues.append("xcresult summary configuration differs from the selected configuration")
+            elif not isinstance(summary_configuration.get("configurationId"), str) or not summary_configuration["configurationId"]:
+                issues.append("xcresult summary configuration identifier is invalid")
+            elif isinstance(test_configuration, dict) and (
+                summary_configuration["configurationId"] != test_configuration.get("configurationId")
+            ):
+                issues.append("xcresult plan configuration identifiers disagree")
+
+            for key, flag, label in (
+                ("failedTests", "explicitFailure", "failed"),
+                ("skippedTests", "explicitSkip", "skipped"),
+            ):
+                if key not in device_configuration:
+                    continue
+                value = device_configuration[key]
+                if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                    issues.append(f"xcresult summary destination has an invalid {key} count")
+                elif value > 0:
+                    issues.append(f"xcresult summary destination reported {value} {label} tests")
+                    if flag == "explicitFailure":
+                        explicit_failure = True
+                    else:
+                        explicit_skip = True
+
+    bundle_kinds = {"target", "Unit test bundle", "UI test bundle"}
+    case_kinds = {"Test Case", "Test Method", "Test"}
+
+    def visit(node: object, current_bundle: str | None = None) -> None:
+        nonlocal explicit_skip, explicit_failure
+        if not isinstance(node, dict):
+            issues.append("xcresult test tree contains a non-object node")
+            return
+        kind = node.get("nodeType")
+        if not isinstance(kind, str) or not kind:
+            issues.append("xcresult test tree contains a node without nodeType")
+            return
+        name = node.get("name")
+        if kind in bundle_kinds:
+            normalized_name = name.removesuffix(".xctest") if isinstance(name, str) else ""
+            if current_bundle is not None:
+                issues.append("xcresult test tree contains nested test bundles")
+            elif normalized_name not in expected:
+                issues.append(f"xcresult test tree contains unexpected bundle {normalized_name!r}")
+            elif normalized_name in bundle_results:
+                issues.append(f"xcresult test tree contains duplicate bundle {normalized_name}")
+            else:
+                current_bundle = normalized_name
+                bundle_results[normalized_name] = {"result": node.get("result")}
+                if node.get("result") != "Passed":
+                    issues.append(f"{normalized_name} bundle did not report Passed")
+        result = node.get("result")
+        if isinstance(result, str) and result.casefold() in {"skip", "skipped"}:
+            explicit_skip = True
+        if isinstance(result, str) and result.casefold() in {"fail", "failed"}:
+            explicit_failure = True
+        if result is not None and result != "Passed":
+            issues.append(f"xcresult node reported non-passing result {result!r}")
+        if kind in case_kinds:
+            if current_bundle is None:
+                issues.append("xcresult test case is outside a required bundle")
+            else:
+                cases_by_bundle.add(current_bundle)
+            if result != "Passed":
+                issues.append("xcresult test case did not report Passed")
+        children = node.get("children", [])
+        if not isinstance(children, list):
+            issues.append("xcresult test tree children are malformed")
+            return
+        for child in children:
+            visit(child, current_bundle)
+
+    for root in roots:
+        visit(root)
+    if set(bundle_results) != set(expected):
+        issues.append("xcresult test tree does not contain every required Modules bundle")
+    if cases_by_bundle != set(expected):
+        issues.append("one or more Modules bundles have no executed test case")
+    bundles = [
+        {
+            "targetName": name,
+            "result": bundle_results.get(name, {}).get("result"),
+            "hasExecutedTest": name in cases_by_bundle,
+        }
+        for name in sorted(set(expected))
+    ]
+    return {
+        "valid": not issues,
+        "issues": sorted(set(issues)),
+        "summaryResult": summary_result,
+        "summaryCounts": counts,
+        "bundles": bundles,
+        "executionMetadata": execution_metadata,
+        "explicitSkip": explicit_skip,
+        "explicitFailure": explicit_failure,
+    }
+
+
 def _validate_xcresult_evidence(
     tests_document: object | None,
     summary_document: object | None,
@@ -1081,21 +1349,31 @@ def _project_file_paths(project_document: dict) -> dict[str, str]:
 
 
 def _suite_targets(suite: dict) -> list[dict]:
-    """Read the primary target and optional additional source inventories."""
+    """Read the suite's primary target and any additional target descriptors."""
     additional = suite.get("additionalTargets", [])
     if not isinstance(additional, list):
         raise VerificationError("additionalTargets must be an array")
     targets = [suite, *additional]
+    native_test_plan = suite.get("testPlan") is not None
+    if native_test_plan and suite.get("name") != "Modules":
+        raise VerificationError("Only the Modules suite may use a native test plan")
     for target in targets:
         if (
             not isinstance(target, dict)
             or any(not isinstance(target.get(key), str) or not target[key]
                    for key in ("targetName", "targetIdentifier"))
-            or not isinstance(target.get("sourceGlobs"), list)
-            or not target["sourceGlobs"]
-            or any(not isinstance(pattern, str) or not pattern for pattern in target["sourceGlobs"])
         ):
-            raise VerificationError("Each suite target requires a name, identifier, and sourceGlobs")
+            raise VerificationError("Each suite target requires a name and identifier")
+        source_globs = target.get("sourceGlobs")
+        if native_test_plan:
+            if source_globs is not None:
+                raise VerificationError("Native test-plan targets cannot declare sourceGlobs")
+        elif (
+            not isinstance(source_globs, list)
+            or not source_globs
+            or any(not isinstance(pattern, str) or not pattern for pattern in source_globs)
+        ):
+            raise VerificationError("Each source-inventoried suite target requires sourceGlobs")
     for key in ("targetName", "targetIdentifier"):
         if len({target[key] for target in targets}) != len(targets):
             raise VerificationError(f"Suite contains duplicate {key} values")
@@ -1103,12 +1381,37 @@ def _suite_targets(suite: dict) -> list[dict]:
 
 
 def verify_scheme_and_target_membership(root: Path, suite: dict) -> dict:
-    """Require exact scheme membership and a nonempty source inventory per target."""
+    """Validate the configured suite selection before execution."""
     targets = _suite_targets(suite)
     scheme_path = SCHEME_ROOT / f"{suite['scheme']}.xcscheme"
     if not scheme_path.is_file():
         raise VerificationError(f"Shared Xcode scheme is missing: {scheme_path.name}")
     scheme = ET.parse(scheme_path).getroot()
+    if suite.get("testPlan"):
+        references = scheme.findall("./TestAction/TestPlans/TestPlanReference")
+        if (
+            len(references) != 1
+            or references[0].get("reference") != f"container:{suite['testPlanPath']}"
+            or references[0].get("default", "NO").upper() != "YES"
+            or scheme.findall("./TestAction/Testables/TestableReference")
+        ):
+            raise VerificationError(f"Scheme {suite['scheme']} does not select its native test plan")
+        test_action = scheme.find("./TestAction")
+        plan_path = root / suite["testPlanPath"]
+        if plan_path.is_symlink() or not plan_path.is_file() or plan_path.resolve() != plan_path:
+            raise VerificationError(f"Native test plan is missing or aliased: {suite['testPlanPath']}")
+        plan = _validate_modules_test_plan(suite, plan_path)
+        if test_action is None or test_action.get("buildConfiguration") != plan["configuration"]:
+            raise VerificationError("Native test plan configuration differs from the scheme TestAction")
+        return {
+            "scheme": suite["scheme"],
+            "testPlan": suite["testPlan"],
+            "targets": [
+                {"targetName": item["targetName"], "targetIdentifier": item["targetIdentifier"]}
+                for item in targets
+            ],
+            "testPlanConfiguration": plan["configuration"],
+        }
     testables = scheme.findall("./TestAction/Testables/TestableReference")
     active = []
     skipped = []
@@ -1153,6 +1456,71 @@ def verify_scheme_and_target_membership(root: Path, suite: dict) -> dict:
             for key in ("sourceFiles", "sourceTests", "conditionalSourceTestCandidates")
         },
     }
+
+
+def _validate_modules_test_plan(suite: dict, path: Path) -> dict:
+    """Bind the checked-in Modules plan to the required targets and Debug locale."""
+    if suite.get("testPlan") != "ModulesNative" or suite.get("testPlanPath") != "ModulesNative.xctestplan":
+        raise VerificationError("Unexpected Modules test plan identity")
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise VerificationError(f"Could not read Modules test plan: {error}") from error
+    if not isinstance(document, dict) or document.get("version") != 1:
+        raise VerificationError("Modules test plan has an unsupported document format")
+    default_options = document.get("defaultOptions")
+    if (
+        not isinstance(default_options, dict)
+        or any(key in default_options for key in ("selectedTests", "skippedTests", "testFilters"))
+    ):
+        raise VerificationError("Modules test plan has unsupported default test filters")
+    targets = _suite_targets(suite)
+    expected = {
+        target["targetName"]: target["targetIdentifier"]
+        for target in targets
+    }
+    configured = document.get("testTargets")
+    if not isinstance(configured, list):
+        raise VerificationError("Modules test plan has no testTargets array")
+    observed = {}
+    for item in configured:
+        if not isinstance(item, dict) or not isinstance(item.get("target"), dict):
+            raise VerificationError("Modules test plan has a malformed target")
+        target = item["target"]
+        name = target.get("name")
+        identifier = target.get("identifier")
+        if (
+            not isinstance(name, str)
+            or not isinstance(identifier, str)
+            or target.get("containerPath") != "container:Pokedex.xcodeproj"
+            or name in observed
+            or not isinstance(item.get("parallelizable"), bool)
+        ):
+            raise VerificationError("Modules test plan target identity or options are invalid")
+        if item.get("skippedTests") != [] or item.get("selectedTests") not in (None, []):
+            raise VerificationError(f"Modules test plan filters {name}")
+        observed[name] = identifier
+    if observed != expected:
+        raise VerificationError("Modules test plan targets differ from the required bundle targets")
+    parallelizable = {
+        item["target"]["name"]: item["parallelizable"] for item in configured
+    }
+    if parallelizable != {name: name == "PokedexCoreTests" for name in expected}:
+        raise VerificationError("Modules test plan changed target parallelization")
+    configurations = document.get("configurations")
+    if not isinstance(configurations, list) or len(configurations) != 1:
+        raise VerificationError("Modules test plan must have one Debug configuration")
+    configuration = configurations[0]
+    options = configuration.get("options") if isinstance(configuration, dict) else None
+    if (
+        not isinstance(configuration, dict)
+        or configuration.get("name") != "Debug"
+        or not isinstance(options, dict)
+        or options.get("language") != "en"
+        or options.get("region") != "US"
+    ):
+        raise VerificationError("Modules test plan must preserve Debug and English/US")
+    return {"configuration": configuration["name"], "targets": sorted(observed)}
 
 
 def _target_source_inventory(root: Path, descriptor: dict, objects: dict, file_paths: dict) -> dict:
@@ -1381,7 +1749,8 @@ class VerificationRunner:
             names.append("disposable_simulator_provision")
         for suite in self.configuration["suites"]:
             key = suite["name"]
-            names.append(f"enumerate_{key}")
+            if key != "Modules":
+                names.append(f"enumerate_{key}")
             if suite["platform"] == "macos":
                 names.append(f"build_for_testing_{key}")
             names.append(f"execute_{key}")
@@ -2964,6 +3333,7 @@ class VerificationRunner:
         locale = []
         if scheme == "Modules" and action == "test":
             locale = ["-testLanguage", "en", "-testRegion", "US"]
+        test_plan = ["-testPlan", "ModulesNative"] if scheme == "Modules" and action == "test" else []
         return [
             "/usr/bin/xcodebuild",
             action,
@@ -2973,6 +3343,7 @@ class VerificationRunner:
             scheme,
             "-destination",
             destination,
+            *test_plan,
             *locale,
             *XCODE_OFFLINE_FLAGS,
             *self.macro_validation_flags,
@@ -3280,6 +3651,57 @@ class VerificationRunner:
             bundle_available = result_bundle.is_dir()
             tests_json = self._export_xcresult(result_bundle, "tests", name, log)
             summary_json = self._export_xcresult(result_bundle, "summary", name, log)
+            if name == "Modules":
+                expected_context = _modules_native_expected_context(
+                    self.suite_records.get(name, {}), self.simulator_info
+                )
+                native_evidence = _modules_native_result_evidence(
+                    tests_json, summary_json, inventory.get("targets", []), expected_context
+                )
+                structured = {
+                    "suite": name,
+                    "resultSource": "xcresult",
+                    "executionMode": "native-test-plan",
+                    "testPlan": suite.get("testPlan"),
+                    "selectedTargets": sorted(
+                        target.get("targetName", "")
+                        for target in inventory.get("targets", [])
+                    ),
+                    "xcodebuildExitCode": code,
+                    "xcresultBundleAvailable": bundle_available,
+                    "xcresultTestsExported": tests_json is not None,
+                    "xcresultSummaryExported": summary_json is not None,
+                    "nativeEvidence": native_evidence,
+                }
+                atomic_json(self.evidence / "results" / f"{name}-structured-results.json", structured)
+                inventory["executionStarted"] = True
+                inventory["resultVerification"] = structured
+                self._write_manifest()
+                if code or not native_evidence["valid"]:
+                    issues = native_evidence["issues"]
+                    if code:
+                        command_failure = classify_test_result_failure(log_text, {"issues": []})
+                        if command_failure != "inventory_mismatch":
+                            issue_kind = command_failure
+                        elif native_evidence["explicitFailure"]:
+                            issue_kind = "test_failure"
+                        elif native_evidence["explicitSkip"]:
+                            issue_kind = "unexpected_skip"
+                        else:
+                            issue_kind = command_failure
+                    elif native_evidence["explicitFailure"]:
+                        issue_kind = "test_failure"
+                    elif native_evidence["explicitSkip"]:
+                        issue_kind = "unexpected_skip"
+                    else:
+                        issue_kind = "evidence_invalid"
+                    raise GateFailure(
+                        f"{name} native test-plan evidence is incomplete or unsuccessful: {issues}",
+                        code or 1,
+                        issue_kind,
+                    )
+                self._check_modules_inputs(suite)
+                return
             xcresult = _validate_xcresult_evidence(tests_json, summary_json, expected, inventory.get("targets"))
             xcresult_fields, _ = _xcresult_record_state(xcresult, bundle_available)
             parse_issues = xcresult["parseIssues"]
@@ -3514,6 +3936,43 @@ class VerificationRunner:
             structured = json.loads(result_path.read_text(encoding="utf-8"))
             tests_document = json.loads(tests_path.read_text(encoding="utf-8"))
             summary_document = json.loads(summary_path.read_text(encoding="utf-8"))
+            if name == "Modules":
+                targets = self.suite_records.get(name, {}).get("targets", [])
+                expected_context = _modules_native_expected_context(
+                    self.suite_records.get(name, {}), self.simulator_info
+                )
+                native_evidence = _modules_native_result_evidence(
+                    tests_document, summary_document, targets, expected_context
+                )
+                module_suite = next(
+                    (item for item in self.configuration["suites"] if item["name"] == name),
+                    {},
+                )
+                selected_targets = sorted(
+                    target.get("targetName", "") for target in targets
+                )
+                expected_fields = {
+                    "suite": name,
+                    "resultSource": "xcresult",
+                    "executionMode": "native-test-plan",
+                    "testPlan": module_suite.get("testPlan"),
+                    "selectedTargets": selected_targets,
+                    "xcresultBundleAvailable": True,
+                    "xcresultTestsExported": True,
+                    "xcresultSummaryExported": True,
+                    "nativeEvidence": native_evidence,
+                    "xcodebuildExitCode": 0,
+                }
+                invalid.extend(
+                    f"results/{name}: structured native result field {key} does not match its artifacts"
+                    for key, value in expected_fields.items()
+                    if not isinstance(structured, dict) or structured.get(key) != value
+                )
+                if not native_evidence["valid"]:
+                    invalid.extend(
+                        f"results/{name}: {issue}" for issue in native_evidence["issues"]
+                    )
+                return missing, invalid
             xcresult = _validate_xcresult_evidence(
                 tests_document,
                 summary_document,
@@ -3599,10 +4058,11 @@ class VerificationRunner:
             inventory_gate = self.gates.get(f"enumerate_{name}", {})
             execution_gate = self.gates.get(f"execute_{name}", {})
             inventory_path = self.evidence / "inventory" / f"{name}.json"
-            if execution_gate.get("status") in {"passed", "failed"} and inventory_gate.get("status") != "passed":
-                missing.append(f"inventory/{name}.json")
-            if inventory_gate.get("status") == "passed" and not inventory_path.is_file():
-                missing.append(f"inventory/{name}.json")
+            if name != "Modules":
+                if execution_gate.get("status") in {"passed", "failed"} and inventory_gate.get("status") != "passed":
+                    missing.append(f"inventory/{name}.json")
+                if inventory_gate.get("status") == "passed" and not inventory_path.is_file():
+                    missing.append(f"inventory/{name}.json")
             if self.suite_records.get(name, {}).get("executionStarted"):
                 result_path = self.evidence / "results" / f"{name}-structured-results.json"
                 if suite["platform"] == "macos":
@@ -3659,7 +4119,8 @@ class VerificationRunner:
         for suite in self.configuration["suites"]:
             if suite.get("disposableSimulator") is True:
                 plan.append(("disposable_simulator_provision", self._provision_disposable_ui_simulator))
-            plan.append((f"enumerate_{suite['name']}", lambda log, suite=suite: self._enumerate_suite(suite, log)))
+            if suite["name"] != "Modules":
+                plan.append((f"enumerate_{suite['name']}", lambda log, suite=suite: self._enumerate_suite(suite, log)))
             if suite["platform"] == "macos":
                 plan.append((f"build_for_testing_{suite['name']}", lambda log, suite=suite: self._build_for_testing(suite, log)))
             plan.append((f"execute_{suite['name']}", lambda log, suite=suite: self._execute_suite(suite, log)))

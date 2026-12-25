@@ -176,28 +176,9 @@ jobs:
           PIKADEX_RELEASE_BUILD_ROOT: ${{ runner.temp }}/PikaDex-A2
           PIKADEX_SIMULATOR_DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.0
         shell: bash
-        run: |
-          set +e
-          python3 Scripts/ci_catalog_verification.py app &
-          verifier_pid=$!
-          python3 Scripts/capture_enumeration_xcresult.py "$PIKADEX_RELEASE_BUILD_ROOT" \
-            --watch-verifier-pid "$verifier_pid" \
-            --wait-timeout-seconds 7200 \
-            --max-files 10000 \
-            --max-bytes 536870912 \
-            --copy-timeout-seconds 45 &
-          observer_pid=$!
+        run: python3 Scripts/ci_catalog_verification.py app
 
-          wait "$verifier_pid"
-          verifier_status=$?
-          wait "$observer_pid"
-          observer_status=$?
-          if [ "$observer_status" -ne 0 ]; then
-            printf '::error::Enumeration result observer failed with status %s; canonical verifier status is %s\n' "$observer_status" "$verifier_status"
-          fi
-          exit "$verifier_status"
-
-      # Publish the staged enumeration result and sample surviving processes before cleanup.
+      # Sample surviving simulator processes before cleanup.
       - name: Capture hosted simulator diagnostics
         if: always()
         continue-on-error: true
@@ -238,10 +219,6 @@ jobs:
             printf '::error::Could not safely initialize simulator diagnostic status\n'
             exit 1
           fi
-
-          # Publish the copy staged by the concurrent enumeration observer.
-          python3 Scripts/capture_enumeration_xcresult.py "$build_root" \
-            --publish-staged
 
           python3 -m Scripts.capture_simulator_failure snapshot "$build_root" \
             "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')"

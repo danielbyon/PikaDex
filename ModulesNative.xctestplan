@@ -1,0 +1,67 @@
+{
+  "configurations" : [
+    {
+      "id" : "A931B4C8-7065-4059-AC27-34D809F1BBED",
+      "name" : "Debug",
+      "options" : {
+        "language" : "en",
+        "region" : "US"
+      }
+    }
+  ],
+  "defaultOptions" : {
+  },
+  "testTargets" : [
+    {
+      "parallelizable" : false,
+      "skippedTests" : [
+      ],
+      "target" : {
+        "containerPath" : "container:Pokedex.xcodeproj",
+        "identifier" : "F90000000000000000000001",
+        "name" : "PokedexUIComponentTests"
+      }
+    },
+    {
+      "parallelizable" : false,
+      "skippedTests" : [
+      ],
+      "target" : {
+        "containerPath" : "container:Pokedex.xcodeproj",
+        "identifier" : "F80000000000000000000001",
+        "name" : "DesignSystemTests"
+      }
+    },
+    {
+      "parallelizable" : true,
+      "skippedTests" : [
+      ],
+      "target" : {
+        "containerPath" : "container:Pokedex.xcodeproj",
+        "identifier" : "65401F4A2978EA91005BF4DC",
+        "name" : "PokedexCoreTests"
+      }
+    },
+    {
+      "parallelizable" : false,
+      "skippedTests" : [
+      ],
+      "target" : {
+        "containerPath" : "container:Pokedex.xcodeproj",
+        "identifier" : "F59000000000000000000024",
+        "name" : "PokedexFeaturesTests"
+      }
+    },
+    {
+      "parallelizable" : false,
+      "skippedTests" : [
+      ],
+      "target" : {
+        "containerPath" : "container:Pokedex.xcodeproj",
+        "identifier" : "C5900000000000000000000E",
+        "name" : "PokedexRenderingTests"
+      }
+    }
+  ],
+  "version" : 1
+}

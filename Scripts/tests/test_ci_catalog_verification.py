@@ -84,6 +84,17 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertIn("printf 'workflow_file_sha=%s\\n' \"${GITHUB_WORKFLOW_SHA:-unknown}\"", workflow)
         self.assertIn("printf 'workflow_ref=%s\\n' \"${GITHUB_WORKFLOW_REF:-unknown}\"", workflow)
 
+    def test_ci_runs_modules_verifier_without_enumeration_observer(self):
+        workflow_path = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
+        workflow = workflow_path.read_text(encoding="utf-8")
+        app_start = workflow.index("      - name: Build app and run canonical suites")
+        diagnostic_start = workflow.index("      - name: Capture hosted simulator diagnostics", app_start)
+        app_step = workflow[app_start:diagnostic_start]
+
+        self.assertIn("run: python3 Scripts/ci_catalog_verification.py app", app_step)
+        self.assertNotIn("capture_enumeration_xcresult.py", workflow)
+        self.assertNotIn("--publish-staged", workflow)
+
     def test_ci_python_test_step_matches_the_local_preflight_inventory(self):
         workflow_path = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
         workflow = workflow_path.read_text(encoding="utf-8")
@@ -2024,7 +2035,10 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertEqual(self.runner.gates["stage_handoff_validation"]["status"], "passed")
         self.assertEqual(self.runner.gates["disposable_simulator_provision"]["status"], "passed")
         for suite in self.runner.configuration["suites"]:
-            self.assertEqual(self.runner.gates[f"enumerate_{suite['name']}"]["status"], "passed")
+            if suite["name"] == "Modules":
+                self.assertNotIn("enumerate_Modules", self.runner.gates)
+            else:
+                self.assertEqual(self.runner.gates[f"enumerate_{suite['name']}"]["status"], "passed")
             self.assertEqual(self.runner.gates[f"execute_{suite['name']}"]["status"], "passed")
 
     def test_modules_commands_keep_existing_actions_and_macro_scope(self):
@@ -2042,24 +2056,20 @@ class CICatalogVerificationStageTests(unittest.TestCase):
                 patch.object(runner, "_reference_artifacts", return_value={"pair": {
                     "nativeSha256": "a" * 64, "descriptorSha256": "b" * 64,
                 }}),
-                patch.object(runner, "_require_process", side_effect=RuntimeError("captured")) as enumeration,
                 patch.object(runner, "_run_process", side_effect=RuntimeError("captured")) as execution,
             ):
                 with self.assertRaisesRegex(RuntimeError, "captured"):
-                    runner._enumerate_suite(suite, self.root / "enumeration")
-                with self.assertRaisesRegex(RuntimeError, "captured"):
                     runner._execute_suite(suite, self.root / "execution")
-            for call in (enumeration, execution):
-                command = call.call_args.args[0]
-                self.assertEqual(command[1], "test")
-                self.assertEqual(command[command.index("-destination") + 1], destination)
-                self.assertEqual(command.count("-skipMacroValidation"), expected)
-                self.assertNotIn("-skipPackagePluginValidation", command)
-                self.assertTrue(set(release_verification.XCODE_OFFLINE_FLAGS).issubset(command))
-                self.assertEqual("-enumerate-tests" in command, call is enumeration)
-                self.assertEqual(command[command.index("-testLanguage") + 1], "en")
-                self.assertEqual(command[command.index("-testRegion") + 1], "US")
-            self.assertEqual(enumeration.call_args.args[2]["TEST_RUNNER_TZ"], "UTC")
+            command = execution.call_args.args[0]
+            self.assertEqual(command[1], "test")
+            self.assertEqual(command[command.index("-destination") + 1], destination)
+            self.assertEqual(command[command.index("-testPlan") + 1], "ModulesNative")
+            self.assertEqual(command.count("-skipMacroValidation"), expected)
+            self.assertNotIn("-skipPackagePluginValidation", command)
+            self.assertTrue(set(release_verification.XCODE_OFFLINE_FLAGS).issubset(command))
+            self.assertNotIn("-enumerate-tests", command)
+            self.assertEqual(command[command.index("-testLanguage") + 1], "en")
+            self.assertEqual(command[command.index("-testRegion") + 1], "US")
             self.assertEqual(execution.call_args.kwargs["env"]["TEST_RUNNER_TZ"], "UTC")
 
     def test_stage_state_retains_disposable_simulator_ownership_fields(self):
@@ -2083,17 +2093,21 @@ class CICatalogVerificationStageTests(unittest.TestCase):
 
     def test_optional_simulator_collection_brackets_unconditional_finalization(self):
         workflow = (ci_verification.release.REPOSITORY_ROOT / ".github/workflows/ci.yml").read_text()
+        app = workflow.index("      - name: Build app and run canonical suites")
         snapshot = workflow.index("Scripts.capture_simulator_failure snapshot")
         finalize = workflow.index("      - name: Finalize verification evidence")
         collect = workflow.index("      - name: Collect simulator failure logs")
         upload = workflow.index("      - name: Upload verification evidence")
+        self.assertLess(app, snapshot)
         self.assertLess(snapshot, finalize)
         self.assertLess(finalize, collect)
         self.assertLess(collect, upload)
+        self.assertIn("run: python3 Scripts/ci_catalog_verification.py app", workflow[app:snapshot])
         self.assertIn("if: always()", workflow[finalize:collect])
         self.assertNotIn("continue-on-error", workflow[finalize:collect])
         self.assertIn("continue-on-error: true", workflow[collect:upload])
-        self.assertIn("--publish-staged", workflow[:snapshot])
+        self.assertNotIn("capture_enumeration_xcresult.py", workflow)
+        self.assertNotIn("--publish-staged", workflow)
 
     def test_finalize_keeps_success_when_optional_diagnostics_are_absent(self):
         self._initialize_with_stage_state()

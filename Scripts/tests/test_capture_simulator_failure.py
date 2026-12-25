@@ -10,6 +10,21 @@ from Scripts import capture_simulator_failure as capture
 
 
 class SimulatorFailureCaptureTests(unittest.TestCase):
+    def test_simulator_gate_selection_uses_modules_execution_only(self):
+        self.assertNotIn("enumerate_Modules", capture.SIMULATOR_GATES)
+        self.assertIn("execute_Modules", capture.SIMULATOR_GATES)
+
+    def test_safe_directory_chain_rejects_symlink_components(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "build"
+            root.mkdir()
+            target = Path(directory) / "target"
+            target.mkdir()
+            (root / "evidence").symlink_to(target, target_is_directory=True)
+
+            with self.assertRaisesRegex(capture.CaptureProblem, "symlink"):
+                capture._open_directory_chain(root, ("evidence",))
+
     def test_late_failure_query_uses_gate_end_not_job_start(self):
         end = dt.datetime(2026, 12, 8, 20, 37, 55, tzinfo=dt.timezone.utc)
         start = end - dt.timedelta(seconds=286)

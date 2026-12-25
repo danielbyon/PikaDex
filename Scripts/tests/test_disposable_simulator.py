@@ -207,7 +207,8 @@ class DisposableSimulatorLifecycleTests(unittest.TestCase):
         names = runner._planned_gate_names()
         self.assertEqual(len(names), len(set(names)))
         plan = [name for name, _ in runner._suite_plan()]
-        self.assertEqual(plan[:2], ["enumerate_Modules", "execute_Modules"])
+        self.assertEqual(plan[:1], ["execute_Modules"])
+        self.assertNotIn("enumerate_Modules", names)
         self.assertEqual(set(plan), {n for n in names if n.startswith(("enumerate_", "execute_",
                          "build_for_testing_")) or n == "disposable_simulator_provision"})
         self.assertEqual(plan.count("disposable_simulator_provision"), 1)
