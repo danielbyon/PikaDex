@@ -1,10 +1,12 @@
 import hashlib
+import io
 import json
 import os
 import sqlite3
 from pathlib import Path
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from unittest.mock import patch
 
 from Scripts import ci_catalog_verification as ci_verification
@@ -99,6 +101,93 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertIn("PIKADEX_PYTHON_TEST_STEP_OUTCOME: ${{ steps.python_tests.outcome }}", workflow)
         self.assertTrue(runner_path.is_file())
         self.assertIn("PYTHON_REGRESSION_TEST_MODULES", runner_path.read_text(encoding="utf-8"))
+
+    def test_workflow_phase_starts_are_non_gating_and_actions_own_completion(self):
+        workflow = (
+            Path(release_verification.__file__).parents[1]
+            / ".github/workflows/ci.yml"
+        ).read_text(encoding="utf-8")
+
+        def step(name):
+            start = workflow.index(f"      - name: {name}\n")
+            end = workflow.find("\n      - name:", start + 1)
+            return workflow[start:] if end < 0 else workflow[start:end]
+
+        def condition(block):
+            lines = block.splitlines()
+            for index, line in enumerate(lines):
+                if not line.startswith("        if:"):
+                    continue
+                value = line.split(":", 1)[1].strip()
+                if value != ">-":
+                    return value
+                continuation = []
+                for following in lines[index + 1:]:
+                    if following.strip() and not following.startswith("          "):
+                        break
+                    if following.strip():
+                        continuation.append(following.strip())
+                return " ".join(continuation)
+            return None
+
+        marker_actions = (
+            ("Mark Python regression tests start", "Run release verifier Python tests", "phase=python_regression_tests"),
+            ("Mark catalog cache restore start", "Restore catalog cache", "phase=catalog_cache_restore"),
+            ("Mark catalog cache save start", "Save verified catalog cache", "phase=catalog_cache_save"),
+            ("Mark catalog-stage evidence upload start", "Upload catalog-stage qualification evidence", "phase=artifact_upload context=catalog_stage_evidence"),
+            ("Mark verification evidence upload start", "Upload verification evidence", "phase=artifact_upload context=verification_evidence"),
+        )
+        for marker_name, action_name, phase in marker_actions:
+            with self.subTest(marker=marker_name):
+                marker = step(marker_name)
+                action = step(action_name)
+                self.assertLess(workflow.index(marker_name), workflow.index(action_name))
+                self.assertIn("continue-on-error: true", marker)
+                self.assertIn("phase-start " + phase, marker)
+                self.assertEqual(condition(marker), condition(action))
+                self.assertNotIn("GITHUB_OUTPUT", marker)
+
+        diagnostics = step("Capture hosted simulator diagnostics")
+        script_start = diagnostics.index("        run: |\n") + len("        run: |\n")
+        script = "\n".join(
+            line[10:] for line in diagnostics[script_start:].splitlines()
+            if line.startswith("          ")
+        )
+        script_lines = [line for line in script.splitlines() if line.strip()]
+        self.assertEqual(script_lines[0], "set +e")
+        self.assertLess(script.index("phase-start phase=hosted_simulator_diagnostics"), script.index("umask 077"))
+        self.assertLess(script.index("umask 077"), script.index("capture_simulator_failure snapshot"))
+
+        collect = step("Collect simulator failure logs")
+        collect_script_start = collect.index("        run: |\n") + len("        run: |\n")
+        collect_lines = [
+            line[10:] for line in collect[collect_script_start:].splitlines()
+            if line.startswith("          ")
+        ]
+        self.assertEqual(next(line for line in collect_lines if line.strip()), "set +e")
+        self.assertLess(
+            collect.index("phase-start phase=simulator_failure_log_collection"),
+            collect.index("capture_simulator_failure collect"),
+        )
+        self.assertNotIn("phase-end phase=", workflow)
+        self.assertIn("PIKADEX_PYTHON_TEST_STEP_OUTCOME: ${{ steps.python_tests.outcome }}", workflow)
+        self.assertIn("PIKADEX_CACHE_SAVE_OUTCOME: ${{ steps.catalog_cache_save.outcome }}", workflow)
+
+        with tempfile.TemporaryDirectory() as directory:
+            sentinel = Path(directory) / "diagnostics-continued"
+            marker_prefix = script[:script.index("umask 077")]
+            marker_lines = marker_prefix.splitlines()
+            executable_prefix = "\n".join(
+                [marker_lines[0], "exec 1>&-", *marker_lines[1:], f': > "{sentinel}"']
+            )
+            completed = release_verification.subprocess.run(
+                ["/bin/bash", "-c", executable_prefix],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertTrue(sentinel.is_file())
 
     def _mark_catalog_prerequisites_passed(self):
         for name in ci_verification.CATALOG_PREREQUISITE_GATES:
@@ -486,6 +575,52 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertEqual(next_stage.gates["catalog_verify"]["status"], "failed")
         self.assertEqual(next_stage.gates["catalog_verify"]["failureKind"], "runner_interrupted")
         self.assertEqual(next_stage.first_failure["gate"], "catalog_verify")
+
+    def test_interrupted_modules_execution_finalizes_observed_absence_without_receipt(self):
+        self._initialize_with_stage_state()
+        suite = next(item for item in self.runner.configuration["suites"] if item["name"] == "Modules")
+        execution_plan = {
+            "mode": "legacy_fallback",
+            "reason": "synthetic binding unavailable",
+            "destination": "platform=iOS Simulator,id=simulator-id",
+            "locale": "en",
+            "region": "US",
+            "runnerTimezone": "UTC",
+        }
+        self.runner.gates["build_for_testing_Modules"] = {"status": "passed", "exitCode": 0}
+        self.runner.gates["execute_Modules"] = {
+            "status": "running",
+            "startedAt": "2026-12-24T20:00:00+00:00",
+        }
+        self.runner.suite_records["Modules"] = {
+            "executionStarted": True,
+            "executionPlan": execution_plan,
+            "sourceReconciliation": {"passed": True},
+        }
+        inventory = self.runner.evidence / "inventory" / "Modules.json"
+        inventory.parent.mkdir(parents=True, exist_ok=True)
+        inventory.write_text(json.dumps({"executionPlan": execution_plan}), encoding="utf-8")
+        (self.runner.evidence / "toolchain.json").write_text("{}", encoding="utf-8")
+        self.runner._write_manifest()
+        self.runner._save_stage_state()
+
+        resumed = ci_verification.CICatalogVerificationRunner()
+        resumed._load_stage_state()
+        self.assertEqual(resumed.gates["execute_Modules"]["failureKind"], "runner_interrupted")
+        self.assertEqual(resumed.first_failure["gate"], "execute_Modules")
+        resumed._evidence_completeness(resumed.evidence / "logs" / "interrupted-finalize.log")
+
+        report = json.loads((resumed.evidence / "evidence-completeness.json").read_text())
+        modules_evidence = next(item for item in report["partialResultEvidence"] if item["suite"] == "Modules")
+        self.assertEqual(modules_evidence["state"], "unavailable")
+        self.assertEqual(modules_evidence["gateFailureKind"], "runner_interrupted")
+        self.assertFalse(modules_evidence["receiptPresent"])
+        self.assertFalse(
+            any(
+                "failed execution retention receipt" in item
+                for item in report["invalidRequiredEvidence"]
+            )
+        )
 
     def test_load_stage_state_rejects_another_workflow_attempt_and_symlinked_state(self):
         self._initialize_with_stage_state()
@@ -891,6 +1026,57 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertEqual(self.runner.cache_decision["pokemonReference"]["status"], "passed")
         self.assertFalse(self.runner.cache_save_eligible)
         self.assertEqual(self.runner.cache_decision["generation"]["status"], "not_run_exact_cache_hit")
+
+    def test_catalog_verify_records_restore_legacy_and_native_phases(self):
+        self._initialize_with_stage_state()
+        log = self.runner.evidence / "logs" / "catalog_verify.log"
+        self.runner.cache_fingerprint = {"key": "expected", "cacheUsable": False}
+        self.runner.cache_decision = {"generation": {"status": "not_run"}}
+        self.runner.cache_save_eligible = False
+        self.runner.provenance = {
+            "candidateDatabase": {"sha256": "a" * 64, "bytes": 1}
+        }
+
+        def capture_restore(_log):
+            self.runner.cache_restore = {
+                "accepted": False,
+                "cacheHit": "false",
+                "matchedKey": "different",
+                "expectedKey": "expected",
+            }
+
+        def generate_legacy(_log):
+            self.runner.provenance["candidateDatabase"] = {
+                "sha256": "a" * 64,
+                "bytes": 1,
+            }
+
+        with (
+            patch.object(self.runner, "_capture_cache_restore", side_effect=capture_restore),
+            patch.object(self.runner, "_validate_exact_cache_candidate") as validate_candidate,
+            patch.object(
+                release_verification.VerificationRunner,
+                "_select_legacy_catalog",
+                side_effect=generate_legacy,
+            ) as legacy,
+            patch.object(self.runner, "_verify_pokemon_reference") as native,
+            patch.object(self.runner, "_prepare_cache_save"),
+            patch.object(self.runner, "_write_cache_decision"),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.runner._catalog_verify(log)
+
+        validate_candidate.assert_not_called()
+        legacy.assert_called_once()
+        native.assert_called_once()
+        log_text = log.read_text(encoding="utf-8")
+        for phase in (
+            "cache_restore_observation",
+            "legacy_catalog_generation",
+            "native_catalog_verification",
+        ):
+            self.assertIn(f"phase-start phase={phase} context=catalog_verify", log_text)
+            self.assertIn(f"phase-end phase={phase} context=catalog_verify outcome=completed", log_text)
 
     def test_native_failure_is_terminal_after_either_legacy_selection(self):
         self._initialize_with_stage_state()
@@ -2015,6 +2201,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             patch.object(self.runner, "_validate_stage_handoff", return_value=None),
             patch.object(self.runner, "_app_build", return_value=None),
             patch.object(self.runner, "_provision_disposable_ui_simulator", return_value=None),
+            patch.object(self.runner, "_prepare_modules_execution", return_value=None),
             patch.object(self.runner, "_enumerate_suite", return_value=None),
             patch.object(self.runner, "_build_for_testing", return_value=None),
             patch.object(self.runner, "_execute_suite", return_value=None),
@@ -2024,7 +2211,12 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertEqual(self.runner.gates["stage_handoff_validation"]["status"], "passed")
         self.assertEqual(self.runner.gates["disposable_simulator_provision"]["status"], "passed")
         for suite in self.runner.configuration["suites"]:
-            self.assertEqual(self.runner.gates[f"enumerate_{suite['name']}"]["status"], "passed")
+            inventory_gate = (
+                "build_for_testing_Modules"
+                if suite["name"] == "Modules"
+                else f"enumerate_{suite['name']}"
+            )
+            self.assertEqual(self.runner.gates[inventory_gate]["status"], "passed")
             self.assertEqual(self.runner.gates[f"execute_{suite['name']}"]["status"], "passed")
 
     def test_modules_commands_keep_existing_actions_and_macro_scope(self):
@@ -2035,7 +2227,9 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             suite = runner._modules_suite()
             destination = "platform=iOS Simulator,id=base"
             runner.simulator_destination = destination
-            runner.suite_records["Modules"] = {}
+            runner.suite_records["Modules"] = {
+                "executionPlan": {"mode": "legacy_fallback"}
+            }
             runner.evidence.mkdir(exist_ok=True, parents=True)
             with (
                 patch.object(runner, "_check_modules_inputs"),

@@ -22,7 +22,11 @@ MIB = 1024 * 1024
 DIAGNOSTICS = "hosted-simulator-diagnostics"
 ROOT_MARKER = b"PikaDex A2 verification runner owns this directory.\n"
 SUITES = ("Modules", "PokedexTests", "PokedexConcurrencyTests", "UserJourneyUITests")
-SIMULATOR_GATES = {"disposable_simulator_provision", "disposable_simulator_cleanup"} | {
+SIMULATOR_GATES = {
+    "disposable_simulator_provision",
+    "disposable_simulator_cleanup",
+    "build_for_testing_Modules",
+} | {
     f"{action}_{suite}" for action in ("enumerate", "execute") for suite in SUITES
 }
 PROCESS_PATTERN = re.compile(r"simctl|simulator|launchd_sim|xctest|testmanagerd|xcodebuild|pikadex|pokedex|modules", re.I)

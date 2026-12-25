@@ -801,7 +801,12 @@ class CICatalogVerificationRunner(release.VerificationRunner):
     def _catalog_verify(self, log: Path) -> None:
         self._select_legacy_catalog(log)
         try:
-            self._verify_pokemon_reference(log)
+            self._observe_phase(
+                log,
+                "native_catalog_verification",
+                "catalog_verify",
+                lambda: self._verify_pokemon_reference(log),
+            )
         except Exception:
             self.cache_save_eligible = False
             self.cache_decision["saveEligible"] = False
@@ -835,14 +840,20 @@ class CICatalogVerificationRunner(release.VerificationRunner):
     def _select_legacy_catalog(self, log: Path) -> None:
         if self.cache_fingerprint is None:
             raise release.GateFailure("Catalog fingerprint is missing before cache restore", 2, "incomplete")
-        self._capture_cache_restore(log)
+        self._observe_phase(
+            log, "cache_restore_observation", "catalog_verify",
+            lambda: self._capture_cache_restore(log),
+        )
         restore = self.cache_restore
         exact_key_observed = (
             restore.get("cacheHit") == "true"
             or restore.get("matchedKey") == restore.get("expectedKey")
         )
         if restore.get("accepted"):
-            self._validate_exact_cache_candidate(log)
+            self._observe_phase(
+                log, "exact_cache_candidate_validation", "catalog_verify",
+                lambda: self._validate_exact_cache_candidate(log),
+            )
             if self.cache_decision.get("candidateValidation", {}).get("status") == "passed":
                 return
             exact_key_observed = True
@@ -857,7 +868,12 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                     "status": "unavailable",
                     "reason": str(error),
                 }
-        super()._select_legacy_catalog(log)
+        self._observe_phase(
+            log,
+            "legacy_catalog_generation",
+            "catalog_verify",
+            lambda: super(CICatalogVerificationRunner, self)._select_legacy_catalog(log),
+        )
         self.cache_decision["generation"] = {
             "status": "passed",
             "candidateSha256": self.provenance["candidateDatabase"]["sha256"],
@@ -1691,7 +1707,19 @@ class CICatalogVerificationRunner(release.VerificationRunner):
         if stage == "app":
             return self._app()
         if stage == "finalize":
-            return self._finalize()
+            phase_started_monotonic_ns = self._phase_start(None, "workflow_finalization", stage)
+            try:
+                result = self._finalize()
+            except Exception:
+                self._phase_finish(
+                    None, "workflow_finalization", stage, phase_started_monotonic_ns, "failed"
+                )
+                raise
+            self._phase_finish(
+                None, "workflow_finalization", stage, phase_started_monotonic_ns,
+                "passed" if result == 0 else "failed", result,
+            )
+            return result
         raise release.VerificationError(f"Unknown CI verification stage: {stage}")
 
 

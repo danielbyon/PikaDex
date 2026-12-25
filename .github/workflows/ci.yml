@@ -93,6 +93,15 @@ jobs:
           test "$(xcodebuild -version | sed -n '2p')" = "Build version 27B52"
           xcrun swift --version
 
+      - name: Mark Python regression tests start
+        continue-on-error: true
+        shell: bash
+        run: |
+          phase_started_monotonic_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
+          phase_started_utc="$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          printf 'phase-start phase=python_regression_tests context=workflow_python_tests utc=%s monotonic_ns=%s\n' \
+            "$phase_started_utc" "$phase_started_monotonic_ns"
+
       - name: Run release verifier Python tests
         id: python_tests
         run: python3 -m Scripts.run_python_regression_tests
@@ -104,6 +113,19 @@ jobs:
           PIKADEX_SIMULATOR_DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.0
           PIKADEX_PYTHON_TEST_STEP_OUTCOME: ${{ steps.python_tests.outcome }}
         run: python3 Scripts/ci_catalog_verification.py prepare
+
+      - name: Mark catalog cache restore start
+        if: >-
+          steps.cache_fingerprint.outcome == 'success' &&
+          steps.cache_fingerprint.outputs.cache_usable == 'true' &&
+          env.PIKADEX_CACHE_FORCED != 'true'
+        continue-on-error: true
+        shell: bash
+        run: |
+          phase_started_monotonic_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
+          phase_started_utc="$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          printf 'phase-start phase=catalog_cache_restore context=actions_cache_restore utc=%s monotonic_ns=%s\n' \
+            "$phase_started_utc" "$phase_started_monotonic_ns"
 
       - name: Restore catalog cache
         id: catalog_cache_restore
@@ -132,6 +154,22 @@ jobs:
           PIKADEX_CACHE_MATCHED_KEY: ${{ steps.catalog_cache_restore.outputs.cache-matched-key }}
         run: python3 Scripts/ci_catalog_verification.py catalog
 
+      - name: Mark catalog cache save start
+        if: >-
+          always() &&
+          steps.cache_fingerprint.outcome == 'success' &&
+          steps.cache_fingerprint.outputs.cache_usable == 'true' &&
+          steps.catalog_stage.outcome == 'success' &&
+          steps.catalog_stage.outputs.cache_save_eligible == 'true' &&
+          env.PIKADEX_CACHE_FORCED != 'true'
+        continue-on-error: true
+        shell: bash
+        run: |
+          phase_started_monotonic_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
+          phase_started_utc="$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          printf 'phase-start phase=catalog_cache_save context=actions_cache_save utc=%s monotonic_ns=%s\n' \
+            "$phase_started_utc" "$phase_started_monotonic_ns"
+
       - name: Save verified catalog cache
         id: catalog_cache_save
         if: >-
@@ -147,6 +185,19 @@ jobs:
         with:
           path: build/ci-catalog-cache/payload
           key: ${{ steps.cache_fingerprint.outputs.key }}
+
+      - name: Mark catalog-stage evidence upload start
+        if: >-
+          always() &&
+          steps.cache_fingerprint.outcome == 'success' &&
+          steps.catalog_stage.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        run: |
+          phase_started_monotonic_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
+          phase_started_utc="$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          printf 'phase-start phase=artifact_upload context=catalog_stage_evidence utc=%s monotonic_ns=%s\n' \
+            "$phase_started_utc" "$phase_started_monotonic_ns"
 
       - name: Upload catalog-stage qualification evidence
         if: >-
@@ -181,6 +232,7 @@ jobs:
           python3 Scripts/ci_catalog_verification.py app &
           verifier_pid=$!
           python3 Scripts/capture_enumeration_xcresult.py "$PIKADEX_RELEASE_BUILD_ROOT" \
+            --legacy-fallback-only \
             --watch-verifier-pid "$verifier_pid" \
             --wait-timeout-seconds 7200 \
             --max-files 10000 \
@@ -193,11 +245,11 @@ jobs:
           wait "$observer_pid"
           observer_status=$?
           if [ "$observer_status" -ne 0 ]; then
-            printf '::error::Enumeration result observer failed with status %s; canonical verifier status is %s\n' "$observer_status" "$verifier_status"
+            printf '::error::Legacy enumeration observer failed with status %s; canonical verifier status is %s\n' "$observer_status" "$verifier_status"
           fi
           exit "$verifier_status"
 
-      # Publish the staged enumeration result and sample surviving processes before cleanup.
+      # Publish legacy fallback diagnostics and sample surviving processes before cleanup.
       - name: Capture hosted simulator diagnostics
         if: always()
         continue-on-error: true
@@ -205,6 +257,10 @@ jobs:
         shell: bash
         run: |
           set +e
+          phase_started_monotonic_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
+          phase_started_utc="$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          printf 'phase-start phase=hosted_simulator_diagnostics context=workflow_diagnostics utc=%s monotonic_ns=%s\n' \
+            "$phase_started_utc" "$phase_started_monotonic_ns"
           umask 077
           build_root="${RUNNER_TEMP}/PikaDex-A2"
           evidence_dir="${build_root}/evidence"
@@ -239,9 +295,10 @@ jobs:
             exit 1
           fi
 
-          # Publish the copy staged by the concurrent enumeration observer.
+          # Publish only a legacy fallback copy staged by the existing observer.
           python3 Scripts/capture_enumeration_xcresult.py "$build_root" \
-            --publish-staged
+            --publish-staged \
+            --legacy-fallback-only
 
           python3 -m Scripts.capture_simulator_failure snapshot "$build_root" \
             "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')"
@@ -270,8 +327,23 @@ jobs:
         continue-on-error: true
         shell: bash
         run: |
+          set +e
+          phase_started_monotonic_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
+          phase_started_utc="$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          printf 'phase-start phase=simulator_failure_log_collection context=workflow_diagnostics utc=%s monotonic_ns=%s\n' \
+            "$phase_started_utc" "$phase_started_monotonic_ns"
           python3 -m Scripts.capture_simulator_failure collect "${RUNNER_TEMP}/PikaDex-A2" \
             "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')"
+
+      - name: Mark verification evidence upload start
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          phase_started_monotonic_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
+          phase_started_utc="$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          printf 'phase-start phase=artifact_upload context=verification_evidence utc=%s monotonic_ns=%s\n' \
+            "$phase_started_utc" "$phase_started_monotonic_ns"
 
       - name: Upload verification evidence
         if: always()

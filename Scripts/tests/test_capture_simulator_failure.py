@@ -10,6 +10,9 @@ from Scripts import capture_simulator_failure as capture
 
 
 class SimulatorFailureCaptureTests(unittest.TestCase):
+    def test_modules_build_gate_keeps_simulator_diagnostic_eligibility(self):
+        self.assertIn("build_for_testing_Modules", capture.SIMULATOR_GATES)
+
     def test_late_failure_query_uses_gate_end_not_job_start(self):
         end = dt.datetime(2026, 12, 8, 20, 37, 55, tzinfo=dt.timezone.utc)
         start = end - dt.timedelta(seconds=286)
