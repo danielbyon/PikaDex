@@ -27,30 +27,12 @@
       selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
       shouldUseLaunchSchemeArgsEnv = "YES">
-      <Testables>
-         <TestableReference
-            skipped = "NO"
-            parallelizable = "NO">
-            <BuildableReference
-               BuildableIdentifier = "primary"
-               BlueprintIdentifier = "6547F80A237968D50091A083"
-               BuildableName = "PokedexTests.xctest"
-               BlueprintName = "PokedexTests"
-               ReferencedContainer = "container:Pokedex.xcodeproj">
-            </BuildableReference>
-         </TestableReference>
-      <TestableReference
-         skipped = "NO"
-         parallelizable = "NO">
-         <BuildableReference
-            BuildableIdentifier = "primary"
-            BlueprintIdentifier = "A20A0000000000000000000C"
-            BuildableName = "PokedexWidgetExtensionTests.xctest"
-            BlueprintName = "PokedexWidgetExtensionTests"
-            ReferencedContainer = "container:Pokedex.xcodeproj">
-         </BuildableReference>
-      </TestableReference>
-      </Testables>
+      <TestPlans>
+         <TestPlanReference
+            reference = "container:PokedexTestsNative.xctestplan"
+            default = "YES">
+         </TestPlanReference>
+      </TestPlans>
    </TestAction>
    <LaunchAction
       buildConfiguration = "Debug"

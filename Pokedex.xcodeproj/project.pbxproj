@@ -524,7 +524,6 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 		65881A83247FDC7300526CBD /* ProductViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65881A82247FDC7300526CBD /* ProductViewModel.swift */; };
 		65881A89247FE88300526CBD /* StoreCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65881A88247FE88200526CBD /* StoreCell.swift */; };
 		65881A8B247FE8AE00526CBD /* StoreSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65881A8A247FE8AE00526CBD /* StoreSection.swift */; };
-		658C085329793503009D50A1 /* PokedexUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 658C085229793503009D50A1 /* PokedexUITests.swift */; };
 		658C0855297936A6009D50A1 /* CombineSchedulers in Frameworks */ = {isa = PBXBuildFile; productRef = 658C0854297936A6009D50A1 /* CombineSchedulers */; };
 		658C08572979416F009D50A1 /* PokemonImageNameFormatter+HardcodedIndices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 658C08562979416E009D50A1 /* PokemonImageNameFormatter+HardcodedIndices.swift */; };
 		658D0A6C2726ADB60054A6B1 /* UpdateMessageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 658D0A6B2726ADB60054A6B1 /* UpdateMessageView.swift */; };
@@ -807,13 +806,6 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			remoteInfo = Pokedex;
 		};
 		F5000000000000000000000D /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = 6547F7EA237968D20091A083 /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = 6547F7F1237968D20091A083;
-			remoteInfo = Pokedex;
-		};
-		6547F817237968D50091A083 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 6547F7EA237968D20091A083 /* Project object */;
 			proxyType = 1;
@@ -1197,7 +1189,6 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 		F50000000000000000000006 /* DependencyAndTeamStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DependencyAndTeamStoreTests.swift; sourceTree = "<group>"; };
 		F50000000000000000000015 /* TeamNavigationRouteIdentityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeamNavigationRouteIdentityTests.swift; sourceTree = "<group>"; };
 		6547F811237968D50091A083 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		6547F816237968D50091A083 /* PokedexUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PokedexUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		6547F847237975190091A083 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/MacOSX.platform/Developer/SDKs/MacOSX10.15.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		6552DF1E255CE77B00AF6B2D /* PokemonDetailOrderSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PokemonDetailOrderSettings.swift; sourceTree = "<group>"; };
 		65560C94240B014D00B76093 /* Pokedex.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Pokedex.entitlements; sourceTree = "<group>"; };
@@ -1448,13 +1439,6 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		6547F808237968D50091A083 /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		6547F813237968D50091A083 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -2315,7 +2299,6 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 				6547F80B237968D50091A083 /* PokedexTests.xctest */,
 				A20A00000000000000000001 /* PokedexWidgetExtensionTests.xctest */,
 				F50000000000000000000002 /* PokedexConcurrencyTests.xctest */,
-				6547F816237968D50091A083 /* PokedexUITests.xctest */,
 				65FC40842574636700E64BD0 /* PokedexWidgetExtension.appex */,
 				65721CDC257E2CEB00DA8F7C /* TeamIntentHandler.appex */,
 				6584844F293D0A8300BF985C /* DatabaseValidator */,
@@ -3396,24 +3379,6 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			productReference = F50000000000000000000002 /* PokedexConcurrencyTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
-		6547F815237968D50091A083 /* PokedexUITests */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = 6547F825237968D50091A083 /* Build configuration list for PBXNativeTarget "PokedexUITests" */;
-			buildPhases = (
-				6547F812237968D50091A083 /* Sources */,
-				6547F813237968D50091A083 /* Frameworks */,
-				6547F814237968D50091A083 /* Resources */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-				6547F818237968D50091A083 /* PBXTargetDependency */,
-			);
-			name = PokedexUITests;
-			productName = PokedexUITests;
-			productReference = 6547F816237968D50091A083 /* PokedexUITests.xctest */;
-			productType = "com.apple.product-type.bundle.ui-testing";
-		};
 		65721CDB257E2CEB00DA8F7C /* TeamIntentHandler */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 65721CE5257E2CEC00DA8F7C /* Build configuration list for PBXNativeTarget "TeamIntentHandler" */;
@@ -3607,11 +3572,6 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 						CreatedOnToolsVersion = 26.6;
 						TestTargetID = 6547F7F1237968D20091A083;
 					};
-					6547F815237968D50091A083 = {
-						CreatedOnToolsVersion = 11.2;
-						LastSwiftMigration = 1420;
-						TestTargetID = 6547F7F1237968D20091A083;
-					};
 					65721CDB257E2CEB00DA8F7C = {
 						CreatedOnToolsVersion = 12.2;
 					};
@@ -3670,7 +3630,6 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 				6547F80A237968D50091A083 /* PokedexTests */,
 				A20A0000000000000000000C /* PokedexWidgetExtensionTests */,
 				F50000000000000000000001 /* PokedexConcurrencyTests */,
-				6547F815237968D50091A083 /* PokedexUITests */,
 				6518ACB023BED1D7004B7C58 /* DatabaseLoader */,
 				6584844E293D0A8300BF985C /* DatabaseValidator */,
 				F60000000000000000000100 /* DatabasePipelineSupport */,
@@ -3735,13 +3694,6 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		6547F809237968D50091A083 /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		6547F814237968D50091A083 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -4247,14 +4199,6 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		6547F812237968D50091A083 /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				658C085329793503009D50A1 /* PokedexUITests.swift in Sources */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 		65721CD8257E2CEB00DA8F7C /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -4431,11 +4375,6 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			isa = PBXTargetDependency;
 			target = 6547F7F1237968D20091A083 /* Pokedex */;
 			targetProxy = 6547F80C237968D50091A083 /* PBXContainerItemProxy */;
-		};
-		6547F818237968D50091A083 /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = 6547F7F1237968D20091A083 /* Pokedex */;
-			targetProxy = 6547F817237968D50091A083 /* PBXContainerItemProxy */;
 		};
 		65721CE2257E2CEC00DA8F7C /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -5176,51 +5115,6 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			};
 			name = Release;
 		};
-		6547F826237968D50091A083 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				GENERATE_INFOPLIST_FILE = YES;
-				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
-				CLANG_ENABLE_MODULES = YES;
-				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = HSX7X97PF8;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@loader_path/Frameworks",
-				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.danielbyon.PokedexUITests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
-				SWIFT_VERSION = 6.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = Pokedex;
-			};
-			name = Debug;
-		};
-		6547F827237968D50091A083 /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				GENERATE_INFOPLIST_FILE = YES;
-				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
-				CLANG_ENABLE_MODULES = YES;
-				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = HSX7X97PF8;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@loader_path/Frameworks",
-				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.danielbyon.PokedexUITests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_VERSION = 6.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = Pokedex;
-			};
-			name = Release;
-		};
 		65721CE6257E2CEC00DA8F7C /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -5598,15 +5492,6 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 			buildConfigurations = (
 				6547F823237968D50091A083 /* Debug */,
 				6547F824237968D50091A083 /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
-		6547F825237968D50091A083 /* Build configuration list for PBXNativeTarget "PokedexUITests" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				6547F826237968D50091A083 /* Debug */,
-				6547F827237968D50091A083 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

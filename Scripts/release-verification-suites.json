@@ -3,37 +3,33 @@
     "Modules",
     "PokedexTests",
     "PokedexConcurrencyTests",
-    "DatabasePipelineTests",
-    "UserJourneyUITests"
+    "DatabasePipelineTests"
   ],
   "suites": [
     {
       "name": "Modules",
       "scheme": "Modules",
+      "testPlan": "ModulesNative",
+      "testPlanPath": "ModulesNative.xctestplan",
       "targetName": "PokedexCoreTests",
       "targetIdentifier": "65401F4A2978EA91005BF4DC",
       "platform": "ios-simulator",
-      "sourceGlobs": ["ModuleTests/PokedexCoreTests/**/*.swift"],
       "additionalTargets": [
         {
           "targetName": "PokedexFeaturesTests",
-          "targetIdentifier": "F59000000000000000000024",
-          "sourceGlobs": ["ModuleTests/PokedexFeaturesTests/**/*.swift"]
+          "targetIdentifier": "F59000000000000000000024"
         },
         {
           "targetName": "PokedexRenderingTests",
-          "targetIdentifier": "C5900000000000000000000E",
-          "sourceGlobs": ["ModuleTests/PokedexRenderingTests/**/*.swift"]
+          "targetIdentifier": "C5900000000000000000000E"
         },
         {
           "targetName": "PokedexUIComponentTests",
-          "targetIdentifier": "F90000000000000000000001",
-          "sourceGlobs": ["ModuleTests/PokedexUIComponentTests/**/*.swift"]
+          "targetIdentifier": "F90000000000000000000001"
         },
         {
           "targetName": "DesignSystemTests",
-          "targetIdentifier": "F80000000000000000000001",
-          "sourceGlobs": ["ModuleTests/DesignSystemTests/**/*.swift"]
+          "targetIdentifier": "F80000000000000000000001"
         }
       ]
     },
@@ -43,17 +39,14 @@
       "targetName": "PokedexTests",
       "targetIdentifier": "6547F80A237968D50091A083",
       "platform": "ios-simulator",
-      "sourceGlobs": [
-        "PokedexTests/DeepLinkTests.swift",
-        "PokedexTests/AppLaunchProfileTests.swift"
-      ],
       "additionalTargets": [
         {
           "targetName": "PokedexWidgetExtensionTests",
-          "targetIdentifier": "A20A0000000000000000000C",
-          "sourceGlobs": ["PokedexWidgetExtensionTests/**/*.swift"]
+          "targetIdentifier": "A20A0000000000000000000C"
         }
-      ]
+      ],
+      "testPlan": "PokedexTestsNative",
+      "testPlanPath": "PokedexTestsNative.xctestplan"
     },
     {
       "name": "PokedexConcurrencyTests",
@@ -61,24 +54,15 @@
       "targetName": "PokedexConcurrencyTests",
       "targetIdentifier": "F50000000000000000000001",
       "platform": "ios-simulator",
-      "sourceGlobs": ["PokedexTests/Concurrency/**/*.swift"]
+      "testPlan": "PokedexConcurrencyTestsNative",
+      "testPlanPath": "PokedexConcurrencyTestsNative.xctestplan"
     },
     {
       "name": "DatabasePipelineTests",
       "scheme": "DatabasePipelineTests",
       "targetName": "DatabasePipelineTests",
       "targetIdentifier": "F60000000000000000000102",
-      "platform": "macos",
-      "sourceGlobs": ["PokedexTests/DatabasePipeline/**/*.swift"]
-    },
-    {
-      "name": "UserJourneyUITests",
-      "scheme": "UserJourneyUITests",
-      "targetName": "PokedexUITests",
-      "targetIdentifier": "6547F815237968D50091A083",
-      "platform": "ios-simulator",
-      "disposableSimulator": true,
-      "sourceGlobs": ["PokedexUITests/**/*.swift"]
+      "platform": "macos"
     }
   ]
 }

@@ -1,0 +1,31 @@
+{
+  "configurations": [
+    {
+      "id": "07842B20-9F01-49E8-8DDA-8D434EC9D412",
+      "name": "Debug",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {},
+  "testTargets": [
+    {
+      "parallelizable": false,
+      "skippedTests": [],
+      "target": {
+        "containerPath": "container:Pokedex.xcodeproj",
+        "identifier": "6547F80A237968D50091A083",
+        "name": "PokedexTests"
+      }
+    },
+    {
+      "parallelizable": false,
+      "skippedTests": [],
+      "target": {
+        "containerPath": "container:Pokedex.xcodeproj",
+        "identifier": "A20A0000000000000000000C",
+        "name": "PokedexWidgetExtensionTests"
+      }
+    }
+  ],
+  "version": 1
+}
