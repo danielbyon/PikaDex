@@ -1,0 +1,22 @@
+{
+  "configurations": [
+    {
+      "id": "D48FB762-B9AB-4735-A121-761756A6FA3E",
+      "name": "Debug",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {},
+  "testTargets": [
+    {
+      "parallelizable": false,
+      "skippedTests": [],
+      "target": {
+        "containerPath": "container:Pokedex.xcodeproj",
+        "identifier": "F50000000000000000000001",
+        "name": "PokedexConcurrencyTests"
+      }
+    }
+  ],
+  "version": 1
+}

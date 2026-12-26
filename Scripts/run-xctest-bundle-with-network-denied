@@ -6,8 +6,8 @@ SCRIPT_DIR="${0:A:h}"
 NETWORK_DENIED_RUNNER="${SCRIPT_DIR}/run-with-network-denied"
 TEST_BUNDLE="${1:-}"
 
-if [[ -z "${TEST_BUNDLE}" ]]; then
-  print -u2 "usage: Scripts/run-xctest-bundle-with-network-denied /absolute/path/to/Tests.xctest"
+if [[ $# != 1 || "${TEST_BUNDLE}" != /*/DatabasePipelineTests.xctest || "${TEST_BUNDLE:A:t}" != DatabasePipelineTests.xctest ]]; then
+  print -u2 "usage: Scripts/run-xctest-bundle-with-network-denied /absolute/path/to/DatabasePipelineTests.xctest"
   exit 2
 fi
 

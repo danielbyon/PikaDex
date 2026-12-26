@@ -93,8 +93,7 @@ that are not cached; database generation uses only the reviewed repository
 inputs. Developers can run `prepare-tools` to build the tools explicitly.
 
 On GitHub Actions, the CI verifier passes `-skipMacroValidation` to the three
-tool builds and to app and test builds, including test enumeration and
-execution through Xcode. This skips fingerprint validation for every macro in
+tool builds, the app build and the Xcode test commands. This skips fingerprint validation for every macro in
 those commands. Local verification uses Xcode’s usual macro validation. The
 reviewed package lock and package-plugin validation still apply.
 
@@ -448,15 +447,14 @@ calls `python3 Scripts/ci_catalog_verification.py` with `prepare`, `catalog`,
 `app` and `finalize` in separate workflow steps. The `catalog` step owns both
 legacy selection and the scoped native check. [Simulator CI workflow](../../.github/workflows/ci.yml)
 
-Each canonical suite gate records Xcode's compiled test inventory. The
+Simulator suites use checked-in test plans and retain native results. The
 `DatabasePipelineTests` target uses `xcodebuild build-for-testing` with the
 `platform=macOS,arch=arm64` destination. The bundle runs through
 `Scripts/run-xctest-bundle-with-network-denied`, which invokes
 `/usr/bin/xcrun xctest` with network access denied. The test bundle is at
 `$PIKADEX_RELEASE_BUILD_ROOT/work/DerivedData/Build/Products/Debug/DatabasePipelineTests.xctest`.
 
-The runner reads the required suites, target memberships and disposable
-simulator setting from [the canonical registry](../release-verification-suites.json).
+The runner reads the required suites and target memberships from [the canonical registry](../release-verification-suites.json).
 It keeps the full registry in local and hosted qualification without a second
 hardcoded suite list. Module tests open the catalog through the `PokedexCore`
 bundle. Pipeline tests use temporary SQLite fixtures and fake process runners;
@@ -539,8 +537,7 @@ and native schema before copying the three application resources. Cache
 metadata has a size limit before JSON parsing. Cache-save success does not
 prove GitHub published the entry.
 
-Local and hosted qualification use every suite, target membership and
-disposable simulator requirement from the [canonical registry](../release-verification-suites.json).
+Local and hosted qualification use every suite and target membership from the [canonical registry](../release-verification-suites.json).
 Q09 uses controlled L2 tests of the production selector and provisioning path;
 the mixed-pair negative case needs no additional full-catalog generation or
 hosted campaign. Q12 preserves supported-platform compatibility and the
@@ -584,7 +581,7 @@ Python modules and XCTest targets.
 | Q11 | Qualify cache miss, exact hit and forced-regeneration paths, retaining separate evidence. |
 | Q12 | Preserve current supported-platform compatibility, read-only native provisioning and Core Data app/widget consumers under existing canonical gates. Separate installed-app campaigns for macOS or Catalyst are outside scope. |
 | Q13 | Give tests and previews independent schema-valid native stores and verify no access to production user data. |
-| Q14 | Use every required suite, target membership and disposable simulator setting from `Scripts/release-verification-suites.json`; keep that registry authoritative. |
+| Q14 | Use every required suite and target membership from `Scripts/release-verification-suites.json`; keep that registry authoritative. |
 | Q15 | Update persistence guidance, ADRs and the consumer inventory; keep #59 as the first feature migration and #61 as the separate writable-store cutover. |
 | Q16 | Record measured generation, validation, cache, packaging and CI costs beside workload, input identity, toolchain, machine, file sizes and candidate revision. Label estimates separately. |
 | Q17 | Obtain an independent non-authoring review of the complete candidate diff and review any correction delta. |

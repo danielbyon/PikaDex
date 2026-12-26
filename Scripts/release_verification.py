@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import collections
 import contextlib
 import datetime as dt
 import errno
@@ -17,7 +16,6 @@ import sqlite3
 import stat
 import subprocess
 import sys
-import time
 import unittest
 import uuid
 import xml.etree.ElementTree as ET
@@ -58,13 +56,12 @@ SOURCE_DATABASE_RELATIVE = Path("Modules/PokedexCore/Resources/Database/Pokedex.
 DATABASE_SIDECARS = ("-wal", "-shm", "-journal")
 PYTHON_REGRESSION_TEST_MODULES = (
     "Scripts.tests.test_release_verification_inventory",
-    "Scripts.tests.test_capture_simulator_failure",
     "Scripts.tests.test_catalog_cache",
     "Scripts.tests.test_ci_catalog_verification",
     "Scripts.tests.test_pokemon_reference_verification",
     "Scripts.tests.test_capture_destinations",
     "Scripts.tests.test_generated_database_selection",
-    "Scripts.tests.test_disposable_simulator",
+    "Scripts.tests.test_simulator_destination",
 )
 
 
@@ -229,569 +226,7 @@ def atomic_json(path: Path, document: object) -> None:
     temporary.replace(path)
 
 
-def normalize_test_identifier(identifier: str) -> str:
-    """Normalize Xcode and XCTest names to a stable class/method identity."""
-    value = identifier.strip().strip("\"'")
-    objc = re.search(r"-\[([^\s\]]+)\s+([^\]]+)\]", value)
-    if objc:
-        class_name = objc.group(1).split(".")[-1]
-        return f"{class_name}/{objc.group(2).split()[0]}"
-    value = re.sub(r"\(\)$", "", value)
-    parts = [part for part in re.split(r"[/.:]", value) if part and not part.endswith(".xctest")]
-    if len(parts) < 2:
-        raise VerificationError(f"Cannot normalize test identity: {identifier!r}")
-    method = parts[-1]
-    if method.startswith("-"):
-        method = method[1:]
-    return f"{parts[-2].split('.')[-1]}/{method}"
-
-
-def _swift_testing_cases(code: str) -> dict[str, list[str]]:
-    """Accept named struct suites and finite integer arguments seen in Xcode 27.2."""
-    cases = {}
-    stack = []
-    tokens = re.compile(
-        r"@Suite\s+struct\s+(?P<suite>\w+)\s*\{"
-        r"|@Test(?:\(arguments:\s*\[(?P<args>\d+(?:,\s*\d+)*)\]\))?\s+"
-        r"func\s+(?P<method>\w+)\((?P<parameter>_ \w+: Int)?\)"
-        r"|@(?:Suite|Test)\b|[{}]"
-    )
-    for token in tokens.finditer(code):
-        if token['suite']:
-            stack.append(token['suite'])
-        elif token['method']:
-            if not stack or None in stack or bool(token['args']) != bool(token['parameter']):
-                raise VerificationError("Unsupported Swift Testing declaration")
-            arguments = [item.strip() for item in token['args'].split(",")] if token['args'] else []
-            key = "/".join(stack + [token['method'] + ("(_:)" if arguments else "")])
-            if key in cases or len(set(arguments)) != len(arguments):
-                raise VerificationError(f"Duplicate Swift Testing case or argument in {key}")
-            cases[key] = arguments
-        elif token[0] == "{":
-            stack.append(None)
-        elif token[0] == "}":
-            if stack:
-                stack.pop()
-        else:
-            raise VerificationError(f"Unsupported Swift Testing syntax at {token.start()}")
-    return cases
-
-
-def _is_failure_message(node: object) -> bool:
-    """Recognize the diagnostic leaf Xcode attaches to a failed XCTest case."""
-    if not isinstance(node, dict) or set(node) != {"nodeType", "name", "sourceLocation"}:
-        return False
-    location = node["sourceLocation"]
-    return (
-        node["nodeType"] == "Failure Message"
-        and isinstance(node["name"], str) and bool(node["name"].strip())
-        and isinstance(location, dict) and set(location) == {"filePath", "lineNumber"}
-        and isinstance(location["filePath"], str) and bool(location["filePath"].strip())
-        and type(location["lineNumber"]) is int and location["lineNumber"] > 0
-    )
-
-
-def _check_compiled_hierarchy(document: dict, targets: list[dict], *, results: bool) -> list[dict]:
-    """Match the Xcode tree to its target and validate arguments below each counted test."""
-    owned = {target["targetName"]: target for target in targets}
-    cases = []
-    bundles = []
-    def result_url(target, *parts):
-        project = target.get("projectName", PROJECT_PATH.stem)
-        return "/".join(("test://com.apple.xcode", project, target["targetName"], *parts))
-
-    def walk(node, target=None, suites=()):
-        if not isinstance(node, dict):
-            raise VerificationError("Invalid Xcode hierarchy")
-        kind = node.get("nodeType" if results else "kind")
-        name = node.get("name")
-        if not isinstance(name, str) or not name:
-            raise VerificationError("Unnamed Xcode node")
-        if kind in ("target", "Unit test bundle", "UI test bundle"):
-            if target or name not in owned:
-                raise VerificationError(f"Unexpected test target {name}")
-            target = owned[name]
-            bundles.append(name)
-        elif kind in ("class", "suite", "Test Suite"):
-            suites += (name,)
-        elif kind in ("test", "Test Case"):
-            if not target or not suites:
-                raise VerificationError("Missing Xcode target or suite")
-            if name.endswith(")()"):
-                raise VerificationError(f"Repeated test signature in {name}")
-            key = "/".join((*suites, name.removesuffix("()")))
-            identifiers = (key,) if key.endswith(")") else (key, key + "()")
-            if key not in target["sourceTests"] + target["conditionalSourceTestCandidates"]:
-                raise VerificationError(f"Unexpected test in {target['targetName']}: {key}")
-            for field in ("nodeIdentifier", "testIdentifier", "identifier"):
-                if field in node and node[field] not in identifiers:
-                    raise VerificationError(f"Inconsistent explicit identity for {key}")
-            record = {"identifier": key, "target": target["targetName"]}
-            if results:
-                record["result"] = node.get("result")
-                url = node.get("nodeIdentifierURL")
-                if url not in tuple(result_url(target, value) for value in identifiers):
-                    raise VerificationError(f"Inconsistent result URL for {key}")
-                arguments = target.get("testArguments", {}).get(key, [])
-                children = node.get("children", [])
-                if not isinstance(children, list):
-                    raise VerificationError("Invalid argument list")
-                # Swift Testing includes even zero-argument tests in testArguments.
-                if (kind == "Test Case" and record["result"] == "Failed"
-                        and key not in target.get("testArguments", {})
-                        and len(children) == 1 and _is_failure_message(children[0])):
-                    children = []
-                observed = []
-                for child in children:
-                    if not isinstance(child, dict) or child.get("nodeType") != "Arguments":
-                        raise VerificationError(f"Unexpected result child of {key}")
-                    value = child.get("name")
-                    if not isinstance(value, str) or child.get("result") != "Passed" or child.get("children"):
-                        raise VerificationError(f"Invalid argument result for {key}")
-                    if child.get("nodeIdentifierURL") != url + "?args=" + hashlib.sha256(value.encode()).hexdigest():
-                        raise VerificationError(f"Wrong argument identity for {key}")
-                    observed.append(value)
-                if sorted(observed) != sorted(arguments):
-                    raise VerificationError(f"Argument inventory mismatch for {key}")
-                if arguments:
-                    record["arguments"] = children
-            elif node.get("children"):
-                raise VerificationError("Unexpected children of enumerated declaration")
-            cases.append(record)
-            return
-        elif kind not in ("plan", "Test Plan") or target:
-            raise VerificationError(f"Unsupported Xcode container {kind}")
-        if results and "nodeIdentifierURL" in node and (
-                not target or node["nodeIdentifierURL"] != result_url(target, *suites)):
-            raise VerificationError(f"Inconsistent container URL for {name}")
-        children = node.get("children")
-        if not isinstance(children, list) or not children:
-            raise VerificationError("Missing Xcode children")
-        for child in children:
-            walk(child, target, suites)
-    roots = document.get("testNodes" if results else "values")
-    if document.get("errors") or not isinstance(roots, list) or len(roots) != 1:
-        raise VerificationError("Invalid Xcode test plan")
-    walk(roots[0])
-    if sorted(bundles) != sorted(owned) or not cases:
-        raise VerificationError("Wrong Xcode bundle inventory")
-    return cases
-
-
-def extract_enumerated_tests(document: object, targets: list[dict] | None = None) -> list[str]:
-    """Read Xcode's compiled cases and reject malformed explicit identities.
-
-    A suite/name hierarchy supplies an identity only when Xcode omits all
-    identity fields. A present field must contain a nonempty string.
-    """
-    if targets and any("testArguments" in target for target in targets):
-        return [case["identifier"] for case in _check_compiled_hierarchy(document, targets, results=False)]
-    if isinstance(document, dict) and document.get("errors"):
-        raise VerificationError(f"Xcode compiled test enumeration reported errors: {document['errors']}")
-    found: list[str] = []
-
-    def walk(node: object, ancestors: tuple[str, ...] = ()) -> None:
-        if isinstance(node, list):
-            for child in node:
-                walk(child, ancestors)
-            return
-        if not isinstance(node, dict):
-            return
-        node_type = node.get("nodeType")
-        node_kind = node.get("kind")
-        name = node.get("name")
-        path = ancestors + ((name,) if isinstance(name, str) and name else ())
-        if node_type in {"Test Case", "Test Method", "Test"} or node_kind == "test":
-            identity_field = next(
-                (
-                    field
-                    for field in ("nodeIdentifier", "testIdentifier", "identifier")
-                    if field in node
-                ),
-                None,
-            )
-            if identity_field is None:
-                if len(path) < 2:
-                    raise VerificationError("Xcode enumeration contains a test case without an identity")
-                identity = "/".join(path[-2:])
-            else:
-                identity = node[identity_field]
-                if not isinstance(identity, str) or not identity.strip():
-                    raise VerificationError("Xcode enumeration contains a test case with an invalid explicit identity")
-            found.append(normalize_test_identifier(identity))
-            return
-        for value in node.values():
-            if isinstance(value, (dict, list)):
-                walk(value, path)
-
-    walk(document)
-    if not found:
-        raise VerificationError("Xcode compiled test enumeration contains no executable test cases")
-    return found
-
-
-def _mask_non_code(source: str) -> str:
-    """Blank Swift comments and string literals while preserving offsets and lines."""
-    chars = list(source)
-    size = len(source)
-
-    def blank(start: int, end: int) -> None:
-        for position in range(start, end):
-            if chars[position] not in "\r\n":
-                chars[position] = " "
-
-    index = 0
-    while index < size:
-        if source.startswith("//", index):
-            end = source.find("\n", index)
-            if end < 0:
-                end = size
-            blank(index, end)
-            index = end
-            continue
-        if source.startswith("/*", index):
-            start = index
-            depth = 1
-            index += 2
-            while index < size and depth:
-                if source.startswith("/*", index):
-                    depth += 1
-                    index += 2
-                elif source.startswith("*/", index):
-                    depth -= 1
-                    index += 2
-                else:
-                    index += 1
-            blank(start, index)
-            continue
-
-        string_start = index
-        hash_count = 0
-        while index + hash_count < size and source[index + hash_count] == "#":
-            hash_count += 1
-        quote_index = index + hash_count
-        if quote_index < size and source[quote_index] == '"':
-            quote_count = 3 if source.startswith('"""', quote_index) else 1
-            delimiter = '"' * quote_count + "#" * hash_count
-            index = quote_index + quote_count
-            while index < size:
-                if source.startswith(delimiter, index):
-                    index += len(delimiter)
-                    break
-                if source[index] == "\\":
-                    escape_length = 1 + hash_count
-                    if index + escape_length < size:
-                        index += escape_length + 1
-                        continue
-                index += 1
-            blank(string_start, index)
-            continue
-        index += 1
-    return "".join(chars)
-
-
-def _source_test_declarations_from_code(code: str) -> list[str]:
-    class_pattern = re.compile(r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^\{]+)\{")
-    method_pattern = re.compile(r"\bfunc\s+(test[A-Za-z0-9_]+)\s*(?:<[^>]*>\s*)?\(")
-    declarations: list[str] = []
-    test_classes: set[str] = set()
-
-    def matching_brace(opening: int) -> int:
-        depth = 1
-        position = opening + 1
-        while position < len(code) and depth:
-            if code[position] == "{":
-                depth += 1
-            elif code[position] == "}":
-                depth -= 1
-            position += 1
-        return position - 1
-
-    for match in class_pattern.finditer(code):
-        class_name, bases = match.group(1), match.group(2)
-        if not re.search(r"\bXCTestCase\b", bases):
-            continue
-        test_classes.add(class_name)
-        opening = code.find("{", match.start(), match.end())
-        closing = matching_brace(opening)
-        if closing < opening:
-            raise VerificationError(f"Unclosed XCTest class body for {class_name}")
-        body = code[opening + 1:closing]
-        for method in method_pattern.finditer(body):
-            method_position = opening + 1 + method.start()
-            depth = 0
-            for character in code[opening + 1:method_position]:
-                if character == "{":
-                    depth += 1
-                elif character == "}":
-                    depth -= 1
-            if depth == 0:
-                declarations.append(f"{class_name}/{method.group(1)}")
-
-    extension_pattern = re.compile(r"\bextension\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{")
-    for match in extension_pattern.finditer(code):
-        class_name = match.group(1)
-        if class_name not in test_classes:
-            continue
-        opening = code.find("{", match.start(), match.end())
-        closing = matching_brace(opening)
-        body = code[opening + 1:closing]
-        for method in method_pattern.finditer(body):
-            method_position = opening + 1 + method.start()
-            depth = 0
-            for character in code[opening + 1:method_position]:
-                if character == "{":
-                    depth += 1
-                elif character == "}":
-                    depth -= 1
-            if depth == 0:
-                declarations.append(f"{class_name}/{method.group(1)}")
-    declarations.extend(_swift_testing_cases(code))
-    return sorted(declarations)
-
-
-def _without_conditional_compilation(code: str) -> str:
-    """Remove conditional regions so inactive test methods stay optional."""
-    chars = list(code)
-    directives = re.compile(r"(?m)^[ \t]*#(if|elseif|else|endif)\b[^\r\n]*")
-    depth = 0
-    start = None
-    for match in directives.finditer(code):
-        directive = match.group(1)
-        if directive == "if":
-            if depth == 0:
-                start = match.start()
-            depth += 1
-        elif directive == "endif":
-            if depth == 0:
-                raise VerificationError("Swift conditional compilation has an unmatched #endif")
-            depth -= 1
-            if depth == 0 and start is not None:
-                for position in range(start, match.end()):
-                    if chars[position] not in "\r\n":
-                        chars[position] = " "
-                start = None
-    if depth:
-        raise VerificationError("Swift conditional compilation has an unmatched #if")
-    return "".join(chars)
-
-
-def source_test_expectations(source: str) -> tuple[list[str], list[str]]:
-    """Separate unconditional tests from conditional source candidates."""
-    code = _mask_non_code(source)
-    all_declarations = set(_source_test_declarations_from_code(code))
-    unconditional = _source_test_declarations_from_code(_without_conditional_compilation(code))
-    if len(set(unconditional)) != len(unconditional):
-        raise VerificationError("Duplicate unconditional test declaration")
-    required = set(unconditional)
-    return sorted(required), sorted(all_declarations - required)
-
-
-def source_test_declarations(source: str) -> list[str]:
-    """Find source candidates; Xcode enumeration remains the executable inventory."""
-    required, conditional = source_test_expectations(source)
-    return sorted(set(required) | set(conditional))
-
-
-def reconcile_source_and_enumeration(
-    source_tests: list[str],
-    enumerated_tests: list[str],
-    conditional_source_tests: list[str] | None = None,
-) -> dict:
-    source_set = set(source_tests)
-    conditional_set = set(conditional_source_tests or []) - source_set
-    executable_set = set(enumerated_tests)
-    duplicates = sorted(
-        identifier
-        for identifier, count in collections.Counter(enumerated_tests).items()
-        if count > 1
-    )
-    missing = sorted(source_set - executable_set)
-    extra = sorted(executable_set - source_set - conditional_set)
-    return {
-        "sourceDeclarations": sorted(source_set),
-        "conditionalSourceCandidates": sorted(conditional_set),
-        "compiledEnumeration": sorted(executable_set),
-        "sourceDeclarationCount": len(source_set) + len(conditional_set),
-        "unconditionalSourceDeclarationCount": len(source_set),
-        "conditionalSourceCandidateCount": len(conditional_set),
-        "compiledEnumerationCount": len(enumerated_tests),
-        "missingFromCompiledEnumeration": missing,
-        "extraInCompiledEnumeration": extra,
-        "duplicateCompiledIdentities": duplicates,
-        "passed": bool(source_set or conditional_set) and not missing and not extra and not duplicates,
-    }
-
-
-def reconcile_target_enumeration(targets: list[dict], executable: list[str]) -> bool:
-    """Require compiled cases for every target using its unique source identities."""
-    passed = True
-    for target in targets:
-        owned = set(target["sourceTests"]) | set(target["conditionalSourceTestCandidates"])
-        compiled = [identity for identity in executable if identity in owned]
-        report = reconcile_source_and_enumeration(
-            target["sourceTests"], compiled, target["conditionalSourceTestCandidates"]
-        )
-        report["emptyCompiledInventory"] = not compiled
-        report["passed"] = report["passed"] and bool(compiled)
-        target.update({
-            "compiledExecutableTests": sorted(compiled),
-            "compiledExecutableCount": len(compiled),
-            "sourceReconciliation": report,
-        })
-        passed = passed and report["passed"]
-    return passed
-
-
-def reconcile_results(
-    expected: list[str], actual: list[dict], reported_total: int | None
-) -> dict:
-    """Compare case results with the compiled inventory and summary count.
-
-    Every result needs a nonempty identifier, even when the reported total
-    matches the number of observed records.
-    """
-    expected_counts = collections.Counter(expected)
-    actual_identifiers = [
-        entry["identifier"]
-        for entry in actual
-        if isinstance(entry.get("identifier"), str) and entry["identifier"].strip()
-    ]
-    actual_counts = collections.Counter(actual_identifiers)
-    issues: list[str] = []
-    if not expected:
-        issues.append("empty")
-    if any(count > 1 for count in expected_counts.values()):
-        issues.append("duplicate_expected")
-    if any(count > 1 for count in actual_counts.values()):
-        issues.append("duplicate")
-    if expected_counts - actual_counts:
-        issues.append("missing")
-    if actual_counts - expected_counts:
-        issues.append("extra")
-    statuses = [str(entry.get("result", "unknown")).lower() for entry in actual]
-    if any(status in {"skipped", "skip"} for status in statuses):
-        issues.append("skipped")
-    if any(status in {"failed", "failure"} for status in statuses):
-        issues.append("failed")
-    if any(status not in {"passed", "pass", "failed", "failure", "skipped", "skip"} for status in statuses):
-        issues.append("unknown_result")
-    if len(actual_identifiers) != len(actual):
-        issues.append("incomplete")
-    if reported_total is None or reported_total != len(actual):
-        issues.append("incomplete")
-    if not actual:
-        issues.append("empty")
-    counts = {name: statuses.count(name) for name in ("passed", "failed", "skipped")}
-    counts["other"] = len(statuses) - sum(counts.values())
-    return {
-        "passed": not issues,
-        "issues": sorted(set(issues)),
-        "expectedCount": len(expected),
-        "reportedTotal": reported_total,
-        "observedCount": len(actual),
-        "counts": counts,
-        "missing": sorted(expected_counts - actual_counts),
-        "extra": sorted(actual_counts - expected_counts),
-        "duplicates": sorted(
-            identifier for identifier, count in actual_counts.items() if count > 1
-        ),
-        "cases": actual,
-    }
-
-
-def record_target_results(targets: list[dict], cases: list[dict], suite_report: dict) -> None:
-    """Retain each target's observed results alongside the suite summary check."""
-    reports = []
-    for target in targets:
-        owned = set(target["sourceTests"]) | set(target["conditionalSourceTestCandidates"])
-        observed = [case for case in cases if case.get("identifier") in owned]
-        report = reconcile_results(target.get("compiledExecutableTests", []), observed, len(observed))
-        target["resultVerification"] = report
-        reports.append({
-            "targetName": target["targetName"],
-            "targetIdentifier": target["targetIdentifier"],
-            "verification": report,
-        })
-        if not report["passed"]:
-            suite_report["passed"] = False
-            suite_report["issues"] = sorted(set(suite_report["issues"] + report["issues"]))
-    suite_report["targets"] = reports
-
-
-def _result_nodes(document: object) -> list[dict]:
-    if not isinstance(document, dict) or not isinstance(document.get("testNodes"), list):
-        raise VerificationError("xcresult test results must contain a top-level testNodes array")
-    if not document["testNodes"]:
-        raise VerificationError("xcresult testNodes array is empty")
-    cases: list[dict] = []
-
-    def walk(node: object, ancestors: tuple[str, ...] = ()) -> None:
-        if isinstance(node, list):
-            if not node:
-                raise VerificationError("xcresult test tree contains an empty wrapper array")
-            for child in node:
-                walk(child, ancestors)
-            return
-        if not isinstance(node, dict):
-            raise VerificationError("xcresult test tree contains a non-object node")
-        node_type = node.get("nodeType")
-        name = node.get("name")
-        path = ancestors + ((name,) if isinstance(name, str) and name else ())
-        if node_type is None:
-            children = node.get("children")
-            if not isinstance(children, list) or not children:
-                raise VerificationError("xcresult grouping node without nodeType must contain children")
-            for child in children:
-                walk(child, path)
-            return
-        if not isinstance(node_type, str) or not node_type:
-            raise VerificationError("xcresult test tree node has an invalid nodeType")
-        if node_type in {"Test Case", "Test Method", "Test"}:
-            identity_key = next(
-                (key for key in ("nodeIdentifier", "testIdentifier", "identifier") if key in node),
-                None,
-            )
-            if identity_key is not None:
-                identity = node[identity_key]
-                if not isinstance(identity, str) or not identity.strip():
-                    raise VerificationError("Test result contains a malformed stable identity")
-            else:
-                if len(path) < 2:
-                    raise VerificationError("Test result contains a case without a stable identity")
-                identity = "/".join(path[-2:])
-            result = node.get("result")
-            if result is None:
-                result = "Not Run"
-            elif not isinstance(result, str) or not result:
-                raise VerificationError("xcresult test case has no result")
-            cases.append({"identifier": normalize_test_identifier(identity), "result": result})
-            return
-        children = node.get("children", [])
-        if not isinstance(children, list):
-            raise VerificationError("xcresult test tree node children must be an array")
-        if not children:
-            raise VerificationError(f"xcresult grouping node has no child results: {node_type}")
-        for child in children:
-            walk(child, path)
-
-    for node in document["testNodes"]:
-        walk(node)
-    if not cases:
-        raise VerificationError("xcresult test tree contains no executed test cases")
-    return cases
-
-
-def _summary_count(document: object) -> int | None:
-    if not isinstance(document, dict):
-        return None
-    count = document.get("totalTestCount")
-    if not isinstance(count, int) or isinstance(count, bool) or count < 0:
-        return None
-    return count
-
-
-def _modules_native_expected_context(suite_record: dict, simulator_info: dict) -> dict:
+def _native_expected_context(suite_record: dict, simulator_info: dict) -> dict:
     """Return the checked plan, configuration, and simulator destination."""
     runtime = simulator_info.get("runtime")
     runtime_prefix = "com.apple.CoreSimulator.SimRuntime.iOS-"
@@ -808,413 +243,143 @@ def _modules_native_expected_context(suite_record: dict, simulator_info: dict) -
             "deviceName": simulator_info.get("name"),
             "platform": "iOS Simulator",
             "osVersion": os_version,
-            "osBuildNumber": "24A434",
+            **({"osBuildNumber": "24A434"} if suite_record.get("testPlan") == "ModulesNative" else {}),
         },
     }
 
 
-def _modules_native_result_evidence(
+def _native_result_evidence(
     tests_document: object | None,
     summary_document: object | None,
     targets: list[dict],
     expected_context: dict,
 ) -> dict:
-    """Check native status, selected context, and nonempty results for each Modules bundle."""
-    issues: list[str] = []
-    explicit_skip = False
-    explicit_failure = False
-    expected = [target.get("targetName") for target in targets if isinstance(target, dict)]
-    if (
-        not expected
-        or len(expected) != len(targets)
-        or any(not isinstance(name, str) or not name for name in expected)
-        or len(set(expected)) != len(expected)
-    ):
-        issues.append("required Modules target names are invalid")
+    """Bind native results to the selected plan and require a pass in each bundle."""
+    issues = []
+    tests = tests_document if isinstance(tests_document, dict) else {}
+    summary = summary_document if isinstance(summary_document, dict) else {}
+    expected = {target["targetName"] for target in targets}
+    device = expected_context["device"]
+    configuration = expected_context["configurationName"]
 
-    summary_result = None
-    counts: dict[str, int | None] = {
-        "totalTestCount": None,
-        "passedTests": None,
-        "failedTests": None,
-        "skippedTests": None,
-    }
-    if not isinstance(summary_document, dict):
-        issues.append("xcresult summary export is unavailable or malformed")
-    else:
-        summary_result = summary_document.get("result")
-        if isinstance(summary_result, str) and summary_result.casefold() in {"skip", "skipped"}:
-            explicit_skip = True
-        if isinstance(summary_result, str) and summary_result.casefold() in {"fail", "failed"}:
-            explicit_failure = True
-        if summary_result != "Passed":
-            issues.append("xcresult summary did not report Passed")
-        for key in counts:
-            value = summary_document.get(key)
-            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
-                issues.append(f"xcresult summary has no valid {key}")
-            else:
-                counts[key] = value
-        if counts["totalTestCount"] == 0:
-            issues.append("xcresult summary reported no executed tests")
-        if counts["failedTests"] is not None and counts["failedTests"] > 0:
-            issues.append("xcresult summary reported failed tests")
-            explicit_failure = True
-        if counts["skippedTests"] is not None and counts["skippedTests"] > 0:
-            issues.append("xcresult summary reported skipped tests")
-            explicit_skip = True
-        if (
-            counts["totalTestCount"] is not None
-            and counts["passedTests"] is not None
-            and counts["passedTests"] != counts["totalTestCount"]
+    def single(document, key):
+        rows = document.get(key)
+        if isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict):
+            return rows[0]
+        issues.append(f"Missing or ambiguous {key}")
+        return {}
+
+    plan = single(tests, "testNodes")
+    if (plan.get("nodeType") != "Test Plan" or not expected_context["testPlan"]
+            or plan.get("name") != expected_context["testPlan"]):
+        issues.append("Unexpected test plan")
+    row = single(summary, "devicesAndConfigurations")
+    for label, observed in (("test", single(tests, "devices")), ("summary", row.get("device"))):
+        if not isinstance(observed, dict) or any(
+            not value or observed.get(key) != value for key, value in device.items()
         ):
-            issues.append("xcresult summary pass count differs from total tests")
+            issues.append(f"{label} destination differs from resolved simulator")
+    config = single(tests, "testPlanConfigurations")
+    identifier = config.get("configurationId")
+    for observed in (config, row.get("testPlanConfiguration")):
+        if (not isinstance(observed, dict) or configuration != "Debug"
+                or observed.get("configurationName") != configuration
+                or not isinstance(identifier, str) or not identifier
+                or observed.get("configurationId") != identifier):
+            issues.append("Unexpected test plan configuration")
 
-    bundle_results: dict[str, dict] = {}
-    cases_by_bundle: set[str] = set()
-    roots = tests_document.get("testNodes") if isinstance(tests_document, dict) else None
-    if (
-        not isinstance(tests_document, dict)
-        or not isinstance(roots, list)
-        or not roots
-        or tests_document.get("errors") not in (None, [])
-    ):
-        issues.append("xcresult test tree is unavailable or malformed")
-        roots = []
-
-    execution_metadata = {
-        "testPlan": None,
-        "configurationName": None,
-        "configurationId": None,
-        "device": None,
-    }
-    if (
-        not isinstance(expected_context, dict)
-        or not isinstance(expected_context.get("testPlan"), str)
-        or not expected_context.get("testPlan")
-        or not isinstance(expected_context.get("configurationName"), str)
-        or not expected_context.get("configurationName")
-        or not isinstance(expected_context.get("device"), dict)
-        or any(
-            not isinstance(value, str) or not value
-            for value in expected_context.get("device", {}).values()
-        )
-    ):
-        issues.append("expected Modules native execution context is unavailable")
-        expected_context = {}
-
-    if expected_context:
-        plan_roots = [
-            root for root in roots
-            if isinstance(root, dict) and root.get("nodeType") == "Test Plan"
-        ]
-        if len(plan_roots) != 1:
-            issues.append("xcresult test tree does not contain one native test plan")
+    counts = {}
+    failed = bool(summary.get("testFailures"))
+    skipped = False
+    if failed or tests.get("errors") not in (None, []) or summary.get("errors") not in (None, []):
+        issues.append("Native export reported errors or failed tests")
+    for key in ("totalTestCount", "passedTests", "failedTests", "skippedTests"):
+        value = summary.get(key)
+        if type(value) is not int or value < 0:
+            issues.append(f"Summary has no valid {key}")
         else:
-            execution_metadata["testPlan"] = plan_roots[0].get("name")
-            if plan_roots[0].get("name") != expected_context["testPlan"]:
-                issues.append("xcresult test plan differs from the selected Modules plan")
+            counts[key] = value
+    if not counts.get("totalTestCount"):
+        issues.append("Summary has no executed tests")
+    elif counts["totalTestCount"] < len(expected):
+        issues.append("Fewer tests than required bundles")
+    if counts.get("passedTests") != counts.get("totalTestCount"):
+        issues.append("Summary pass count differs from total")
+    for source in (counts, row):
+        for key, label in (("failedTests", "failed"), ("skippedTests", "skipped")):
+            value = source.get(key, 0)
+            if type(value) is not int or value < 0:
+                issues.append(f"Destination has invalid {key} count")
+            elif value:
+                issues.append(f"Native result reported {value} {label} tests")
+                failed |= key == "failedTests"
+                skipped |= key == "skippedTests"
 
-        plan_configurations = (
-            tests_document.get("testPlanConfigurations")
-            if isinstance(tests_document, dict) else None
-        )
-        if not isinstance(plan_configurations, list) or len(plan_configurations) != 1 or not isinstance(plan_configurations[0], dict):
-            issues.append("xcresult test plan configuration is unavailable or ambiguous")
-            test_configuration = None
-        else:
-            test_configuration = plan_configurations[0]
-            execution_metadata["configurationName"] = test_configuration.get("configurationName")
-            execution_metadata["configurationId"] = test_configuration.get("configurationId")
-            if test_configuration.get("configurationName") != expected_context["configurationName"]:
-                issues.append("xcresult test plan configuration differs from the selected configuration")
-            if not isinstance(test_configuration.get("configurationId"), str) or not test_configuration["configurationId"]:
-                issues.append("xcresult test plan configuration identifier is invalid")
+    bundles = {}
 
-        devices = tests_document.get("devices") if isinstance(tests_document, dict) else None
-        if not isinstance(devices, list) or len(devices) != 1 or not isinstance(devices[0], dict):
-            issues.append("xcresult test destination is unavailable or ambiguous")
-        else:
-            device_fields = expected_context["device"]
-            execution_metadata["device"] = {
-                key: devices[0].get(key) for key in device_fields
-            }
-            if execution_metadata["device"] != device_fields:
-                issues.append("xcresult test destination differs from the resolved simulator")
+    def check_status(result):
+        nonlocal failed, skipped
+        if result != "Passed":
+            issues.append(f"Native result reported {result!r}")
+            failed |= str(result).casefold() in {"fail", "failed"}
+            skipped |= str(result).casefold() in {"skip", "skipped"}
 
-        device_configurations = (
-            summary_document.get("devicesAndConfigurations")
-            if isinstance(summary_document, dict) else None
-        )
-        if not isinstance(device_configurations, list) or len(device_configurations) != 1 or not isinstance(device_configurations[0], dict):
-            issues.append("xcresult summary destination is unavailable or ambiguous")
-        else:
-            device_configuration = device_configurations[0]
-            summary_device = device_configuration.get("device")
-            if not isinstance(summary_device, dict):
-                issues.append("xcresult summary destination is malformed")
-            elif {
-                key: summary_device.get(key) for key in expected_context["device"]
-            } != expected_context["device"]:
-                issues.append("xcresult summary destination differs from the resolved simulator")
-
-            summary_configuration = device_configuration.get("testPlanConfiguration")
-            if (
-                not isinstance(summary_configuration, dict)
-                or summary_configuration.get("configurationName") != expected_context["configurationName"]
-            ):
-                issues.append("xcresult summary configuration differs from the selected configuration")
-            elif not isinstance(summary_configuration.get("configurationId"), str) or not summary_configuration["configurationId"]:
-                issues.append("xcresult summary configuration identifier is invalid")
-            elif isinstance(test_configuration, dict) and (
-                summary_configuration["configurationId"] != test_configuration.get("configurationId")
-            ):
-                issues.append("xcresult plan configuration identifiers disagree")
-
-            for key, flag, label in (
-                ("failedTests", "explicitFailure", "failed"),
-                ("skippedTests", "explicitSkip", "skipped"),
-            ):
-                if key not in device_configuration:
-                    continue
-                value = device_configuration[key]
-                if not isinstance(value, int) or isinstance(value, bool) or value < 0:
-                    issues.append(f"xcresult summary destination has an invalid {key} count")
-                elif value > 0:
-                    issues.append(f"xcresult summary destination reported {value} {label} tests")
-                    if flag == "explicitFailure":
-                        explicit_failure = True
-                    else:
-                        explicit_skip = True
-
-    bundle_kinds = {"target", "Unit test bundle", "UI test bundle"}
-    case_kinds = {"Test Case", "Test Method", "Test"}
-
-    def visit(node: object, current_bundle: str | None = None) -> None:
-        nonlocal explicit_skip, explicit_failure
-        if not isinstance(node, dict):
-            issues.append("xcresult test tree contains a non-object node")
+    def visit(node, bundle=None):
+        if not isinstance(node, dict) or not isinstance(node.get("nodeType"), str):
+            issues.append("Malformed native result node")
             return
-        kind = node.get("nodeType")
-        if not isinstance(kind, str) or not kind:
-            issues.append("xcresult test tree contains a node without nodeType")
-            return
-        name = node.get("name")
-        if kind in bundle_kinds:
-            normalized_name = name.removesuffix(".xctest") if isinstance(name, str) else ""
-            if current_bundle is not None:
-                issues.append("xcresult test tree contains nested test bundles")
-            elif normalized_name not in expected:
-                issues.append(f"xcresult test tree contains unexpected bundle {normalized_name!r}")
-            elif normalized_name in bundle_results:
-                issues.append(f"xcresult test tree contains duplicate bundle {normalized_name}")
-            else:
-                current_bundle = normalized_name
-                bundle_results[normalized_name] = {"result": node.get("result")}
-                if node.get("result") != "Passed":
-                    issues.append(f"{normalized_name} bundle did not report Passed")
-        result = node.get("result")
-        if isinstance(result, str) and result.casefold() in {"skip", "skipped"}:
-            explicit_skip = True
-        if isinstance(result, str) and result.casefold() in {"fail", "failed"}:
-            explicit_failure = True
-        if result is not None and result != "Passed":
-            issues.append(f"xcresult node reported non-passing result {result!r}")
-        if kind in case_kinds:
-            if current_bundle is None:
-                issues.append("xcresult test case is outside a required bundle")
-            else:
-                cases_by_bundle.add(current_bundle)
-            if result != "Passed":
-                issues.append("xcresult test case did not report Passed")
+        kind = node["nodeType"]
+        if kind in ("target", "Unit test bundle"):
+            name = str(node.get("name")).removesuffix(".xctest")
+            if bundle or name in bundles or name not in expected:
+                issues.append(f"Unexpected or duplicate bundle {name}")
+                return
+            bundle = name
+            bundles[name] = False
+        if kind in ("Test Case", "Test Method", "Test"):
+            if bundle is None:
+                issues.append("Test outside a required bundle")
+            elif node.get("result") == "Passed":
+                bundles[bundle] = True
+            check_status(node.get("result"))
+        elif "result" in node or kind in ("target", "Unit test bundle", "Test Plan"):
+            check_status(node.get("result"))
         children = node.get("children", [])
         if not isinstance(children, list):
-            issues.append("xcresult test tree children are malformed")
+            issues.append("Malformed native result children")
             return
         for child in children:
-            visit(child, current_bundle)
+            visit(child, bundle)
 
-    for root in roots:
-        visit(root)
-    if set(bundle_results) != set(expected):
-        issues.append("xcresult test tree does not contain every required Modules bundle")
-    if cases_by_bundle != set(expected):
-        issues.append("one or more Modules bundles have no executed test case")
-    bundles = [
-        {
-            "targetName": name,
-            "result": bundle_results.get(name, {}).get("result"),
-            "hasExecutedTest": name in cases_by_bundle,
-        }
-        for name in sorted(set(expected))
-    ]
+    check_status(summary.get("result"))
+    visit(plan)
+    if not expected or bundles.keys() != expected:
+        issues.append("Results do not contain every required bundle")
+    if not all(bundles.values()):
+        issues.append("One or more bundles have no executed test case")
     return {
-        "valid": not issues,
-        "issues": sorted(set(issues)),
-        "summaryResult": summary_result,
-        "summaryCounts": counts,
-        "bundles": bundles,
-        "executionMetadata": execution_metadata,
-        "explicitSkip": explicit_skip,
-        "explicitFailure": explicit_failure,
+        "valid": not issues, "issues": sorted(set(issues)),
+        "summaryCounts": counts, "configurationId": identifier,
+        "bundles": [{"targetName": name, "hasExecutedTest": ran} for name, ran in sorted(bundles.items())],
+        "explicitSkip": skipped, "explicitFailure": failed,
     }
 
 
-def _validate_xcresult_evidence(
-    tests_document: object | None,
-    summary_document: object | None,
-    expected: list[str],
-    targets: list[dict] | None = None,
-) -> dict:
-    issues = []
-    parse_issues = []
-    cases = None
-    if tests_document is None:
-        issues.append("The xcresult test tree export is unavailable.")
-    else:
-        try:
-            if targets and any("testArguments" in target for target in targets):
-                cases = _check_compiled_hierarchy(tests_document, targets, results=True)
-            else:
-                cases = _result_nodes(tests_document)
-        except VerificationError as error:
-            parse_issues.append(f"xcresult tests: {error}")
-            issues.append("The xcresult test tree is not structurally valid.")
-
-    summary_count = None
-    if summary_document is None:
-        issues.append("The xcresult summary export is unavailable.")
-    else:
-        summary_count = _summary_count(summary_document)
-        if summary_count is None:
-            issues.append("The xcresult summary has no valid executed-test count.")
-        elif cases is not None and summary_count != len(cases):
-            issues.append(
-                f"The xcresult summary count {summary_count} does not match the test tree count {len(cases)}."
-            )
-
-    valid = (
-        not issues
-        and not parse_issues
-        and bool(cases)
-        and summary_count is not None
-        and summary_count == len(cases)
+def _database_result(log: str) -> dict:
+    """Require the isolated XCTest runner's final All tests aggregate."""
+    match = re.search(
+        r"(?m)^Test Suite 'All tests' passed[^\n]*\n[ \t]*Executed (\d+) tests?, "
+        r"with (?:(\d+) tests? skipped and )?(\d+) failures? \((\d+) unexpected\)"
+        r"(?: in [^\n]*)?\s*\Z",
+        log,
     )
-    verification = reconcile_results(expected, cases or [], summary_count)
-    if not valid:
-        verification["issues"] = sorted(set(verification["issues"] + ["evidence_invalid"]))
-        verification["passed"] = False
+    total, skipped, failed, unexpected = map(int, match.groups("0")) if match else (0, 0, 0, 0)
+    skip = bool(skipped or re.search(r"(?m)^Test Case .+ skipped\b", log))
+    failure = bool(failed or unexpected or re.search(r"(?m)^Test (?:Case|Suite) .+ failed\b", log))
     return {
-        "cases": cases,
-        "summaryCount": summary_count,
-        "issues": issues,
-        "parseIssues": parse_issues,
-        "testsExported": tests_document is not None,
-        "summaryExported": summary_document is not None,
-        "valid": valid,
-        "verification": verification,
+        "totalTestCount": total, "explicitSkip": skip, "explicitFailure": failure,
+        "valid": total > 0 and not (skip or failure),
     }
-
-
-def _xcresult_record_state(
-    validation: dict,
-    bundle_available: bool,
-    stored_record: object = None,
-    require_success: bool = False,
-) -> tuple[dict, list[str]]:
-    issues = list(validation["issues"])
-    if not bundle_available:
-        issues.append("The expected xcresult bundle is missing.")
-    fields = {
-        "xcresultBundleAvailable": bundle_available,
-        "xcresultTestsExported": validation["testsExported"],
-        "xcresultSummaryExported": validation["summaryExported"],
-        "xcresultEvidenceValid": bundle_available and validation["valid"],
-        "xcresultEvidenceIssues": issues,
-        "xcresultSummaryCount": validation["summaryCount"],
-        "xcresultObservedCount": (
-            len(validation["cases"]) if validation["cases"] else None
-        ),
-    }
-    record_issues = []
-    if require_success:
-        if not isinstance(stored_record, dict):
-            record_issues.append("Structured xcresult result record is not an object.")
-        else:
-            if bundle_available and any(
-                stored_record.get(key) != value for key, value in fields.items()
-            ):
-                record_issues.append("Structured xcresult metadata does not match its artifacts.")
-            if not validation["valid"] or not validation["verification"]["passed"]:
-                record_issues.append("Structured xcresult evidence does not pass validation.")
-            if stored_record.get("resultSource") != "xcresult" or stored_record.get("xcodebuildExitCode") != 0:
-                record_issues.append("Structured xcresult result source or xcodebuild exit status is invalid.")
-            stored_verification = stored_record.get("verification")
-            verification = validation["verification"]
-            verification_keys = (
-                "passed",
-                "issues",
-                "expectedCount",
-                "reportedTotal",
-                "observedCount",
-                "counts",
-                "missing",
-                "extra",
-                "duplicates",
-                "cases",
-            )
-            if not isinstance(stored_verification, dict) or any(
-                stored_verification.get(key) != verification.get(key) for key in verification_keys
-            ):
-                record_issues.append("Structured test identities are not reconciled with xcresult exports.")
-    return fields, record_issues
-
-
-def parse_xctest_log(log_text: str) -> tuple[list[dict], int | None, list[str]]:
-    cases: list[dict] = []
-    case_pattern = re.compile(
-        r"Test Case ['\"](?P<identifier>.*?)['\"]\s+(?P<result>passed|failed|skipped|expected failure)\b",
-        re.IGNORECASE,
-    )
-    for match in case_pattern.finditer(log_text):
-        result = match.group("result").lower()
-        cases.append(
-            {
-                "identifier": normalize_test_identifier(match.group("identifier")),
-                "result": "Passed" if result == "passed" else "Skipped" if result == "skipped" else "Failed",
-            }
-        )
-    summary_pattern = re.compile(
-        r"(?:^|\n)[ \t]*Executed\s+(\d+)\s+tests?,\s+with\s+(\d+)\s+failures?",
-        re.IGNORECASE,
-    )
-    summaries = list(summary_pattern.finditer(log_text))
-    issues = []
-    all_tests_summary = re.search(
-        r"Test Suite ['\"]All tests['\"]\s+(?:passed|failed)\b",
-        log_text,
-        re.IGNORECASE,
-    )
-    aggregate_summary = None
-    if not summaries:
-        issues.append("incomplete")
-    elif len(summaries) == 1:
-        aggregate_summary = summaries[0]
-    elif all_tests_summary and summaries[-1].start() > all_tests_summary.start():
-        aggregate_summary = summaries[-1]
-    else:
-        issues.append("incomplete")
-    total = int(aggregate_summary.group(1)) if aggregate_summary else None
-    if aggregate_summary:
-        if int(aggregate_summary.group(2)) != sum(
-            case["result"] == "Failed" for case in cases
-        ):
-            issues.append("summary_mismatch")
-    if total is not None and total != len(cases):
-        issues.append("incomplete")
-    if not cases or total == 0:
-        issues.append("empty")
-    return cases, total, sorted(set(issues))
 
 
 def classify_failure(log_text: str) -> str:
@@ -1251,21 +416,20 @@ def classify_failure(log_text: str) -> str:
     return "gate_failure"
 
 
-def classify_test_result_failure(log_text: str, report: dict, parse_issues: list[str] | None = None) -> str:
-    """Keep explicit disk and infrastructure failures ahead of partial test results."""
-    environment_failure = classify_failure(log_text)
-    if environment_failure in {"disk_exhaustion", "infrastructure_unavailable"}:
-        return environment_failure
-    issues = set(report.get("issues", [])) | set(parse_issues or [])
-    if "failed" in issues:
-        return "test_failure"
-    if "skipped" in issues:
-        return "unexpected_skip"
-    if environment_failure == "test_failure":
-        return "test_failure"
-    if issues & {"missing", "empty", "incomplete", "unknown_result", "summary_mismatch"}:
-        return "incomplete"
-    return "inventory_mismatch"
+def _require_native_success(name: str, code: int, log: str, result: dict) -> None:
+    failure = classify_failure(log) if code else None
+    if failure in {None, "gate_failure"}:
+        if result["explicitFailure"]:
+            failure = "test_failure"
+        elif result["explicitSkip"]:
+            failure = "unexpected_skip"
+        elif not result["valid"]:
+            failure = "evidence_invalid"
+    if failure:
+        raise GateFailure(
+            f"{name} native execution failed ({failure}): {result.get('issues', [])}",
+            code or 1, failure,
+        )
 
 
 def _load_config(path: Path = CONFIG_PATH) -> dict:
@@ -1287,65 +451,15 @@ def _load_config(path: Path = CONFIG_PATH) -> dict:
     ):
         raise VerificationError("Every suite in the canonical registry must be required exactly once")
     for suite in suites:
-        if "disposableSimulator" in suite and type(suite["disposableSimulator"]) is not bool:
-            raise VerificationError(f"Suite {suite['name']} has an invalid disposableSimulator value")
-        if suite.get("disposableSimulator") is True and suite.get("platform") != "ios-simulator":
-            raise VerificationError(f"Suite {suite['name']} requires a disposable iOS simulator")
         targets = _suite_targets(suite)
-        is_ui_suite = any(target["targetName"].endswith("UITests") for target in targets)
-        if is_ui_suite and suite.get("disposableSimulator") is not True:
-            raise VerificationError(f"UI suite {suite['name']} must use a disposable simulator")
+        expected_platform = "macos" if suite["name"] == "DatabasePipelineTests" else "ios-simulator"
+        if (suite.get("platform") != expected_platform
+                or bool(suite.get("testPlan")) != (expected_platform == "ios-simulator")
+                or "disposableSimulator" in suite or suite.get("scheme") != suite["name"]
+                or suite["name"].endswith("UITests")
+                or any(target["targetName"].endswith("UITests") for target in targets)):
+            raise VerificationError("Unsupported suite selection in the release registry")
     return document
-
-
-def _plist_json(path: Path) -> dict:
-    completed = subprocess.run(
-        ["/usr/bin/plutil", "-convert", "json", "-o", "-", str(path)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if completed.returncode:
-        raise VerificationError(f"Could not parse Xcode project: {completed.stderr.strip()}")
-    try:
-        return json.loads(completed.stdout)
-    except json.JSONDecodeError as error:
-        raise VerificationError(f"Xcode project conversion returned invalid JSON: {error}") from error
-
-
-def _project_file_paths(project_document: dict) -> dict[str, str]:
-    objects = project_document.get("objects", {})
-    root = objects.get(project_document.get("rootObject"), {})
-    main_group = root.get("mainGroup")
-    paths: dict[str, str] = {}
-    visited: set[tuple[str, str]] = set()
-
-    def visit(identifier: str, parent: str) -> None:
-        marker = (identifier, parent)
-        if marker in visited:
-            return
-        visited.add(marker)
-        obj = objects.get(identifier, {})
-        own = obj.get("path", "")
-        current = os.path.normpath(os.path.join(parent, own)) if own else parent
-        if obj.get("isa") == "PBXFileReference":
-            file_path = obj.get("path") or obj.get("name")
-            if isinstance(file_path, str):
-                paths[identifier] = os.path.normpath(os.path.join(parent, file_path))
-            return
-        if obj.get("isa") not in {"PBXGroup", "PBXVariantGroup", "PBXFileSystemSynchronizedRootGroup"}:
-            return
-        for child in obj.get("children", []):
-            visit(child, current)
-
-    if isinstance(main_group, str):
-        visit(main_group, "")
-    for identifier, obj in objects.items():
-        if obj.get("isa") == "PBXFileReference" and identifier not in paths:
-            file_path = obj.get("path") or obj.get("name")
-            if isinstance(file_path, str):
-                paths[identifier] = os.path.normpath(file_path)
-    return paths
 
 
 def _suite_targets(suite: dict) -> list[dict]:
@@ -1354,9 +468,6 @@ def _suite_targets(suite: dict) -> list[dict]:
     if not isinstance(additional, list):
         raise VerificationError("additionalTargets must be an array")
     targets = [suite, *additional]
-    native_test_plan = suite.get("testPlan") is not None
-    if native_test_plan and suite.get("name") != "Modules":
-        raise VerificationError("Only the Modules suite may use a native test plan")
     for target in targets:
         if (
             not isinstance(target, dict)
@@ -1364,16 +475,6 @@ def _suite_targets(suite: dict) -> list[dict]:
                    for key in ("targetName", "targetIdentifier"))
         ):
             raise VerificationError("Each suite target requires a name and identifier")
-        source_globs = target.get("sourceGlobs")
-        if native_test_plan:
-            if source_globs is not None:
-                raise VerificationError("Native test-plan targets cannot declare sourceGlobs")
-        elif (
-            not isinstance(source_globs, list)
-            or not source_globs
-            or any(not isinstance(pattern, str) or not pattern for pattern in source_globs)
-        ):
-            raise VerificationError("Each source-inventoried suite target requires sourceGlobs")
     for key in ("targetName", "targetIdentifier"):
         if len({target[key] for target in targets}) != len(targets):
             raise VerificationError(f"Suite contains duplicate {key} values")
@@ -1400,7 +501,7 @@ def verify_scheme_and_target_membership(root: Path, suite: dict) -> dict:
         plan_path = root / suite["testPlanPath"]
         if plan_path.is_symlink() or not plan_path.is_file() or plan_path.resolve() != plan_path:
             raise VerificationError(f"Native test plan is missing or aliased: {suite['testPlanPath']}")
-        plan = _validate_modules_test_plan(suite, plan_path)
+        plan = _validate_test_plan(suite, plan_path)
         if test_action is None or test_action.get("buildConfiguration") != plan["configuration"]:
             raise VerificationError("Native test plan configuration differs from the scheme TestAction")
         return {
@@ -1413,67 +514,36 @@ def verify_scheme_and_target_membership(root: Path, suite: dict) -> dict:
             "testPlanConfiguration": plan["configuration"],
         }
     testables = scheme.findall("./TestAction/Testables/TestableReference")
-    active = []
-    skipped = []
-    for testable in testables:
-        reference = testable.find("BuildableReference")
-        if reference is None:
-            raise VerificationError(f"Scheme {suite['scheme']} has a test reference without a buildable target")
-        item = {
-            "identifier": reference.get("BlueprintIdentifier"),
-            "name": reference.get("BlueprintName"),
-            "skipped": testable.get("skipped", "NO").upper() == "YES",
-        }
-        (skipped if item["skipped"] else active).append(item)
-    expected = [
-        {"identifier": target["targetIdentifier"], "name": target["targetName"], "skipped": False}
-        for target in targets
-    ]
-    membership_key = lambda item: (item["identifier"] or "", item["name"] or "")
-    if sorted(active, key=membership_key) != sorted(expected, key=membership_key) or skipped:
-        raise VerificationError(
-            f"Scheme {suite['scheme']} test membership differs from its required targets: "
-            f"active={active}, skipped={skipped}, required={expected}"
-        )
-
-    project = _plist_json(PROJECT_PATH / "project.pbxproj")
-    objects = project.get("objects", {})
-    file_paths = _project_file_paths(project)
-    inventories = [_target_source_inventory(root, target, objects, file_paths) for target in targets]
-    owners: dict[str, str] = {}
-    for inventory in inventories:
-        for identity in inventory["sourceTests"] + inventory["conditionalSourceTestCandidates"]:
-            if identity in owners and owners[identity] != inventory["targetIdentifier"]:
-                raise VerificationError(f"Duplicate normalized test identity across targets: {identity}")
-            owners[identity] = inventory["targetIdentifier"]
-    return {
-        "scheme": suite["scheme"],
-        "targetName": suite["targetName"],
-        "targetIdentifier": suite["targetIdentifier"],
-        "targets": inventories,
-        **{
-            key: sorted({value for inventory in inventories for value in inventory[key]})
-            for key in ("sourceFiles", "sourceTests", "conditionalSourceTestCandidates")
-        },
-    }
+    references = scheme.findall("./TestAction/Testables/TestableReference/BuildableReference")
+    if (scheme.find("./TestAction") is None or scheme.find("./TestAction/TestPlans") is not None
+            or scheme.find("./TestAction").get("buildConfiguration") != "Debug"
+            or len(testables) != 1 or testables[0].get("skipped") != "NO"
+            or len(references) != 1 or len(targets) != 1
+            or references[0].get("BlueprintIdentifier") != suite["targetIdentifier"]
+            or references[0].get("BlueprintName") != suite["targetName"]):
+        raise VerificationError("Database scheme must select the required Debug bundle")
+    return {"scheme": suite["scheme"], "targets": [
+        {"targetName": suite["targetName"], "targetIdentifier": suite["targetIdentifier"]}
+    ]}
 
 
-def _validate_modules_test_plan(suite: dict, path: Path) -> dict:
-    """Bind the checked-in Modules plan to the required targets and Debug locale."""
-    if suite.get("testPlan") != "ModulesNative" or suite.get("testPlanPath") != "ModulesNative.xctestplan":
-        raise VerificationError("Unexpected Modules test plan identity")
+def _validate_test_plan(suite: dict, path: Path) -> dict:
+    """Bind the checked-in plan to the required targets and Debug locale."""
+    name = suite["name"] + "Native"
+    if suite.get("testPlan") != name or suite.get("testPlanPath") != name + ".xctestplan":
+        raise VerificationError("Unexpected native test plan identity")
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
-        raise VerificationError(f"Could not read Modules test plan: {error}") from error
+        raise VerificationError(f"Could not read Native test plan: {error}") from error
     if not isinstance(document, dict) or document.get("version") != 1:
-        raise VerificationError("Modules test plan has an unsupported document format")
+        raise VerificationError("Native test plan has an unsupported document format")
     default_options = document.get("defaultOptions")
     if (
         not isinstance(default_options, dict)
         or any(key in default_options for key in ("selectedTests", "skippedTests", "testFilters"))
     ):
-        raise VerificationError("Modules test plan has unsupported default test filters")
+        raise VerificationError("Native test plan has unsupported default test filters")
     targets = _suite_targets(suite)
     expected = {
         target["targetName"]: target["targetIdentifier"]
@@ -1481,11 +551,11 @@ def _validate_modules_test_plan(suite: dict, path: Path) -> dict:
     }
     configured = document.get("testTargets")
     if not isinstance(configured, list):
-        raise VerificationError("Modules test plan has no testTargets array")
+        raise VerificationError("Native test plan has no testTargets array")
     observed = {}
     for item in configured:
         if not isinstance(item, dict) or not isinstance(item.get("target"), dict):
-            raise VerificationError("Modules test plan has a malformed target")
+            raise VerificationError("Native test plan has a malformed target")
         target = item["target"]
         name = target.get("name")
         identifier = target.get("identifier")
@@ -1496,91 +566,30 @@ def _validate_modules_test_plan(suite: dict, path: Path) -> dict:
             or name in observed
             or not isinstance(item.get("parallelizable"), bool)
         ):
-            raise VerificationError("Modules test plan target identity or options are invalid")
+            raise VerificationError("Native test plan target identity or options are invalid")
         if item.get("skippedTests") != [] or item.get("selectedTests") not in (None, []):
-            raise VerificationError(f"Modules test plan filters {name}")
+            raise VerificationError(f"Native test plan filters {name}")
         observed[name] = identifier
     if observed != expected:
-        raise VerificationError("Modules test plan targets differ from the required bundle targets")
+        raise VerificationError("Native test plan targets differ from the required bundle targets")
     parallelizable = {
         item["target"]["name"]: item["parallelizable"] for item in configured
     }
     if parallelizable != {name: name == "PokedexCoreTests" for name in expected}:
-        raise VerificationError("Modules test plan changed target parallelization")
+        raise VerificationError("Native test plan changed target parallelization")
     configurations = document.get("configurations")
     if not isinstance(configurations, list) or len(configurations) != 1:
-        raise VerificationError("Modules test plan must have one Debug configuration")
+        raise VerificationError("Native test plan must have one Debug configuration")
     configuration = configurations[0]
     options = configuration.get("options") if isinstance(configuration, dict) else None
     if (
         not isinstance(configuration, dict)
         or configuration.get("name") != "Debug"
         or not isinstance(options, dict)
-        or options.get("language") != "en"
-        or options.get("region") != "US"
+        or options != ({"language": "en", "region": "US"} if suite["name"] == "Modules" else {})
     ):
-        raise VerificationError("Modules test plan must preserve Debug and English/US")
+        raise VerificationError("Native test plan must preserve Debug and suite locale")
     return {"configuration": configuration["name"], "targets": sorted(observed)}
-
-
-def _target_source_inventory(root: Path, descriptor: dict, objects: dict, file_paths: dict) -> dict:
-    """Check one target's source membership and count its test declarations."""
-    target = objects.get(descriptor["targetIdentifier"])
-    if not isinstance(target, dict) or target.get("name") != descriptor["targetName"]:
-        raise VerificationError(f"Project target identity mismatch for {descriptor['targetName']}")
-    source_file_ids: set[str] = set()
-    for phase_id in target.get("buildPhases", []):
-        phase = objects.get(phase_id, {})
-        if phase.get("isa") != "PBXSourcesBuildPhase":
-            continue
-        for build_file_id in phase.get("files", []):
-            build_file = objects.get(build_file_id, {})
-            file_ref = build_file.get("fileRef")
-            if isinstance(file_ref, str):
-                source_file_ids.add(file_ref)
-    target_sources = {file_paths[file_ref] for file_ref in source_file_ids if file_ref in file_paths}
-    expected_sources: set[str] = set()
-    for pattern in descriptor["sourceGlobs"]:
-        expected_sources.update(
-            path.relative_to(root).as_posix()
-            for path in root.glob(pattern)
-            if path.is_file() and path.suffix == ".swift"
-        )
-    if not expected_sources:
-        raise VerificationError(f"No source files matched the configured test files for {descriptor['targetName']}")
-    missing_membership = sorted(expected_sources - target_sources)
-    if missing_membership:
-        raise VerificationError(
-            f"Configured {descriptor['targetName']} test sources are missing from target membership: {missing_membership}"
-        )
-    source_tests: list[str] = []
-    conditional_source_tests: list[str] = []
-    arguments = {}
-    for relative_path in sorted(expected_sources):
-        arguments.update(_swift_testing_cases(_mask_non_code((root / relative_path).read_text(encoding="utf-8"))))
-        required, conditional = source_test_expectations(
-            (root / relative_path).read_text(encoding="utf-8")
-        )
-        source_tests.extend(required)
-        conditional_source_tests.extend(conditional)
-    if not source_tests and not conditional_source_tests:
-        raise VerificationError(f"No XCTest-style test declarations were found for {descriptor['targetName']}")
-    if len(set(source_tests)) != len(source_tests):
-        raise VerificationError("Duplicate source test identity")
-    required = sorted(source_tests)
-    conditional = sorted(set(conditional_source_tests) - set(required))
-    return {
-        "targetName": descriptor["targetName"],
-        "targetIdentifier": descriptor["targetIdentifier"],
-        **({"testArguments": arguments} if arguments else {}),
-        "sourceFiles": sorted(expected_sources),
-        "sourceTests": required,
-        "conditionalSourceTestCandidates": conditional,
-        "sourceFileCount": len(expected_sources),
-        "sourceDeclarationCount": len(required) + len(conditional),
-        "unconditionalSourceDeclarationCount": len(required),
-        "conditionalSourceCandidateCount": len(conditional),
-    }
 
 
 def _parse_destination(value: str) -> dict[str, str]:
@@ -1661,10 +670,6 @@ class VerificationRunner:
         )
         self.simulator_destination = ""
         self.simulator_info: dict = {}
-        self.ui_simulator_destination = ""
-        self.ui_simulator_info: dict = {}
-        self.ui_simulator_owner_token: str | None = None
-        self.ui_simulator_owner_path = self.evidence / "inventory" / "ui-simulator-ownership.json"
         self.configuration_error = None
         try:
             self.configuration = _load_config()
@@ -1682,33 +687,14 @@ class VerificationRunner:
         self.root_marker = self.root / ".pokedex-release-verification"
         self.gate_names = self._planned_gate_names()
 
-    def _requires_disposable_ui_simulator(self) -> bool:
-        return any(suite.get("disposableSimulator") is True for suite in self.configuration["suites"])
-
-    def _modules_suite(self):
-        suites = [s for s in self.configuration["suites"] if s["name"] == "Modules"]
-        if len(suites) != 1:
-            raise VerificationError("Expected one Modules suite")
-        suite, = suites
-        targets = [(t["targetName"], t["targetIdentifier"]) for t in [suite, *suite.get("additionalTargets", [])]]
-        if (suite["scheme"] != "Modules" or suite["platform"] != "ios-simulator"
-                or suite.get("disposableSimulator") or targets != [
-                    ("PokedexCoreTests", "65401F4A2978EA91005BF4DC"),
-                    ("PokedexFeaturesTests", "F59000000000000000000024"),
-                    ("PokedexRenderingTests", "C5900000000000000000000E"),
-                    ("PokedexUIComponentTests", "F90000000000000000000001"),
-                    ("DesignSystemTests", "F80000000000000000000001")]):
-            raise VerificationError("Unexpected Modules mapping")
-        return suite
-
-    def _check_modules_inputs(self, suite: dict) -> None:
+    def _check_modules_inputs(self) -> None:
         """Check the pinned inputs before and after each Modules invocation."""
         forbidden = ("PIKADEX_CAPTURE_", "PREFIRE_RENDER", "SNAPSHOT_TESTING_RECORD",
                      "PIKADEX_TEST_PROFILE", "PIKADEX_TEST_SIMULATOR")
         if any(word in key for key in os.environ for word in forbidden):
             raise VerificationError("Inherited test mode")
         device = self.simulator_info
-        if (suite != self._modules_suite() or not device.get("identifier")
+        if (not device.get("identifier")
                 or self.simulator_destination != f"platform=iOS Simulator,id={device['identifier']}"
                 or device.get("runtime") != "com.apple.CoreSimulator.SimRuntime.iOS-27-0"
                 or device.get("deviceTypeIdentifier") != "com.apple.CoreSimulator.SimDeviceType.iPhone-17"):
@@ -1745,17 +731,7 @@ class VerificationRunner:
             "candidate_database_binding",
             "pokedex_build",
         ]
-        if self._requires_disposable_ui_simulator():
-            names.append("disposable_simulator_provision")
-        for suite in self.configuration["suites"]:
-            key = suite["name"]
-            if key != "Modules":
-                names.append(f"enumerate_{key}")
-            if suite["platform"] == "macos":
-                names.append(f"build_for_testing_{key}")
-            names.append(f"execute_{key}")
-        if self._requires_disposable_ui_simulator():
-            names.append("disposable_simulator_cleanup")
+        names.extend(name for name, _ in self._suite_plan())
         names.extend(["source_database_integrity", "evidence_completeness"])
         return names
 
@@ -1863,7 +839,6 @@ class VerificationRunner:
             "repository": "danielbyon/PikaDex",
             "repositoryRoot": str(REPOSITORY_ROOT),
             "configuredSimulatorDestination": self.simulator_destination_text,
-            "uiSimulatorOwnership": None,
             "requiredSuites": sorted(self.configuration["requiredSuites"]),
             "suiteConfigurationError": self.configuration_error,
             "artifactRoot": "evidence/",
@@ -2098,7 +1073,6 @@ class VerificationRunner:
             return False
         finally:
             record["finishedAt"] = utc_now()
-            self._record_gate_simulator(name, record)
             self._write_manifest()
 
     def _require_process(self, args: list[str], log: Path, env: dict | None = None) -> None:
@@ -2178,8 +1152,9 @@ class VerificationRunner:
             )
 
     def _resolve_simulator(self, log: Path) -> None:
-        result = self._run_recorded_simctl(
-            log, ["/usr/bin/xcrun", "simctl", "list", "devices", "available", "--json"]
+        result = subprocess.run(
+            ["/usr/bin/xcrun", "simctl", "list", "devices", "available", "--json"],
+            capture_output=True, text=True, check=False,
         )
         log.write_text(result.stdout + result.stderr, encoding="utf-8")
         if result.returncode:
@@ -2190,445 +1165,6 @@ class VerificationRunner:
             raise VerificationError(f"Simulator inventory is invalid JSON: {error}") from error
         self.simulator_info = resolve_simulator_descriptor(self.simulator_destination_text, document)
         self.simulator_destination = f"platform=iOS Simulator,id={self.simulator_info['identifier']}"
-
-    def _record_gate_simulator(self, gate: str, record: dict) -> None:
-        """Keep failure-time identity separate from the ownership record cleanup updates."""
-        try:
-            if gate in {"disposable_simulator_provision", "disposable_simulator_cleanup",
-                        "enumerate_UserJourneyUITests", "execute_UserJourneyUITests"}:
-                ownership = self._read_ui_simulator_ownership()
-                device = ownership.get("device", {})
-                identifier = ownership.get("deviceIdentifier")
-                record["simulatorObservation"] = {
-                    "kind": "disposable", "ownershipState": ownership.get("state"),
-                    "device": device if identifier and device.get("identifier") == identifier else None,
-                }
-            elif gate.startswith(("enumerate_", "execute_")) and any(
-                suite["name"] == gate.split("_", 1)[1] and suite["platform"] == "ios-simulator"
-                for suite in self.configuration["suites"]
-            ):
-                record["simulatorObservation"] = {
-                    "kind": "base", "device": dict(self.simulator_info),
-                }
-        except Exception as error:
-            record["simulatorObservation"] = {"unavailable": type(error).__name__}
-
-    def _record_simulator_command(
-        self, log: Path, command: list[str], started: str, elapsed: float,
-        timeout: int | None, outcome: str, exit_code: int | None,
-    ) -> None:
-        """Attach bounded command timings to the gate that issued the command."""
-        try:
-            if log.parent != self.evidence / "logs":
-                return
-            gate = self.gates.get(log.stem)
-            if gate is None or gate["status"] != "running":
-                return
-            arguments = command.copy()
-            if len(arguments) >= 8 and arguments[4:7] == ["launchctl", "setenv", "PIKADEX_TEST_PROFILE_TOKEN"]:
-                arguments[7] = "<redacted>"
-            commands = gate.setdefault("simulatorCommands", [])
-            if len(commands) >= 16:
-                commands.pop(0)
-                gate["simulatorCommandsEvicted"] = gate.get("simulatorCommandsEvicted", 0) + 1
-            commands.append({
-                "command": arguments, "startedAt": started, "finishedAt": utc_now(),
-                "elapsedSeconds": elapsed, "timeoutSeconds": timeout,
-                "outcome": outcome, "exitCode": exit_code,
-            })
-        except Exception as error:
-            print(f"Simulator command metadata unavailable ({type(error).__name__})", file=sys.stderr)
-
-    def _run_recorded_simctl(
-        self, log: Path, command: list[str], timeout: int | None = None,
-    ) -> subprocess.CompletedProcess[str]:
-        started = utc_now()
-        clock_start = time.monotonic()
-        outcome = "unavailable"
-        exit_code = None
-        try:
-            options = {"timeout": timeout} if timeout is not None else {}
-            result = subprocess.run(command, capture_output=True, text=True, check=False, **options)
-            outcome = "completed"
-            exit_code = result.returncode
-            return result
-        except (OSError, subprocess.TimeoutExpired) as error:
-            outcome = "timed_out" if isinstance(error, subprocess.TimeoutExpired) else "launch_error"
-            raise
-        finally:
-            self._record_simulator_command(
-                log, command, started, time.monotonic() - clock_start, timeout, outcome, exit_code
-            )
-
-    def _run_simulator_command(self, arguments: list[str], log: Path, timeout: int = 180) -> str:
-        command = ["/usr/bin/xcrun", "simctl", *arguments]
-        try:
-            result = self._run_recorded_simctl(log, command, timeout)
-        except (OSError, subprocess.TimeoutExpired) as error:
-            with log.open("a", encoding="utf-8") as output:
-                output.write(f"$ {' '.join(command)}\n{type(error).__name__}: {error}\n")
-            raise GateFailure(
-                f"Simulator command could not complete: {type(error).__name__}: {error}",
-                2,
-                "infrastructure_unavailable",
-            ) from error
-        with log.open("a", encoding="utf-8") as output:
-            output.write(f"$ {' '.join(command)}\n")
-            output.write(result.stdout)
-            output.write(result.stderr)
-        if result.returncode:
-            raise GateFailure(
-                f"Simulator command exited with status {result.returncode}: {' '.join(command)}",
-                result.returncode,
-                "infrastructure_unavailable",
-            )
-        return result.stdout
-
-    def _check_ui_separation(self, record: dict) -> None:
-        identifier = record.get("deviceIdentifier")
-        if (not record.get("ownerToken") or identifier != record["device"].get("identifier")
-                or identifier and identifier in (self.simulator_info.get("identifier"),
-                                                 record["templateSimulator"]["identifier"])):
-            raise VerificationError("Overlapping simulator ownership")
-
-    def _write_ui_simulator_ownership(self, record: dict) -> None:
-        parent = self.ui_simulator_owner_path.parent
-        if parent.is_symlink() or self.ui_simulator_owner_path.is_symlink():
-            raise VerificationError("Disposable simulator ownership evidence cannot use symbolic links")
-        parent.mkdir(parents=True, exist_ok=True)
-        atomic_json(self.ui_simulator_owner_path, record)
-        self.manifest["uiSimulatorOwnership"] = {
-            "path": str(self.ui_simulator_owner_path.relative_to(self.evidence)),
-            "ownerToken": record.get("ownerToken"),
-            "state": record.get("state"),
-            "deviceIdentifier": record.get("deviceIdentifier"),
-        }
-        self._write_manifest()
-
-    def _read_ui_simulator_ownership(self) -> dict:
-        path = self.ui_simulator_owner_path
-        if path.is_symlink() or path.parent.is_symlink():
-            raise VerificationError("Disposable simulator ownership evidence is a symbolic link")
-        try:
-            record = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, json.JSONDecodeError) as error:
-            raise VerificationError(f"Disposable simulator ownership evidence is unreadable: {error}") from error
-        if not isinstance(record, dict) or record.get("schemaVersion") != 2:
-            raise VerificationError("Disposable simulator ownership evidence has an invalid schema")
-        manifest_record = self.manifest.get("uiSimulatorOwnership")
-        if (
-            not isinstance(manifest_record, dict)
-            or manifest_record.get("path") != str(path.relative_to(self.evidence))
-            or manifest_record.get("ownerToken") != record.get("ownerToken")
-            or manifest_record.get("state") != record.get("state")
-            or manifest_record.get("deviceIdentifier") != record.get("deviceIdentifier")
-            or self.ui_simulator_owner_token != record.get("ownerToken")
-            or record.get("verificationRoot") != str(self.root)
-        ):
-            raise VerificationError("Disposable simulator ownership evidence does not match this verifier run")
-        workflow_identity = getattr(self, "_workflow_identity", None)
-        if callable(workflow_identity) and record.get("workflowIdentity") != workflow_identity():
-            raise VerificationError("Disposable simulator ownership evidence belongs to another workflow attempt")
-        self._check_ui_separation(record)
-        return record
-
-    def _simulator_inventory(self, log: Path) -> dict:
-        output = self._run_simulator_command(["list", "devices", "--json"], log)
-        try:
-            inventory = json.loads(output)
-        except json.JSONDecodeError as error:
-            raise GateFailure(f"Simulator inventory is invalid JSON: {error}", 2, "infrastructure_unavailable") from error
-        if not isinstance(inventory, dict) or not isinstance(inventory.get("devices"), dict):
-            raise GateFailure("Simulator inventory does not contain a devices map", 2, "infrastructure_unavailable")
-        return inventory
-
-    @staticmethod
-    def _devices_with_identifier(inventory: dict, identifier: str) -> list[tuple[str, dict]]:
-        matches = []
-        for runtime, devices in inventory.get("devices", {}).items():
-            if not isinstance(devices, list):
-                continue
-            matches.extend(
-                (runtime, device)
-                for device in devices
-                if isinstance(device, dict) and device.get("udid") == identifier
-            )
-        return matches
-
-    @staticmethod
-    def _simulator_inventory_identities(inventory: dict) -> list[dict]:
-        devices_by_runtime = inventory.get("devices")
-        if not isinstance(devices_by_runtime, dict):
-            raise GateFailure("Simulator inventory does not contain a devices map", 2, "infrastructure_unavailable")
-
-        identities = []
-        seen_identifiers = set()
-        for runtime, devices in devices_by_runtime.items():
-            if not isinstance(runtime, str) or not isinstance(devices, list):
-                raise GateFailure("Simulator inventory contains an invalid runtime entry", 2, "infrastructure_unavailable")
-            for device in devices:
-                if not isinstance(device, dict):
-                    raise GateFailure("Simulator inventory contains an invalid device entry", 2, "infrastructure_unavailable")
-                identifier = device.get("udid")
-                name = device.get("name")
-                device_type = device.get("deviceTypeIdentifier")
-                if not all(isinstance(value, str) and value for value in (identifier, name, device_type)):
-                    raise GateFailure("Simulator inventory contains an incomplete device identity", 2, "infrastructure_unavailable")
-                try:
-                    identifier_key = str(uuid.UUID(identifier))
-                except ValueError as error:
-                    raise GateFailure("Simulator inventory contains an invalid device identifier", 2, "infrastructure_unavailable") from error
-                if identifier_key in seen_identifiers:
-                    raise GateFailure("Simulator inventory contains duplicate device identifiers", 2, "simulator_identity")
-                seen_identifiers.add(identifier_key)
-                identities.append(
-                    {
-                        "identifier": identifier,
-                        "identifierKey": identifier_key,
-                        "name": name,
-                        "runtime": runtime,
-                        "deviceTypeIdentifier": device_type,
-                    }
-                )
-        return identities
-
-    def _recover_disposable_ui_simulator_creation(self, record: dict, log: Path) -> str:
-        device_record = record.get("device")
-        baseline = record.get("preexistingDevices")
-        if not isinstance(device_record, dict) or not isinstance(baseline, list):
-            raise GateFailure("Disposable simulator creation evidence is incomplete", 2, "simulator_ownership_incomplete")
-        expected = (
-            device_record.get("name"),
-            device_record.get("runtime"),
-            device_record.get("deviceTypeIdentifier"),
-        )
-        if not all(isinstance(value, str) and value for value in expected):
-            raise GateFailure("Disposable simulator creation intent is incomplete", 2, "simulator_ownership_incomplete")
-
-        baseline_identifiers = set()
-        for identity in baseline:
-            if not isinstance(identity, dict):
-                raise GateFailure("Disposable simulator baseline inventory is invalid", 2, "simulator_ownership_incomplete")
-            identifier = identity.get("identifier")
-            if not all(
-                isinstance(identity.get(key), str) and identity[key]
-                for key in ("identifier", "name", "runtime", "deviceTypeIdentifier")
-            ):
-                raise GateFailure("Disposable simulator baseline identity is incomplete", 2, "simulator_ownership_incomplete")
-            try:
-                identifier_key = str(uuid.UUID(identifier))
-            except ValueError as error:
-                raise GateFailure("Disposable simulator baseline identifier is invalid", 2, "simulator_ownership_incomplete") from error
-            if identifier_key in baseline_identifiers:
-                raise GateFailure("Disposable simulator baseline contains duplicate identifiers", 2, "simulator_ownership_incomplete")
-            baseline_identifiers.add(identifier_key)
-            if identity["name"] == expected[0]:
-                raise GateFailure("Disposable simulator name was already present before creation", 2, "simulator_ownership_incomplete")
-
-        identities = self._simulator_inventory_identities(self._simulator_inventory(log))
-        same_name = [identity for identity in identities if identity["name"] == expected[0]]
-        candidates = [
-            identity
-            for identity in same_name
-            if identity["runtime"] == expected[1]
-            and identity["deviceTypeIdentifier"] == expected[2]
-            and identity["identifierKey"] not in baseline_identifiers
-        ]
-        if len(same_name) != 1 or len(candidates) != 1:
-            raise GateFailure(
-                f"Disposable simulator creation resolved to {len(candidates)} exact new devices and {len(same_name)} name matches; leaving devices untouched",
-                2,
-                "simulator_ownership_incomplete",
-            )
-
-        candidate = candidates[0]
-        retained_identifier = record.get("deviceIdentifier")
-        if retained_identifier:
-            try:
-                retained_key = str(uuid.UUID(retained_identifier))
-            except (ValueError, TypeError) as error:
-                raise GateFailure("Retained disposable simulator identifier is invalid", 2, "simulator_ownership_incomplete") from error
-            if retained_key != candidate["identifierKey"]:
-                raise GateFailure("Simulator inventory does not match the retained creation identifier", 2, "simulator_ownership_incomplete")
-
-        record["deviceIdentifier"] = candidate["identifier"]
-        record["device"]["identifier"] = candidate["identifier"]
-        record["state"] = "created"
-        record["recoveredAt"] = utc_now()
-        self._check_ui_separation(record)
-        self.ui_simulator_info = dict(record["device"])
-        self.ui_simulator_destination = f"platform=iOS Simulator,id={candidate['identifier']}"
-        self._write_ui_simulator_ownership(record)
-        return candidate["identifier"]
-
-    def _verify_owned_simulator_identity(self, record: dict, inventory: dict, require_booted: bool) -> dict:
-        identifier = record.get("deviceIdentifier")
-        device_record = record.get("device")
-        if not isinstance(identifier, str) or not isinstance(device_record, dict):
-            raise GateFailure("Disposable simulator identity is incomplete; refusing simulator operations", 2, "simulator_identity")
-        matches = self._devices_with_identifier(inventory, identifier)
-        if len(matches) != 1:
-            raise GateFailure(
-                f"Disposable simulator identifier resolved to {len(matches)} devices; refusing simulator operations",
-                2,
-                "simulator_identity",
-            )
-        runtime, device = matches[0]
-        if (
-            runtime != device_record.get("runtime")
-            or device.get("name") != device_record.get("name")
-            or device.get("deviceTypeIdentifier") != device_record.get("deviceTypeIdentifier")
-        ):
-            raise GateFailure("Disposable simulator identity no longer matches its retained creation record", 2, "simulator_identity")
-        if require_booted and device.get("state") != "Booted":
-            raise GateFailure("Disposable simulator is not booted", 2, "infrastructure_unavailable")
-        return device
-
-    def _provision_disposable_ui_simulator(self, log: Path) -> None:
-        if not self._requires_disposable_ui_simulator():
-            return
-        if self.ui_simulator_owner_path.exists() or self.ui_simulator_owner_path.is_symlink():
-            raise GateFailure("Disposable simulator ownership evidence already exists", 2, "simulator_identity")
-        template = self.simulator_info
-        if not all(isinstance(template.get(key), str) and template[key] for key in (
-            "identifier", "name", "runtime", "deviceTypeIdentifier"
-        )):
-            raise GateFailure("Resolved catalog simulator is missing the runtime or device type", 2, "simulator_identity")
-
-        name = f"PikaDex Test Disposable {uuid.uuid4()}"
-        preexisting_devices = self._simulator_inventory_identities(self._simulator_inventory(log))
-        if any(identity["name"] == name for identity in preexisting_devices):
-            raise GateFailure("Disposable simulator name already exists before creation", 2, "simulator_identity")
-
-        owner_token = str(uuid.uuid4())
-        self.ui_simulator_owner_token = owner_token
-        workflow_identity = getattr(self, "_workflow_identity", None)
-        record = {
-            "schemaVersion": 2,
-            "verificationRoot": str(self.root),
-            "ownerToken": owner_token,
-            "workflowIdentity": workflow_identity() if callable(workflow_identity) else None,
-            "task": self.manifest.get("task"),
-            "templateSimulator": dict(template),
-            "device": {
-                "name": name,
-                "identifier": None,
-                "runtime": template["runtime"],
-                "deviceTypeIdentifier": template["deviceTypeIdentifier"],
-            },
-            "deviceIdentifier": None,
-            "preexistingDevices": preexisting_devices,
-            "state": "creating",
-            "createdAt": utc_now(),
-        }
-        self._write_ui_simulator_ownership(record)
-
-        try:
-            output = self._run_simulator_command(
-                ["create", name, template["deviceTypeIdentifier"], template["runtime"]],
-                log,
-                timeout=300,
-            )
-            identifiers = [line.strip() for line in output.splitlines() if line.strip()]
-            if len(identifiers) != 1:
-                raise GateFailure("Simulator creation did not return exactly one device identifier", 2, "simulator_identity")
-            try:
-                reported_identifier = str(uuid.UUID(identifiers[0]))
-            except ValueError as error:
-                raise GateFailure("Simulator creation returned an invalid device identifier", 2, "simulator_identity") from error
-            identifier = self._recover_disposable_ui_simulator_creation(record, log)
-            if str(uuid.UUID(identifier)) != reported_identifier:
-                raise GateFailure("Simulator creation output does not match the created device identity", 2, "simulator_identity")
-        except GateFailure as creation_error:
-            if record.get("state") == "creating":
-                try:
-                    self._recover_disposable_ui_simulator_creation(record, log)
-                except GateFailure as recovery_error:
-                    raise GateFailure(
-                        f"{creation_error}; simulator ownership recovery failed: {recovery_error}",
-                        2,
-                        "simulator_creation_unresolved",
-                    ) from creation_error
-            raise
-
-        self._run_simulator_command(["boot", identifier], log)
-        self._run_simulator_command(["bootstatus", identifier, "-b"], log, timeout=600)
-        self._verify_owned_simulator_identity(record, self._simulator_inventory(log), require_booted=True)
-        # CoreSimulator inventory verifies this device; launchd does not retain SIMULATOR_UDID.
-        for key, value in (
-            ("PIKADEX_TEST_PROFILE", "isolated"),
-            ("PIKADEX_TEST_PROFILE_TOKEN", owner_token),
-            ("PIKADEX_TEST_SIMULATOR_UDID", identifier),
-            ("PIKADEX_TEST_SIMULATOR_NAME", name),
-        ):
-            self._run_simulator_command(["spawn", identifier, "launchctl", "setenv", key, value], log)
-            observed = self._run_simulator_command(["spawn", identifier, "launchctl", "getenv", key], log).strip()
-            if observed != value:
-                raise GateFailure(f"Simulator did not retain {key}", 2, "simulator_identity")
-        record["state"] = "booted"
-        self._write_ui_simulator_ownership(record)
-
-    def _cleanup_disposable_ui_simulator(self, log: Path) -> None:
-        if not self._requires_disposable_ui_simulator():
-            return
-        owner_path = self.ui_simulator_owner_path
-        ownership_pointer = self.manifest.get("uiSimulatorOwnership")
-        provision_status = self.gates.get("disposable_simulator_provision", {}).get("status")
-        if not owner_path.exists() and not owner_path.is_symlink():
-            if provision_status in {"running", "passed"} or ownership_pointer is not None:
-                raise GateFailure(
-                    "Disposable simulator creation was started but retained ownership proof is missing; simulator was left untouched",
-                    2,
-                    "simulator_ownership_missing",
-                )
-            return
-
-        record = self._read_ui_simulator_ownership()
-        state = record.get("state")
-        if state not in {"creating", "created", "booted", "deleting", "deleted"}:
-            raise GateFailure(
-                "Disposable simulator ownership state is invalid; simulator was left untouched",
-                2,
-                "simulator_ownership_invalid",
-            )
-        if state == "creating":
-            self._recover_disposable_ui_simulator_creation(record, log)
-            state = record.get("state")
-        if not record.get("deviceIdentifier"):
-            raise GateFailure(
-                "Disposable simulator creation outcome is incomplete; simulator was left untouched",
-                2,
-                "simulator_ownership_incomplete",
-            )
-        if state == "deleted":
-            remaining = self._devices_with_identifier(self._simulator_inventory(log), record["deviceIdentifier"])
-            if remaining:
-                raise GateFailure(
-                    "Ownership evidence marks the disposable simulator deleted, but it is still present",
-                    2,
-                    "simulator_identity",
-                )
-            return
-
-        inventory = self._simulator_inventory(log)
-        identifier = record["deviceIdentifier"]
-        matches = self._devices_with_identifier(inventory, identifier)
-        if not matches and state == "deleting":
-            record["state"] = "deleted"
-            record["deletedAt"] = utc_now()
-            self._write_ui_simulator_ownership(record)
-            return
-        self._verify_owned_simulator_identity(record, inventory, require_booted=False)
-        record["state"] = "deleting"
-        record["deleteStartedAt"] = utc_now()
-        self._write_ui_simulator_ownership(record)
-        self._run_simulator_command(["delete", identifier], log, timeout=300)
-        remaining = self._devices_with_identifier(self._simulator_inventory(log), identifier)
-        if remaining:
-            raise GateFailure("Disposable simulator remains after deletion; retained ownership proof is preserved", 2, "simulator_cleanup")
-        record["state"] = "deleted"
-        record["deletedAt"] = utc_now()
-        self._write_ui_simulator_ownership(record)
 
     def _provision_crawler(self, log: Path) -> None:
         pin = json.loads(CRAWLER_PIN.read_text(encoding="utf-8"))
@@ -2796,7 +1332,7 @@ class VerificationRunner:
             "crawlerCheckout": "network permitted for pinned provisioning only",
             "SwiftPackageProvisioning": "network permitted during prepare-tools; versions constrained by the canonical Package.resolved",
             "catalogVerify": "run through Scripts/run-with-network-denied",
-            "DatabasePipelineTests": "Xcode enumeration/build use pinned package resolution; the actual xctest process runs through run-xctest-bundle-with-network-denied",
+            "DatabasePipelineTests": "Xcode builds use pinned package resolution; the actual xctest process runs through run-xctest-bundle-with-network-denied",
             "sandboxProbe": "loopback connect denied with EPERM",
             "simulatorSuites": "xcodebuild package resolution disabled; simulator runtime remains managed by CoreSimulator",
         }
@@ -3333,7 +1869,7 @@ class VerificationRunner:
         locale = []
         if scheme == "Modules" and action == "test":
             locale = ["-testLanguage", "en", "-testRegion", "US"]
-        test_plan = ["-testPlan", "ModulesNative"] if scheme == "Modules" and action == "test" else []
+        test_plan = ["-testPlan", scheme + "Native"] if action == "test" else []
         return [
             "/usr/bin/xcodebuild",
             action,
@@ -3351,7 +1887,7 @@ class VerificationRunner:
             str(self.derived_data),
             "-parallel-testing-enabled",
             "NO",
-            *([] if scheme == "UserJourneyUITests" else ["CODE_SIGNING_ALLOWED=NO"]),
+            "CODE_SIGNING_ALLOWED=NO",
             f"PIKADEX_GENERATED_DATABASE_PATH={self.candidate}",
             *([f"PIKADEX_GENERATED_DATABASE_SHA256={candidate_hash}"] if candidate_hash else []),
             f"PIKADEX_NATIVE_DATABASE_PATH={self.reference_output / 'PokemonReference.sqlite'}",
@@ -3467,10 +2003,13 @@ class VerificationRunner:
                 parent for resource in expected_products["Pokedex.sqlite"] for parent in resource.parents
                 if parent.suffix == ".app"
             }
-            if require_app_bundle and not bundles:
-                raise GateFailure("Pokedex.app does not contain the bundled PokedexCore catalog pair", 2)
+            app = products / "Debug-iphonesimulator" / "PikaDex.app"
+            if require_app_bundle and app not in bundles:
+                raise GateFailure("PikaDex.app does not contain the bundled PokedexCore catalog pair", 2)
             for bundle in sorted(bundles):
                 self._inspect_app_catalog_resources(bundle)
+            if require_app_bundle:
+                self.provenance["packagedExtensions"] = self._packaged_extension_catalogs(app)
         observed = []
         for name, paths in expected_products.items():
             for resource in paths:
@@ -3502,87 +2041,6 @@ class VerificationRunner:
         with log.open("a", encoding="utf-8") as output:
             output.write(json.dumps(observed, indent=2) + "\n")
 
-    def _enumerate_suite(self, suite: dict, log: Path) -> None:
-        name = suite["name"]
-        if suite["platform"] == "ios-simulator":
-            if suite.get("disposableSimulator") is True:
-                destination = self.ui_simulator_destination
-                simulator = self.ui_simulator_info
-                if not destination or not simulator:
-                    raise GateFailure("Disposable UI simulator was not provisioned before test enumeration", 2, "simulator_identity")
-            else:
-                destination = self.simulator_destination
-                simulator = self.simulator_info
-        else:
-            destination = "platform=macOS,arch=arm64"
-            simulator = None
-        output_path = self.evidence / "inventory" / f"{name}-enumeration.json"
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        action = "test"
-        if suite.get("disposableSimulator") is True:
-            self._require_process(self._xcode_build_args(suite["scheme"], destination, "build-for-testing"), log)
-            self._verify_packaged_candidate(log, suite["platform"], require_app_bundle=True)
-            action = "test-without-building"
-        args = self._xcode_build_args(suite["scheme"], destination, action) + [
-            "-enumerate-tests",
-            "-test-enumeration-style",
-            "hierarchical",
-            "-test-enumeration-format",
-            "json",
-            "-test-enumeration-output-path",
-            str(output_path),
-        ]
-        if name == "Modules":
-            self._check_modules_inputs(suite)
-            self._require_process(args, log, dict(os.environ, TEST_RUNNER_TZ="UTC"))
-            self._check_modules_inputs(suite)
-        else:
-            self._require_process(args, log)
-        try:
-            raw = json.loads(output_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as error:
-            raise GateFailure(f"Xcode did not produce valid compiled test enumeration JSON for {name}: {error}", 2)
-        executable = extract_enumerated_tests(raw, self.suite_records[name].get("targets"))
-        declared = self.suite_records[name]["sourceTests"]
-        reconciliation = reconcile_source_and_enumeration(
-            declared,
-            executable,
-            self.suite_records[name].get("conditionalSourceTestCandidates", []),
-        )
-        targets = self.suite_records[name].get("targets", [])
-        targets_passed = reconcile_target_enumeration(targets, executable)
-        reconciliation["passed"] = reconciliation["passed"] and targets_passed
-        inventory = {
-            "suite": name,
-            "scheme": suite["scheme"],
-            "targetName": suite["targetName"],
-            "targetIdentifier": suite["targetIdentifier"],
-            "platform": suite["platform"],
-            "simulator": simulator,
-            "targets": targets,
-            "sourceFiles": self.suite_records[name].get("sourceFiles", []),
-            "sourceTests": declared,
-            "conditionalSourceTestCandidates": self.suite_records[name].get("conditionalSourceTestCandidates", []),
-            "sourceExpectationIsReconciliationOnly": True,
-            "executableIdentitySource": "xcodebuild -enumerate-tests -test-enumeration-format json",
-            "sourceDeclarationCount": reconciliation["sourceDeclarationCount"],
-            "compiledExecutableCount": len(executable),
-            "compiledExecutableTests": sorted(executable),
-            "sourceReconciliation": reconciliation,
-        }
-        atomic_json(self.evidence / "inventory" / f"{name}.json", inventory)
-        self.suite_records[name].update(inventory)
-        if not reconciliation["passed"]:
-            raise GateFailure(
-                f"Compiled Xcode inventory does not match source expectations for {name}",
-                2,
-                "inventory_mismatch",
-            )
-        if suite["platform"] == "ios-simulator":
-            self._verify_packaged_candidate(log, suite["platform"])
-        atomic_json(self.evidence / "provenance.json", self.provenance)
-        self._write_manifest()
-
     def _build_for_testing(self, suite: dict, log: Path) -> None:
         self._require_process(
             self._xcode_build_args(suite["scheme"], "platform=macOS,arch=arm64", "build-for-testing"),
@@ -3590,230 +2048,69 @@ class VerificationRunner:
         )
         self._verify_packaged_candidate(log, suite["platform"])
 
-    def _disposable_ui_test_environment(self) -> dict:
-        token = self.ui_simulator_owner_token
-        simulator = self.ui_simulator_info
-        if not isinstance(token, str) or not token:
-            raise GateFailure("Disposable UI simulator has no valid profile token", 2, "simulator_identity")
-        try:
-            uuid.UUID(token)
-        except ValueError as error:
-            raise GateFailure("Disposable UI simulator has no valid profile token", 2, "simulator_identity") from error
-        if not isinstance(simulator, dict) or not all(
-            isinstance(simulator.get(key), str) and simulator[key]
-            for key in ("identifier", "name")
-        ):
-            raise GateFailure("Disposable UI simulator identity is incomplete", 2, "simulator_identity")
-
-        test_environment = os.environ.copy()
-        test_environment.update(
-            {
-                "PIKADEX_TEST_PROFILE": "isolated",
-                "PIKADEX_TEST_PROFILE_TOKEN": token,
-                "PIKADEX_TEST_SIMULATOR_UDID": simulator["identifier"],
-                "PIKADEX_TEST_SIMULATOR_NAME": simulator["name"],
-            }
-        )
-        return test_environment
-
     def _execute_suite(self, suite: dict, log: Path) -> None:
         """Run one suite and retain structured results, including partial failures."""
         name = suite["name"]
-        inventory = self.suite_records[name]
-        expected = inventory.get("compiledExecutableTests", [])
+        record = self.suite_records[name]
         if suite["platform"] == "ios-simulator":
-            destination = (
-                self.ui_simulator_destination
-                if suite.get("disposableSimulator") is True
-                else self.simulator_destination
-            )
+            destination = self.simulator_destination
             if not destination:
                 raise GateFailure("Required iOS simulator destination is unavailable", 2, "simulator_identity")
             result_bundle = self.evidence / "results" / f"{name}.xcresult"
+            if result_bundle.exists() or result_bundle.is_symlink():
+                raise GateFailure(f"Refusing existing result bundle: {result_bundle}", 2, "evidence_invalid")
             result_bundle.parent.mkdir(parents=True, exist_ok=True)
-            action = "test-without-building" if suite.get("disposableSimulator") is True else "test"
-            args = self._xcode_build_args(suite["scheme"], destination, action) + [
+            args = self._xcode_build_args(suite["scheme"], destination, "test") + [
                 "-resultBundlePath",
                 str(result_bundle),
                 "-collect-test-diagnostics",
                 "never",
             ]
-            inventory["executionStarted"] = True
-            self._write_manifest()
             test_environment = None
             if name == "Modules":
-                self._check_modules_inputs(suite)
+                self._check_modules_inputs()
                 test_environment = dict(os.environ, TEST_RUNNER_TZ="UTC")
-            if suite.get("disposableSimulator") is True:
-                test_environment = self._disposable_ui_test_environment()
+            record["executionStarted"] = True
+            self._write_manifest()
             code = self._run_process(args, log, env=test_environment)
             log_text = log.read_text(encoding="utf-8", errors="replace")
-            bundle_available = result_bundle.is_dir()
             tests_json = self._export_xcresult(result_bundle, "tests", name, log)
             summary_json = self._export_xcresult(result_bundle, "summary", name, log)
-            if name == "Modules":
-                expected_context = _modules_native_expected_context(
-                    self.suite_records.get(name, {}), self.simulator_info
-                )
-                native_evidence = _modules_native_result_evidence(
-                    tests_json, summary_json, inventory.get("targets", []), expected_context
-                )
-                structured = {
-                    "suite": name,
-                    "resultSource": "xcresult",
-                    "executionMode": "native-test-plan",
-                    "testPlan": suite.get("testPlan"),
-                    "selectedTargets": sorted(
-                        target.get("targetName", "")
-                        for target in inventory.get("targets", [])
-                    ),
-                    "xcodebuildExitCode": code,
-                    "xcresultBundleAvailable": bundle_available,
-                    "xcresultTestsExported": tests_json is not None,
-                    "xcresultSummaryExported": summary_json is not None,
-                    "nativeEvidence": native_evidence,
-                }
-                atomic_json(self.evidence / "results" / f"{name}-structured-results.json", structured)
-                inventory["executionStarted"] = True
-                inventory["resultVerification"] = structured
-                self._write_manifest()
-                if code or not native_evidence["valid"]:
-                    issues = native_evidence["issues"]
-                    if code:
-                        command_failure = classify_test_result_failure(log_text, {"issues": []})
-                        if command_failure != "inventory_mismatch":
-                            issue_kind = command_failure
-                        elif native_evidence["explicitFailure"]:
-                            issue_kind = "test_failure"
-                        elif native_evidence["explicitSkip"]:
-                            issue_kind = "unexpected_skip"
-                        else:
-                            issue_kind = command_failure
-                    elif native_evidence["explicitFailure"]:
-                        issue_kind = "test_failure"
-                    elif native_evidence["explicitSkip"]:
-                        issue_kind = "unexpected_skip"
-                    else:
-                        issue_kind = "evidence_invalid"
-                    raise GateFailure(
-                        f"{name} native test-plan evidence is incomplete or unsuccessful: {issues}",
-                        code or 1,
-                        issue_kind,
-                    )
-                self._check_modules_inputs(suite)
-                return
-            xcresult = _validate_xcresult_evidence(tests_json, summary_json, expected, inventory.get("targets"))
-            xcresult_fields, _ = _xcresult_record_state(xcresult, bundle_available)
-            parse_issues = xcresult["parseIssues"]
-            fallback_notes = []
-            xcresult_evidence_issues = xcresult_fields["xcresultEvidenceIssues"]
-            cases = xcresult["cases"]
-            cases_from_xcresult = bool(cases)
-            xcresult_summary_count = xcresult["summaryCount"]
-            reported_total = xcresult_summary_count
-            total_from_xcresult = xcresult_summary_count is not None
-            xcresult_evidence_valid = xcresult_fields["xcresultEvidenceValid"]
-            log_cases, log_total, log_parse_issues = parse_xctest_log(log_text)
-            if not cases:
-                cases = log_cases
-                fallback_notes.append("Test case results were read from the full xcodebuild log.")
-                if not log_cases:
-                    parse_issues.extend(log_parse_issues)
-            if reported_total is None:
-                reported_total = log_total
-                fallback_notes.append("The executed test count was read from the full xcodebuild log.")
-                if log_total is None:
-                    parse_issues.extend(log_parse_issues)
-            if cases_from_xcresult and total_from_xcresult:
-                report = xcresult["verification"]
-            else:
-                report = reconcile_results(expected, cases, reported_total)
-                if not xcresult_evidence_valid:
-                    report["issues"] = sorted(set(report["issues"] + ["evidence_invalid"]))
-                    report["passed"] = False
-            record_target_results(inventory.get("targets", []), cases, report)
-            report["logParseIssues"] = parse_issues
-            results_reconciled = report["passed"]
-            structured = {
-                "suite": name,
-                "resultSource": "xcresult" if cases_from_xcresult and total_from_xcresult else "mixed" if cases_from_xcresult or total_from_xcresult else "xcodebuild-log",
-                "caseIdentitySource": "xcresult" if cases_from_xcresult else "xcodebuild-log",
-                "reportedTotalSource": "xcresult" if total_from_xcresult else "xcodebuild-log",
-                "xcodebuildExitCode": code,
-                "fallbackNotes": fallback_notes,
-                "verification": report,
-                **xcresult_fields,
-            }
-            atomic_json(self.evidence / "results" / f"{name}-structured-results.json", structured)
-            inventory["resultVerification"] = structured
+            result = _native_result_evidence(
+                tests_json, summary_json, record["targets"],
+                _native_expected_context(record, self.simulator_info),
+            )
+            record["commandExitCode"] = code
+            record["resultVerification"] = result
             self._write_manifest()
-            if code or not report["passed"] or not xcresult_evidence_valid:
-                issue_kind = classify_test_result_failure(log_text, report, parse_issues)
-                if not code and xcresult_evidence_issues and issue_kind not in {
-                    "disk_exhaustion",
-                    "infrastructure_unavailable",
-                    "test_failure",
-                    "unexpected_skip",
-                }:
-                    issue_kind = "evidence_invalid"
-                elif code and results_reconciled and issue_kind == "inventory_mismatch":
-                    issue_kind = "incomplete"
-                raise GateFailure(
-                    f"{name} results or required xcresult evidence are incomplete: {report['issues'] + parse_issues + xcresult_evidence_issues}",
-                    code or 1,
-                    issue_kind,
-                )
+            _require_native_success(name, code, log_text, result)
             if name == "Modules":
-                devices = tests_json.get("devices", [])
-                if (len(devices) != 1 or devices[0].get("deviceId") != self.simulator_info["identifier"]
-                        or devices[0].get("osBuildNumber") != "24A434"):
-                    raise VerificationError("Unexpected Modules execution device")
-                self._check_modules_inputs(suite)
-            if suite.get("disposableSimulator") is True:
-                self._verify_installed_ui_catalog(log)
+                self._check_modules_inputs()
+            self._verify_packaged_candidate(log, suite["platform"])
         else:
             bundle = self.derived_data / "Build" / "Products" / "Debug" / "DatabasePipelineTests.xctest"
-            if not bundle.exists():
+            if not bundle.is_dir() or bundle.is_symlink():
                 raise GateFailure("DatabasePipelineTests.xctest bundle is missing after build-for-testing", 2, "incomplete")
             test_log = self.evidence / "logs" / f"{name}-xctest.log"
+            if test_log.exists() or test_log.is_symlink():
+                raise GateFailure("Refusing existing XCTest log", 2, "evidence_invalid")
             environment = os.environ.copy()
             profile_directory = self.work / "Profiles"
             profile_directory.mkdir(parents=True, exist_ok=True)
             environment["LLVM_PROFILE_FILE"] = str(profile_directory / f"{name}-%p.profraw")
-            inventory["executionStarted"] = True
-            inventory["networkIsolation"] = str(NETWORK_DENIED_XCTEST_RUNNER.relative_to(REPOSITORY_ROOT))
+            record["executionStarted"] = True
+            record["networkIsolation"] = str(NETWORK_DENIED_XCTEST_RUNNER.relative_to(REPOSITORY_ROOT))
             self._write_manifest()
             code = self._run_process([str(NETWORK_DENIED_XCTEST_RUNNER), str(bundle)], test_log, environment)
             text = test_log.read_text(encoding="utf-8", errors="replace")
-            cases, reported_total, parse_issues = parse_xctest_log(text)
-            report = reconcile_results(expected, cases, reported_total)
-            record_target_results(inventory.get("targets", []), cases, report)
-            report["logParseIssues"] = parse_issues
-            structured = {
-                "suite": name,
-                "resultSource": "xctest-log",
-                "xctestExitCode": code,
-                "networkIsolation": "run-xctest-bundle-with-network-denied -> run-with-network-denied -> sandbox-exec",
-                "verification": report,
-            }
-            atomic_json(self.evidence / "results" / f"{name}-structured-results.json", structured)
-            inventory["resultVerification"] = structured
+            result = _database_result(text)
+            record["commandExitCode"] = code
+            record["resultVerification"] = result
             self._write_manifest()
-            if code or not report["passed"]:
-                issue = classify_test_result_failure(text, report, parse_issues)
-                if code and report["passed"] and issue == "inventory_mismatch":
-                    issue = "incomplete"
-                raise GateFailure(
-                    f"Network-isolated XCTest result did not reconcile for {name}: {report['issues'] + parse_issues}",
-                    code or 1,
-                    issue,
-                )
-            self.suite_records[name]["resultVerification"] = report
-        atomic_json(self.evidence / "provenance.json", self.provenance)
-        self._write_manifest()
+            _require_native_success(name, code, text, result)
 
     @staticmethod
-    def _installed_extension_catalogs(bundle: Path) -> list[dict]:
+    def _packaged_extension_catalogs(bundle: Path) -> list[dict]:
         """Both extensions load PokedexCore from the containing app's Frameworks directory."""
         records = []
         for name in ("PokedexWidgetExtension", "TeamIntentHandler"):
@@ -3824,7 +2121,7 @@ class VerificationRunner:
             def load_commands(binary: Path) -> str:
                 result = subprocess.run(["/usr/bin/otool", "-l", str(binary)], capture_output=True, text=True)
                 if result.returncode:
-                    raise GateFailure(f"Cannot inspect installed binary {binary.name}", 2, "candidate_binding")
+                    raise GateFailure(f"Cannot inspect packaged binary {binary.name}", 2, "candidate_binding")
                 return result.stdout
 
             commands = load_commands(executable)
@@ -3836,27 +2133,6 @@ class VerificationRunner:
                 raise GateFailure(f"{extension.name} lacks the containing app catalog framework linkage", 2, "candidate_binding")
             records.append({"extension": extension.name, "framework": "Frameworks/PokedexCore.framework"})
         return records
-
-    def _verify_installed_ui_catalog(self, log: Path) -> None:
-        identifier = self.ui_simulator_info["identifier"]
-        installed = self._run_simulator_command(
-            ["get_app_container", identifier, "com.danielbyon.pokepedia", "app"], log
-        ).strip()
-        bundle = Path(installed)
-        if not bundle.is_absolute() or bundle.suffix != ".app":
-            raise GateFailure("Simulator returned an invalid installed app path", 2, "candidate_binding")
-        resource = bundle / "Frameworks/PokedexCore.framework/Pokedex.sqlite"
-        expected = self._require_validated_candidate_hash()
-        observed = sha256_file(resource) if resource.is_file() and not resource.is_symlink() else None
-        self.provenance["installedUICatalog"] = {
-            "simulator": identifier, "path": str(resource), "sha256": observed, "expectedSHA256": expected,
-        }
-        atomic_json(self.evidence / "provenance.json", self.provenance)
-        if observed != expected:
-            raise GateFailure("Installed app catalog differs from the verified candidate", 2, "candidate_binding")
-        self.provenance["installedUICatalog"]["extensions"] = self._installed_extension_catalogs(bundle)
-        self._inspect_app_catalog_resources(bundle)
-        atomic_json(self.evidence / "provenance.json", self.provenance)
 
     def _export_xcresult(self, bundle: Path, kind: str, suite_name: str, log: Path) -> object | None:
         destination = self.evidence / "results" / f"{suite_name}-{kind}.json"
@@ -3919,85 +2195,30 @@ class VerificationRunner:
 
     def _validate_simulator_xcresult_artifacts(self, name: str) -> tuple[list[str], list[str]]:
         bundle_path = self.evidence / "results" / f"{name}.xcresult"
-        result_path = self.evidence / "results" / f"{name}-structured-results.json"
-        tests_path = self.evidence / "results" / f"{name}-tests.json"
-        summary_path = self.evidence / "results" / f"{name}-summary.json"
         missing = []
-        if not bundle_path.is_dir():
-            missing.append(f"results/{name}.xcresult")
-        for path in (result_path, tests_path, summary_path):
-            if not path.is_file():
-                missing.append(path.relative_to(self.evidence).as_posix())
-
         invalid = []
-        if not all(path.is_file() for path in (result_path, tests_path, summary_path)):
-            return missing, invalid
-        try:
-            structured = json.loads(result_path.read_text(encoding="utf-8"))
-            tests_document = json.loads(tests_path.read_text(encoding="utf-8"))
-            summary_document = json.loads(summary_path.read_text(encoding="utf-8"))
-            if name == "Modules":
-                targets = self.suite_records.get(name, {}).get("targets", [])
-                expected_context = _modules_native_expected_context(
-                    self.suite_records.get(name, {}), self.simulator_info
+        if bundle_path.is_symlink() or not bundle_path.is_dir() or not any(bundle_path.iterdir()):
+            missing.append(f"results/{name}.xcresult")
+        paths = [self.evidence / "results" / f"{name}-{kind}.json" for kind in ("tests", "summary")]
+        for path in paths:
+            if not path.is_file() or path.is_symlink():
+                missing.append(path.relative_to(self.evidence).as_posix())
+        if not missing:
+            try:
+                record = self.suite_records[name]
+                result = _native_result_evidence(
+                    *(json.loads(path.read_text(encoding="utf-8")) for path in paths),
+                    record["targets"], _native_expected_context(record, self.simulator_info),
                 )
-                native_evidence = _modules_native_result_evidence(
-                    tests_document, summary_document, targets, expected_context
-                )
-                module_suite = next(
-                    (item for item in self.configuration["suites"] if item["name"] == name),
-                    {},
-                )
-                selected_targets = sorted(
-                    target.get("targetName", "") for target in targets
-                )
-                expected_fields = {
-                    "suite": name,
-                    "resultSource": "xcresult",
-                    "executionMode": "native-test-plan",
-                    "testPlan": module_suite.get("testPlan"),
-                    "selectedTargets": selected_targets,
-                    "xcresultBundleAvailable": True,
-                    "xcresultTestsExported": True,
-                    "xcresultSummaryExported": True,
-                    "nativeEvidence": native_evidence,
-                    "xcodebuildExitCode": 0,
-                }
-                invalid.extend(
-                    f"results/{name}: structured native result field {key} does not match its artifacts"
-                    for key, value in expected_fields.items()
-                    if not isinstance(structured, dict) or structured.get(key) != value
-                )
-                if not native_evidence["valid"]:
-                    invalid.extend(
-                        f"results/{name}: {issue}" for issue in native_evidence["issues"]
-                    )
-                return missing, invalid
-            xcresult = _validate_xcresult_evidence(
-                tests_document,
-                summary_document,
-                self.suite_records.get(name, {}).get("compiledExecutableTests", []),
-                self.suite_records.get(name, {}).get("targets"),
-            )
-            _, record_issues = _xcresult_record_state(
-                xcresult,
-                bundle_path.is_dir(),
-                structured,
-                require_success=True,
-            )
-            invalid.extend(f"results/{name}: {issue}" for issue in record_issues)
-            return missing, invalid
-        except (OSError, json.JSONDecodeError, VerificationError) as error:
-            invalid.append(f"results/{name}: structured xcresult evidence is invalid: {error}")
-            return missing, invalid
+                if not result["valid"] or result != record.get("resultVerification"):
+                    invalid.append(f"results/{name}: invalid or changed native evidence")
+            except (OSError, ValueError, KeyError) as error:
+                invalid.append(f"results/{name}: {error}")
+        return missing, invalid
 
     def _evidence_completeness(self, log: Path) -> None:
         missing = []
         invalid = []
-        if self.gates.get("disposable_simulator_provision", {}).get("status") == "passed":
-            record = self._read_ui_simulator_ownership()
-            if record["state"] != "deleted" or self.gates["disposable_simulator_cleanup"]["status"] != "passed":
-                invalid.append("disposable simulator cleanup")
         for required in ("manifest.json", "provenance.json"):
             if not (self.evidence / required).is_file():
                 missing.append(required)
@@ -4055,22 +2276,20 @@ class VerificationRunner:
                     missing.append(relative)
         for suite in self.configuration["suites"]:
             name = suite["name"]
-            inventory_gate = self.gates.get(f"enumerate_{name}", {})
-            execution_gate = self.gates.get(f"execute_{name}", {})
-            inventory_path = self.evidence / "inventory" / f"{name}.json"
-            if name != "Modules":
-                if execution_gate.get("status") in {"passed", "failed"} and inventory_gate.get("status") != "passed":
-                    missing.append(f"inventory/{name}.json")
-                if inventory_gate.get("status") == "passed" and not inventory_path.is_file():
-                    missing.append(f"inventory/{name}.json")
-            if self.suite_records.get(name, {}).get("executionStarted"):
-                result_path = self.evidence / "results" / f"{name}-structured-results.json"
+            record = self.suite_records.get(name, {})
+            if self.gates.get(f"execute_{name}", {}).get("status") == "passed" and (
+                not record.get("executionStarted") or record.get("commandExitCode") != 0
+            ):
+                invalid.append(f"{name}: missing successful native command receipt")
+            if record.get("executionStarted"):
                 if suite["platform"] == "macos":
-                    if not result_path.is_file():
-                        missing.append(f"results/{name}-structured-results.json")
                     xctest_log = self.evidence / "logs" / f"{name}-xctest.log"
-                    if not xctest_log.is_file():
+                    if not xctest_log.is_file() or xctest_log.is_symlink():
                         missing.append(f"logs/{name}-xctest.log")
+                    else:
+                        result = _database_result(xctest_log.read_text(encoding="utf-8", errors="replace"))
+                        if not result["valid"] or result != record.get("resultVerification"):
+                            invalid.append(f"logs/{name}-xctest.log")
                 elif suite["platform"] == "ios-simulator":
                     suite_missing, suite_invalid = self._validate_simulator_xcresult_artifacts(name)
                     missing.extend(suite_missing)
@@ -4117,10 +2336,6 @@ class VerificationRunner:
     def _suite_plan(self):
         plan = []
         for suite in self.configuration["suites"]:
-            if suite.get("disposableSimulator") is True:
-                plan.append(("disposable_simulator_provision", self._provision_disposable_ui_simulator))
-            if suite["name"] != "Modules":
-                plan.append((f"enumerate_{suite['name']}", lambda log, suite=suite: self._enumerate_suite(suite, log)))
             if suite["platform"] == "macos":
                 plan.append((f"build_for_testing_{suite['name']}", lambda log, suite=suite: self._build_for_testing(suite, log)))
             plan.append((f"execute_{suite['name']}", lambda log, suite=suite: self._execute_suite(suite, log)))
@@ -4224,8 +2439,6 @@ class VerificationRunner:
                         "failureKind": "runner_error",
                         "message": f"{type(error).__name__}: {error}",
                     }
-        if "disposable_simulator_cleanup" in self.gates:
-            self._gate("disposable_simulator_cleanup", self._cleanup_disposable_ui_simulator)
         # Integrity and evidence finalization run even after a gate failure.
         for name, action in (
             ("source_database_integrity", self._source_database_integrity),

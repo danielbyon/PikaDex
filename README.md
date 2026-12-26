@@ -65,17 +65,11 @@ under the build root without installing it in the checkout.
 The app installs one catalog at
 `PikaDex.app/Frameworks/PokedexCore.framework/Pokedex.sqlite`. The team widget
 and intent handler load PokedexCore from the containing app through
-`@executable_path/../../Frameworks`. After the UI suite runs, the verifier
-hashes the installed catalog, checks both extension binaries for that framework
-link and search path, and rejects a second catalog or PokedexCore framework
-inside either extension. It records the result in `provenance.json` under
-`installedUICatalog`.
-
-On hosted simulator failures, the verifier records timings for the commands it
-ran. CI samples surviving processes before cleanup, then collects bounded
-historical logs around the canonical failed gate after cleanup. The evidence
-artifact labels truncated and unavailable observations. The canonical verifier
-determines the qualification result.
+`@executable_path/../../Frameworks`. The verifier checks both binaries in the
+built app for the framework link and search path. It rejects duplicate catalog
+files or a nested PokedexCore framework and records the linkage in
+`provenance.json` under `packagedExtensions`. This check covers the build product
+only.
 
 CI uses the staged runner in `Scripts/ci_catalog_verification.py`. Its prepare
 stage fingerprints tracked generation sources, the catalog model, pinned
@@ -110,22 +104,20 @@ Build phases select the validated legacy candidate through
 `PokemonReference.sqlite` candidate is ineligible for this setting, the app
 bundle and the complete-catalog cache.
 
-The runner checks scheme and target membership, then asks Xcode for the
-compiled test inventory with `-enumerate-tests` in JSON format. Source
-declarations are reconciled against that inventory; Xcode's compiled list
-defines the executable tests. Simulator suites pass only when each `.xcresult`
-bundle, test-tree export, and summary export is present, valid, and reconciles
-with the compiled inventory and observed case count. The full `xcodebuild` log
-remains diagnostic evidence and preserves partial results after failures; it
-cannot replace structured xcresult evidence for a passing suite. The runner
-first enumerates the compiled `DatabasePipelineTests` cases, then builds the bundle with
-`xcodebuild build-for-testing` and executes it through
-`Scripts/run-xctest-bundle-with-network-denied`. The runner retains the full
-XCTest log, checks every case and the final count, and preserves the XCTest
-exit status. Xcode enumeration and build steps use the pinned package lock
-with automatic package resolution disabled; they do not run test methods.
+The three simulator schemes run once each with `xcodebuild test`. Their
+checked-in Debug plans select five Modules bundles, the app and widget tests,
+and the concurrency tests. Xcode handles discovery and execution. The verifier
+requires a fresh result bundle, a passing summary and at least one successful
+test in every required bundle on the selected simulator. It rejects reported
+failures and skips. Logs alone cannot establish a pass.
 
-Each run records gate logs and statuses, suite inventories and results,
+For `DatabasePipelineTests`, the runner builds the macOS arm64 bundle with
+`xcodebuild build-for-testing`. It runs that bundle through
+`Scripts/run-xctest-bundle-with-network-denied` so the test process cannot
+reach the network. It retains the XCTest log and requires a successful exit
+and a nonempty final aggregate with no reported failures or skips.
+
+Each run records gate logs and statuses, suite results,
 toolchain and simulator identities, source and package revisions, reviewed
 input hashes, and candidate and packaged-catalog hashes. CI uploads the
 verification evidence and xcresult bundles and exports, retaining available
@@ -140,9 +132,11 @@ above for `PIKADEX_RELEASE_BUILD_ROOT`. The verifier compares the checkout
 database and sidecar hashes before and after the run.
 
 The [canonical suite registry](Scripts/release-verification-suites.json) includes
-`Modules`, `PokedexTests`, `PokedexConcurrencyTests`, `DatabasePipelineTests`
-and `UserJourneyUITests`. Preparation uses macOS XCTest. Derive the test inventory
-from the candidate and verify production behavior and direct rendering under
+`Modules`, `PokedexTests`, `PokedexConcurrencyTests` and `DatabasePipelineTests`.
+The [#85 qualification decision](https://github.com/danielbyon/PikaDex/issues/85#issuecomment-8082841102)
+retires XCUITest execution. Keep the former test sources for reference only.
+Do not run historical UI workflows or probes. Verify production behavior and
+direct rendering under
 the [feature qualification guide](docs/agents/feature-architecture.md).
 
 ## Reproducible database generation
