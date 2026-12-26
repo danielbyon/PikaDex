@@ -1,15 +1,11 @@
-name: PikaDex CI
+name: Team URL diagnostic only
 
 on:
-  pull_request:
-  push:
-    branches:
-      - main
   workflow_dispatch:
     inputs:
       force_database_regeneration:
-        description: Regenerate the catalog without restoring or saving the cache
-        required: false
+        description: Required uncached catalog generation for this diagnostic
+        required: true
         default: false
         type: boolean
 
@@ -17,17 +13,53 @@ permissions:
   contents: read
 
 jobs:
-  macos:
+  team-url-diagnostic:
+    name: Team URL diagnostic only (incomplete canonical scope)
     runs-on: xcode-27
     timeout-minutes: 150
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      PIKADEX_CACHE_FORCED: ${{ github.event_name == 'workflow_dispatch' && inputs.force_database_regeneration }}
+      DIAGNOSTIC_COMMIT: eb64cf546ee8f0b1a3c1d5c7cef03d04ffdb721c
+      DIAGNOSTIC_TREE: a3dbe21635870fc6d10950c21d7f3823c3cce605
+      PIKADEX_CACHE_FORCED: 'true'
+      PIKADEX_CACHE_RESTORE_OUTCOME: skipped
+      PIKADEX_CACHE_RESTORE_HIT: ''
+      PIKADEX_CACHE_PRIMARY_KEY: ''
+      PIKADEX_CACHE_MATCHED_KEY: ''
+      PIKADEX_CACHE_SAVE_OUTCOME: skipped
+      PIKADEX_CACHE_SAVE_ATTEMPTED: 'false'
+
     steps:
-      - name: Check out source
+      - name: Verify manual carrier identity
+        shell: bash
+        env:
+          FORCE_REQUESTED: ${{ inputs.force_database_regeneration }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = danielbyon/PikaDex
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/codex/issue-85-team-url-hosted-diagnostic
+          test "$GITHUB_WORKFLOW_REF" = "$GITHUB_REPOSITORY/.github/workflows/ci.yml@$GITHUB_REF"
+          test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
+          test "$FORCE_REQUESTED" = true
+          printf 'Diagnostic carrier %s at %s, run %s attempt %s\n' "$GITHUB_WORKFLOW_REF" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+
+      - name: Check out immutable diagnostic source
         uses: actions/checkout@v4
         with:
+          ref: ${{ env.DIAGNOSTIC_COMMIT }}
           fetch-depth: 1
+          persist-credentials: false
+
+      - name: Verify source before executing repository code
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$DIAGNOSTIC_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$DIAGNOSTIC_TREE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          printf 'Diagnostic checkout %s tree %s\n' "$DIAGNOSTIC_COMMIT" "$DIAGNOSTIC_TREE"
 
       - name: Establish release verifier ownership marker
         id: verifier_root
@@ -38,6 +70,7 @@ jobs:
           set -euo pipefail
           expected_root="${RUNNER_TEMP%/}/PikaDex-A2"
           root="$PIKADEX_RELEASE_BUILD_ROOT"
+          test ! -e "$root"
           marker="$root/.pokedex-release-verification"
           marker_text='PikaDex A2 verification runner owns this directory.'
           if [ "$root" != "$expected_root" ] || [[ "$root" != /* ]]; then
@@ -105,60 +138,24 @@ jobs:
           PIKADEX_PYTHON_TEST_STEP_OUTCOME: ${{ steps.python_tests.outcome }}
         run: python3 Scripts/ci_catalog_verification.py prepare
 
-      - name: Restore catalog cache
-        id: catalog_cache_restore
-        if: >-
-          steps.cache_fingerprint.outcome == 'success' &&
-          steps.cache_fingerprint.outputs.cache_usable == 'true' &&
-          env.PIKADEX_CACHE_FORCED != 'true'
-        uses: actions/cache/restore@v6
-        continue-on-error: true
-        timeout-minutes: 10
-        env:
-          SEGMENT_DOWNLOAD_TIMEOUT_MINS: "5"
-        with:
-          path: build/ci-catalog-cache/payload
-          key: ${{ steps.cache_fingerprint.outputs.key }}
-
-      - name: Verify or generate catalog
+      - name: Generate and validate uncached catalog
         id: catalog_stage
-        if: always() && steps.cache_fingerprint.outcome == 'success'
         env:
           PIKADEX_RELEASE_BUILD_ROOT: ${{ runner.temp }}/PikaDex-A2
           PIKADEX_SIMULATOR_DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.0
-          PIKADEX_CACHE_RESTORE_OUTCOME: ${{ steps.catalog_cache_restore.outcome }}
-          PIKADEX_CACHE_RESTORE_HIT: ${{ steps.catalog_cache_restore.outputs.cache-hit }}
-          PIKADEX_CACHE_PRIMARY_KEY: ${{ steps.catalog_cache_restore.outputs.cache-primary-key }}
-          PIKADEX_CACHE_MATCHED_KEY: ${{ steps.catalog_cache_restore.outputs.cache-matched-key }}
         run: python3 Scripts/ci_catalog_verification.py catalog
 
-      - name: Save verified catalog cache
-        id: catalog_cache_save
-        if: >-
-          always() &&
-          steps.cache_fingerprint.outcome == 'success' &&
-          steps.cache_fingerprint.outputs.cache_usable == 'true' &&
-          steps.catalog_stage.outcome == 'success' &&
-          steps.catalog_stage.outputs.cache_save_eligible == 'true' &&
-          env.PIKADEX_CACHE_FORCED != 'true'
-        uses: actions/cache/save@v6
-        continue-on-error: true
-        timeout-minutes: 10
-        with:
-          path: build/ci-catalog-cache/payload
-          key: ${{ steps.cache_fingerprint.outputs.key }}
-
-      - name: Upload catalog-stage qualification evidence
+      - name: Upload diagnostic prerequisite evidence
         if: >-
           always() &&
           steps.cache_fingerprint.outcome == 'success' &&
           steps.catalog_stage.outcome == 'success'
         uses: actions/upload-artifact@v7
-        continue-on-error: true
         timeout-minutes: 5
         with:
-          name: pikadex-catalog-stage-${{ github.run_id }}-${{ github.run_attempt }}
+          name: team-url-diagnostic-catalog-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
+            ${{ runner.temp }}/PikaDex-A2/evidence/stage-handoff.json
             ${{ runner.temp }}/PikaDex-A2/evidence/manifest.json
             ${{ runner.temp }}/PikaDex-A2/evidence/provenance.json
             ${{ runner.temp }}/PikaDex-A2/evidence/cache-fingerprint.json
@@ -169,39 +166,77 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Build app and run canonical suites
+      - name: Validate handoff, inspect app and run only the Concurrency plan
         id: app_stage
-        if: always()
         env:
           PIKADEX_RELEASE_BUILD_ROOT: ${{ runner.temp }}/PikaDex-A2
           PIKADEX_SIMULATOR_DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.0
         shell: bash
-        run: python3 Scripts/ci_catalog_verification.py app
+        run: |
+          set -euo pipefail
+          python3 -u - <<'PY'
+          from Scripts.ci_catalog_verification import CICatalogVerificationRunner
 
-      - name: Finalize verification evidence
+          runner = CICatalogVerificationRunner()
+          try:
+              runner._load_stage_state()
+              if runner.first_failure:
+                  raise SystemExit(runner.first_failure["exitCode"])
+              decision = runner.cache_decision
+              if (decision["forcedUncached"] is not True or decision["saveEligible"]
+                      or decision["generation"]["status"] != "passed"):
+                  raise RuntimeError("Expected fresh uncached catalog generation")
+              suite, = (s for s in runner.configuration["suites"] if s["name"] == "PokedexConcurrencyTests")
+              for name, action in (
+                  ("stage_handoff_validation", runner._validate_stage_handoff),
+                  ("pokedex_build", runner._app_build),
+                  ("execute_PokedexConcurrencyTests", lambda log: runner._execute_suite(suite, log)),
+              ):
+                  passed = runner._gate(name, action)
+                  runner._save_stage_state()
+                  if not passed:
+                      break
+          except Exception as error:
+              runner._record_stage_error("app", error)
+          raise SystemExit(runner.first_failure["exitCode"] if runner.first_failure else 0)
+          PY
+
+      - name: Finalize diagnostic evidence
         id: finalize_verification
-        if: always()
+        if: always() && steps.source.outcome == 'success' && steps.verifier_root.outcome == 'success'
         env:
           PIKADEX_RELEASE_BUILD_ROOT: ${{ runner.temp }}/PikaDex-A2
-          PIKADEX_CACHE_RESTORE_OUTCOME: ${{ steps.catalog_cache_restore.outcome }}
-          PIKADEX_CACHE_RESTORE_HIT: ${{ steps.catalog_cache_restore.outputs.cache-hit }}
-          PIKADEX_CACHE_PRIMARY_KEY: ${{ steps.catalog_cache_restore.outputs.cache-primary-key }}
-          PIKADEX_CACHE_MATCHED_KEY: ${{ steps.catalog_cache_restore.outputs.cache-matched-key }}
-          PIKADEX_CACHE_SAVE_OUTCOME: ${{ steps.catalog_cache_save.outcome }}
-          PIKADEX_CACHE_SAVE_ATTEMPTED: ${{ steps.catalog_cache_save.outcome != 'skipped' }}
           PIKADEX_VERIFICATION_ROOT_STEP_OUTCOME: ${{ steps.verifier_root.outcome }}
           PIKADEX_XCODE_STEP_OUTCOME: ${{ steps.verify_xcode.outcome }}
           PIKADEX_PYTHON_TEST_STEP_OUTCOME: ${{ steps.python_tests.outcome }}
           PIKADEX_PREPARE_STEP_OUTCOME: ${{ steps.cache_fingerprint.outcome }}
           PIKADEX_CATALOG_STEP_OUTCOME: ${{ steps.catalog_stage.outcome }}
           PIKADEX_APP_STEP_OUTCOME: ${{ steps.app_stage.outcome }}
-        run: python3 Scripts/ci_catalog_verification.py finalize
+        shell: bash
+        run: |
+          set -euo pipefail
+          status=0
+          python3 Scripts/ci_catalog_verification.py finalize || status=$?
+          scope="Diagnostic only. Modules, app/widget tests and database tests were excluded."
+          echo "$scope" >> "$GITHUB_STEP_SUMMARY"
+          if [ -d "$PIKADEX_RELEASE_BUILD_ROOT/evidence" ] && [ ! -L "$PIKADEX_RELEASE_BUILD_ROOT/evidence" ]; then
+            set -o noclobber
+            {
+              echo "$scope"
+              printf 'Carrier %s %s\n' "$GITHUB_WORKFLOW_REF" "$GITHUB_WORKFLOW_SHA"
+              printf 'Diagnostic checkout %s tree %s\n' "$DIAGNOSTIC_COMMIT" "$DIAGNOSTIC_TREE"
+              printf 'Finalizer exit %s\n' "$status"
+            } > "$PIKADEX_RELEASE_BUILD_ROOT/evidence/diagnostic-scope.txt"
+          fi
+          if [ "$status" != 0 ]; then exit "$status"; fi
+          test "$(git rev-parse HEAD)" = "$DIAGNOSTIC_COMMIT"
+          test -z "$(git status --porcelain --untracked-files=all)"
 
-      - name: Upload verification evidence
-        if: always()
+      - name: Upload diagnostic evidence (incomplete canonical scope)
+        if: always() && steps.source.outcome == 'success' && steps.verifier_root.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
-          name: pikadex-a2-verification
+          name: team-url-diagnostic-only-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/PikaDex-A2/evidence/
           if-no-files-found: error
           retention-days: 14
