@@ -485,6 +485,23 @@ class ModulesNativeExecutionTests(unittest.TestCase):
             self.assertEqual(runner.first_failure["exitCode"], 65)
             self.assertEqual(runner.manifest.get("secondaryFailures", []), [])
 
+    def test_explicit_native_skip_refines_unclassified_nonzero_command_without_secondary(self):
+        tests, summary, _targets = ModulesNativeResultEvidenceTests().documents()
+        summary["skippedTests"] = 1
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory) / "evidence"
+            runner, log = self.make_runner(evidence, tests, summary, exit_code=65, log_text="")
+            runner.gates = {"execute_Modules": {"status": "running"}}
+            runner.gate_names = ["execute_Modules"]
+
+            self.assertFalse(runner._gate("execute_Modules", lambda path: runner._execute_suite(
+                {"name": "Modules", "scheme": "Modules", "platform": "ios-simulator",
+                 "testPlan": "ModulesNative"}, path
+            )))
+            self.assertEqual(runner.first_failure["failureKind"], "unexpected_skip")
+            self.assertEqual(runner.first_failure["exitCode"], 65)
+            self.assertEqual(runner.manifest.get("secondaryFailures", []), [])
+
     def test_unclassified_nonzero_with_malformed_result_keeps_evidence_error_secondary(self):
         tests, summary, _targets = ModulesNativeResultEvidenceTests().documents()
         with tempfile.TemporaryDirectory() as directory:
