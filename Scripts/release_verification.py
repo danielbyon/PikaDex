@@ -1035,6 +1035,7 @@ class VerificationRunner:
                 and self.first_failure.get("exitCode") == error.exit_code
                 and suite_record.get("commandState") == "terminal"
                 and suite_record.get("commandExitCode") == error.exit_code
+                and error.failure_kind != "evidence_invalid"
             )
             if (same_command_failure and self.first_failure.get("failureKind") == "command_failure"
                     and error.failure_kind in {"test_failure", "unexpected_skip"}):

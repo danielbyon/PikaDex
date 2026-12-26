@@ -485,6 +485,28 @@ class ModulesNativeExecutionTests(unittest.TestCase):
             self.assertEqual(runner.first_failure["exitCode"], 65)
             self.assertEqual(runner.manifest.get("secondaryFailures", []), [])
 
+    def test_unclassified_nonzero_with_malformed_result_keeps_evidence_error_secondary(self):
+        tests, summary, _targets = ModulesNativeResultEvidenceTests().documents()
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory) / "evidence"
+            runner, log = self.make_runner(evidence, None, summary, exit_code=65)
+            runner.gates = {"execute_Modules": {"status": "running"}}
+            runner.gate_names = ["execute_Modules"]
+            malformed_tests = dict(tests)
+            malformed_summary = dict(summary)
+            malformed_summary["devicesAndConfigurations"] = [dict(summary["devicesAndConfigurations"][0])]
+            malformed_summary["devicesAndConfigurations"][0]["skippedTests"] = "0"
+            runner._export_xcresult = Mock(side_effect=lambda _bundle, kind, name, _log:
+                malformed_tests if kind == "tests" else malformed_summary)
+            self.assertFalse(runner._gate("execute_Modules", lambda path: runner._execute_suite(
+                {"name": "Modules", "scheme": "Modules", "platform": "ios-simulator",
+                 "testPlan": "ModulesNative"}, path
+            )))
+            self.assertEqual(runner.first_failure["failureKind"], "command_failure")
+            self.assertEqual(runner.first_failure["exitCode"], 65)
+            self.assertEqual(len(runner.manifest["secondaryFailures"]), 1)
+            self.assertIn("invalid", runner.manifest["secondaryFailures"][0]["message"].lower())
+
     def test_terminal_receipt_is_written_before_native_export(self):
         tests, summary, _targets = ModulesNativeResultEvidenceTests().documents()
         with tempfile.TemporaryDirectory() as directory:
