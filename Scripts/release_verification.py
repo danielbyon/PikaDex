@@ -70,10 +70,12 @@ class VerificationError(RuntimeError):
 
 
 class GateFailure(RuntimeError):
-    def __init__(self, message: str, exit_code: int = 1, failure_kind: str | None = None):
+    def __init__(self, message: str, exit_code: int = 1, failure_kind: str | None = None,
+                 *, native_suite: str | None = None):
         super().__init__(message)
         self.exit_code = max(1, min(int(exit_code), 255))
         self.failure_kind = failure_kind
+        self.native_suite = native_suite
 
 
 def utc_now() -> str:
@@ -428,7 +430,7 @@ def _require_native_success(name: str, code: int, log: str, result: dict) -> Non
     if failure:
         raise GateFailure(
             f"{name} native execution failed ({failure}): {result.get('issues', [])}",
-            code or 1, failure,
+            code or 1, failure, native_suite=name if code != 0 else None,
         )
 
 
@@ -1024,12 +1026,21 @@ class VerificationRunner:
             print(f"Gate passed: {name}", flush=True)
             return True
         except GateFailure as error:
-            if (self.first_failure is not None and self.first_failure.get("gate") == name
-                    and self.first_failure.get("failureKind") == "command_failure"
+            suite_record = self.suite_records.get(error.native_suite, {}) if error.native_suite else {}
+            same_command_failure = (
+                name == f"execute_{error.native_suite}"
+                and error.native_suite is not None
+                and self.first_failure is not None
+                and self.first_failure.get("gate") == name
+                and self.first_failure.get("exitCode") == error.exit_code
+                and suite_record.get("commandState") == "terminal"
+                and suite_record.get("commandExitCode") == error.exit_code
+            )
+            if (same_command_failure and self.first_failure.get("failureKind") == "command_failure"
                     and error.failure_kind in {"test_failure", "unexpected_skip"}):
                 self.first_failure["failureKind"] = error.failure_kind
                 self.first_failure["message"] = str(error)
-            elif self.first_failure is not None:
+            elif self.first_failure is not None and not same_command_failure:
                 self._record_secondary_failure(name, error)
             failure_kind = error.failure_kind or classify_failure(
                 log_path.read_text(encoding="utf-8", errors="replace")

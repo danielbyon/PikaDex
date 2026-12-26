@@ -450,6 +450,41 @@ class ModulesNativeExecutionTests(unittest.TestCase):
             self.assertEqual(runner.suite_records["Modules"]["commandState"], "terminal")
             self.assertTrue(runner.manifest["secondaryFailures"])
 
+    def test_nonzero_command_failure_with_successful_exports_is_not_duplicated(self):
+        tests, summary, _targets = ModulesNativeResultEvidenceTests().documents()
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory) / "evidence"
+            runner, log = self.make_runner(evidence, tests, summary, exit_code=65)
+            runner.gates = {"execute_Modules": {"status": "running"}}
+            runner.gate_names = ["execute_Modules"]
+
+            self.assertFalse(runner._gate("execute_Modules", lambda path: runner._execute_suite(
+                {"name": "Modules", "scheme": "Modules", "platform": "ios-simulator",
+                 "testPlan": "ModulesNative"}, path
+            )))
+            self.assertEqual(runner.first_failure["gate"], "execute_Modules")
+            self.assertEqual(runner.first_failure["exitCode"], 65)
+            self.assertEqual(runner.manifest.get("secondaryFailures", []), [])
+
+    def test_recognized_native_failure_refines_nonzero_command_without_secondary(self):
+        tests, summary, _targets = ModulesNativeResultEvidenceTests().documents()
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory) / "evidence"
+            runner, log = self.make_runner(
+                evidence, tests, summary, exit_code=65,
+                log_text="Test Case 'StoreTests.testFailure' failed (1 failure)\n",
+            )
+            runner.gates = {"execute_Modules": {"status": "running"}}
+            runner.gate_names = ["execute_Modules"]
+
+            self.assertFalse(runner._gate("execute_Modules", lambda path: runner._execute_suite(
+                {"name": "Modules", "scheme": "Modules", "platform": "ios-simulator",
+                 "testPlan": "ModulesNative"}, path
+            )))
+            self.assertEqual(runner.first_failure["failureKind"], "test_failure")
+            self.assertEqual(runner.first_failure["exitCode"], 65)
+            self.assertEqual(runner.manifest.get("secondaryFailures", []), [])
+
     def test_terminal_receipt_is_written_before_native_export(self):
         tests, summary, _targets = ModulesNativeResultEvidenceTests().documents()
         with tempfile.TemporaryDirectory() as directory:
