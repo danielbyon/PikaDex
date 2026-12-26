@@ -331,6 +331,7 @@ class ModulesNativeExecutionTests(unittest.TestCase):
         runner.evidence = evidence
         runner.provenance = {}
         runner.manifest = {}
+        runner.first_failure = None
         runner.work = evidence / "work"
         runner.derived_data = evidence / "work/DerivedData"
         runner.candidate = evidence / "work/candidate/Pokedex.sqlite"
@@ -361,7 +362,13 @@ class ModulesNativeExecutionTests(unittest.TestCase):
 
         documents = {"tests": tests_document, "summary": summary_document}
         runner._run_process = run_process
-        runner._export_xcresult = lambda _bundle, kind, _name, _log: documents[kind]
+        def export_xcresult(_bundle, kind, name, _log):
+            destination = evidence / "results" / f"{name}-{kind}.json"
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(json.dumps(documents[kind]), encoding="utf-8")
+            return documents[kind]
+
+        runner._export_xcresult = export_xcresult
         log = evidence / "logs/execute_Modules.log"
         log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text(log_text, encoding="utf-8")
@@ -417,6 +424,75 @@ class ModulesNativeExecutionTests(unittest.TestCase):
             self.assertTrue(result["valid"])
             self.assertNotIn("fallbackNotes", result)
             self.assertNotIn("verification", result)
+
+    def test_nonzero_command_failure_precedes_export_failure(self):
+        tests, summary, _targets = ModulesNativeResultEvidenceTests().documents()
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory) / "evidence"
+            runner, log = self.make_runner(
+                evidence, tests, summary, exit_code=65,
+                log_text="Test Case 'StoreTests.testFailure' failed\n",
+            )
+            runner.gates = {"execute_Modules": {"status": "running"}}
+            runner.gate_names = ["execute_Modules"]
+            runner._export_xcresult = Mock(side_effect=OSError("export disk error"))
+
+            self.assertFalse(runner._gate("execute_Modules", lambda path: runner._execute_suite(
+                {"name": "Modules", "scheme": "Modules", "platform": "ios-simulator",
+                 "testPlan": "ModulesNative"}, path
+            )))
+
+            self.assertEqual(runner.first_failure["failureKind"], "test_failure")
+            self.assertEqual(runner.first_failure["exitCode"], 65)
+            self.assertEqual(runner.suite_records["Modules"]["commandState"], "terminal")
+            self.assertTrue(runner.manifest["secondaryFailures"])
+
+    def test_terminal_receipt_is_written_before_native_export(self):
+        tests, summary, _targets = ModulesNativeResultEvidenceTests().documents()
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory) / "evidence"
+            runner, log = self.make_runner(evidence, tests, summary)
+            receipt_states = []
+
+            def write_receipt():
+                receipt_states.append(runner.suite_records["Modules"].get("commandState"))
+
+            runner._write_manifest = write_receipt
+            original_export = runner._export_xcresult
+
+            def verify_receipt_before_export(bundle, kind, name, export_log):
+                self.assertEqual(runner.suite_records[name]["commandState"], "terminal")
+                self.assertEqual(runner.suite_records[name]["commandExitCode"], 0)
+                return original_export(bundle, kind, name, export_log)
+
+            runner._export_xcresult = verify_receipt_before_export
+            runner._execute_suite(
+                {"name": "Modules", "scheme": "Modules", "platform": "ios-simulator",
+                 "testPlan": "ModulesNative"}, log
+            )
+            self.assertEqual(receipt_states, ["running", "terminal", "terminal"])
+
+    def test_receipt_write_failure_keeps_observed_terminal_status_in_memory(self):
+        tests, summary, _targets = ModulesNativeResultEvidenceTests().documents()
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory) / "evidence"
+            runner, log = self.make_runner(evidence, tests, summary)
+            writes = 0
+
+            def fail_terminal_write():
+                nonlocal writes
+                writes += 1
+                if writes == 2:
+                    raise OSError("receipt storage failure")
+
+            runner._write_manifest = fail_terminal_write
+            with self.assertRaisesRegex(OSError, "receipt storage failure"):
+                runner._execute_suite(
+                    {"name": "Modules", "scheme": "Modules", "platform": "ios-simulator",
+                     "testPlan": "ModulesNative"}, log
+                )
+            self.assertEqual(runner.suite_records["Modules"]["commandState"], "terminal")
+            self.assertEqual(runner.suite_records["Modules"]["commandExitCode"], 0)
 
     def test_passing_console_log_cannot_replace_missing_native_result(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1424,6 +1500,10 @@ class ArtifactScopeTests(unittest.TestCase):
                 cls.module_suite_record(), cls.module_simulator_info()
             ),
         )
+        native["semanticEvidenceSha256"] = {
+            kind: verification.sha256_file(results / f"Modules-{kind}.json")
+            for kind in ("tests", "summary")
+        }
         return native
 
     def test_pipeline_report_collection_excludes_normalized_sources_and_database(self):
@@ -1478,6 +1558,8 @@ class ArtifactScopeTests(unittest.TestCase):
                     path.write_text("", encoding="utf-8")
                     path.with_suffix(".exit").write_text("0\n", encoding="utf-8")
                 runner.suite_records["Modules"]["resultVerification"] = self.write_module_result_artifacts(evidence)
+                runner.suite_records["Modules"]["semanticEvidenceSha256"] = runner.suite_records["Modules"]["resultVerification"].pop("semanticEvidenceSha256")
+                runner.suite_records["Modules"].update(executionStarted=True, commandState="terminal", commandExitCode=0)
                 target = evidence / missing_artifact
                 if target.is_dir():
                     (target / "Info.plist").unlink()
@@ -1515,6 +1597,8 @@ class ArtifactScopeTests(unittest.TestCase):
                 path.write_text("", encoding="utf-8")
                 path.with_suffix(".exit").write_text("0\n", encoding="utf-8")
             runner.suite_records["Modules"]["resultVerification"] = self.write_module_result_artifacts(evidence)
+            runner.suite_records["Modules"]["semanticEvidenceSha256"] = runner.suite_records["Modules"]["resultVerification"].pop("semanticEvidenceSha256")
+            runner.suite_records["Modules"].update(executionStarted=True, commandState="terminal", commandExitCode=0)
 
             runner._evidence_completeness(evidence / "completeness.log")
 
@@ -1522,10 +1606,45 @@ class ArtifactScopeTests(unittest.TestCase):
             self.assertTrue(report["passed"], report)
             tests_path = evidence / "results/Modules-tests.json"
             tests = json.loads(tests_path.read_text())
-            tests["devices"][0]["deviceId"] = "different-simulator"
-            tests_path.write_text(json.dumps(tests), encoding="utf-8")
+            tests_path.write_text(json.dumps(tests, indent=2), encoding="utf-8")
             _missing, invalid = runner._validate_simulator_xcresult_artifacts("Modules")
-            self.assertTrue(any("invalid or changed" in item for item in invalid), invalid)
+            self.assertTrue(any("changed semantic export" in item for item in invalid), invalid)
+
+    def test_database_finalization_checks_transcript_bytes_without_reparsing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory)
+            name = "DatabasePipelineTests"
+            runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
+            runner.evidence = evidence
+            runner.configuration = {"suites": [{"name": name, "platform": "macos"}]}
+            runner.gate_names = [f"execute_{name}"]
+            runner.gates = {f"execute_{name}": {"status": "passed"}}
+            transcript = evidence / "logs" / f"{name}-xctest.log"
+            transcript.parent.mkdir(parents=True)
+            transcript.write_text("terminal XCTest aggregate\n", encoding="utf-8")
+            runner.suite_records = {name: {
+                "executionStarted": True,
+                "commandState": "terminal",
+                "commandExitCode": 0,
+                "semanticEvidenceSha256": verification.sha256_file(transcript),
+                "resultVerification": {"valid": True},
+            }}
+            for artifact in ("manifest.json", "provenance.json", "toolchain.json"):
+                (evidence / artifact).write_text("{}", encoding="utf-8")
+            gate_log = evidence / "logs" / f"execute_{name}.log"
+            gate_log.write_text("", encoding="utf-8")
+            gate_log.with_suffix(".exit").write_text("0\n", encoding="utf-8")
+
+            with patch.object(verification, "_database_result", side_effect=AssertionError("reparsed")):
+                runner._evidence_completeness(evidence / "finalizer.log")
+            self.assertTrue(json.loads((evidence / "evidence-completeness.json").read_text())["passed"])
+
+            transcript.write_text("semantically same transcript with different bytes\n", encoding="utf-8")
+            with patch.object(verification, "_database_result", side_effect=AssertionError("reparsed")):
+                with self.assertRaises(verification.GateFailure):
+                    runner._evidence_completeness(evidence / "finalizer.log")
+            report = json.loads((evidence / "evidence-completeness.json").read_text())
+            self.assertTrue(any("changed semantic transcript" in item for item in report["invalidRequiredEvidence"]))
 
     def test_started_suite_records_missing_results_without_overwriting_first_failure(self):
         with tempfile.TemporaryDirectory() as directory:

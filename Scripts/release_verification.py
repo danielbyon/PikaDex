@@ -749,11 +749,24 @@ class VerificationRunner:
                     else "in_progress"
                 ),
                 "firstFailure": self.first_failure,
+                "secondaryFailures": self.manifest.get("secondaryFailures", []),
                 "gates": self.gates,
                 "suites": self.suite_records,
             }
         )
         atomic_json(self.evidence / "manifest.json", self.manifest)
+
+    def _record_secondary_failure(self, gate: str, error: Exception) -> None:
+        """Retain downstream errors without replacing the first failure."""
+        if self.first_failure is None:
+            return
+        if not isinstance(getattr(self, "manifest", None), dict):
+            self.manifest = {}
+        self.manifest.setdefault("secondaryFailures", []).append({
+            "gate": gate,
+            "type": type(error).__name__,
+            "message": str(error),
+        })
 
     def _reserve_failure_space(self) -> None:
         """Keep a small writable margin for recording a disk-exhaustion failure."""
@@ -1011,6 +1024,7 @@ class VerificationRunner:
             print(f"Gate passed: {name}", flush=True)
             return True
         except GateFailure as error:
+            self._record_secondary_failure(name, error)
             failure_kind = error.failure_kind or classify_failure(
                 log_path.read_text(encoding="utf-8", errors="replace")
             )
@@ -1035,6 +1049,7 @@ class VerificationRunner:
             print(f"Gate failed: {name} ({record['failureKind']}, exit {error.exit_code})", flush=True)
             return False
         except VerificationError as error:
+            self._record_secondary_failure(name, error)
             with log_path.open("a", encoding="utf-8") as output:
                 output.write(f"\nVERIFICATION ERROR: {error}\n")
             record["status"] = "failed"
@@ -1052,6 +1067,7 @@ class VerificationRunner:
             print(f"Gate failed: {name} (incomplete, exit 2)", flush=True)
             return False
         except Exception as error:  # evidence must survive unexpected runner errors
+            self._record_secondary_failure(name, error)
             disk_full = isinstance(error, OSError) and error.errno == errno.ENOSPC
             if disk_full:
                 self._release_failure_reserve()
@@ -2071,17 +2087,24 @@ class VerificationRunner:
                 self._check_modules_inputs()
                 test_environment = dict(os.environ, TEST_RUNNER_TZ="UTC")
             record["executionStarted"] = True
+            record["commandState"] = "running"
             self._write_manifest()
             code = self._run_process(args, log, env=test_environment)
+            self._record_command_result(name, record, code)
             log_text = log.read_text(encoding="utf-8", errors="replace")
+            self._refine_command_failure(name, code, log_text)
             tests_json = self._export_xcresult(result_bundle, "tests", name, log)
             summary_json = self._export_xcresult(result_bundle, "summary", name, log)
             result = _native_result_evidence(
                 tests_json, summary_json, record["targets"],
                 _native_expected_context(record, self.simulator_info),
             )
-            record["commandExitCode"] = code
             record["resultVerification"] = result
+            record["semanticEvidenceSha256"] = {
+                kind: sha256_file(path) if path.is_file() and not path.is_symlink() else None
+                for kind in ("tests", "summary")
+                for path in (self.evidence / "results" / f"{name}-{kind}.json",)
+            }
             self._write_manifest()
             _require_native_success(name, code, log_text, result)
             if name == "Modules":
@@ -2099,15 +2122,42 @@ class VerificationRunner:
             profile_directory.mkdir(parents=True, exist_ok=True)
             environment["LLVM_PROFILE_FILE"] = str(profile_directory / f"{name}-%p.profraw")
             record["executionStarted"] = True
+            record["commandState"] = "running"
             record["networkIsolation"] = str(NETWORK_DENIED_XCTEST_RUNNER.relative_to(REPOSITORY_ROOT))
             self._write_manifest()
             code = self._run_process([str(NETWORK_DENIED_XCTEST_RUNNER), str(bundle)], test_log, environment)
+            self._record_command_result(name, record, code)
             text = test_log.read_text(encoding="utf-8", errors="replace")
+            self._refine_command_failure(name, code, text)
             result = _database_result(text)
-            record["commandExitCode"] = code
             record["resultVerification"] = result
+            record["semanticEvidenceSha256"] = sha256_file(test_log)
             self._write_manifest()
             _require_native_success(name, code, text, result)
+
+    def _record_command_result(self, name: str, record: dict, code: int) -> None:
+        """Persist process completion before downstream evidence handling."""
+        record["commandExitCode"] = code
+        record["commandState"] = "terminal"
+        if code != 0:
+            record["commandFailure"] = {"exitCode": code, "failureKind": "command_failure"}
+            if self.first_failure is None:
+                self.first_failure = {
+                    "gate": f"execute_{name}",
+                    "exitCode": code,
+                    "failureKind": "command_failure",
+                    "message": f"{name} command exited with status {code}",
+                }
+        self._write_manifest()
+
+    def _refine_command_failure(self, name: str, code: int, log_text: str) -> None:
+        """Classify a nonzero command while keeping it ahead of downstream errors."""
+        if code == 0 or self.first_failure is None or self.first_failure.get("gate") != f"execute_{name}":
+            return
+        failure_kind = classify_failure(log_text)
+        if failure_kind != "gate_failure":
+            self.first_failure["failureKind"] = failure_kind
+            self.first_failure["message"] = f"{name} command failed ({failure_kind})"
 
     @staticmethod
     def _packaged_extension_catalogs(bundle: Path) -> list[dict]:
@@ -2199,21 +2249,15 @@ class VerificationRunner:
         invalid = []
         if bundle_path.is_symlink() or not bundle_path.is_dir() or not any(bundle_path.iterdir()):
             missing.append(f"results/{name}.xcresult")
-        paths = [self.evidence / "results" / f"{name}-{kind}.json" for kind in ("tests", "summary")]
-        for path in paths:
+        record = self.suite_records[name]
+        for kind in ("tests", "summary"):
+            path = self.evidence / "results" / f"{name}-{kind}.json"
+            digests = record.get("semanticEvidenceSha256")
+            expected = digests.get(kind) if isinstance(digests, dict) else None
             if not path.is_file() or path.is_symlink():
                 missing.append(path.relative_to(self.evidence).as_posix())
-        if not missing:
-            try:
-                record = self.suite_records[name]
-                result = _native_result_evidence(
-                    *(json.loads(path.read_text(encoding="utf-8")) for path in paths),
-                    record["targets"], _native_expected_context(record, self.simulator_info),
-                )
-                if not result["valid"] or result != record.get("resultVerification"):
-                    invalid.append(f"results/{name}: invalid or changed native evidence")
-            except (OSError, ValueError, KeyError) as error:
-                invalid.append(f"results/{name}: {error}")
+            elif not isinstance(expected, str) or sha256_file(path) != expected:
+                invalid.append(f"{path.relative_to(self.evidence)}: changed semantic export")
         return missing, invalid
 
     def _evidence_completeness(self, log: Path) -> None:
@@ -2278,18 +2322,20 @@ class VerificationRunner:
             name = suite["name"]
             record = self.suite_records.get(name, {})
             if self.gates.get(f"execute_{name}", {}).get("status") == "passed" and (
-                not record.get("executionStarted") or record.get("commandExitCode") != 0
+                not record.get("executionStarted") or record.get("commandState") != "terminal"
+                or record.get("commandExitCode") != 0
             ):
                 invalid.append(f"{name}: missing successful native command receipt")
+            if record.get("executionStarted") and record.get("commandState") != "terminal":
+                invalid.append(f"{name}: command interrupted before terminal receipt")
             if record.get("executionStarted"):
                 if suite["platform"] == "macos":
                     xctest_log = self.evidence / "logs" / f"{name}-xctest.log"
                     if not xctest_log.is_file() or xctest_log.is_symlink():
                         missing.append(f"logs/{name}-xctest.log")
-                    else:
-                        result = _database_result(xctest_log.read_text(encoding="utf-8", errors="replace"))
-                        if not result["valid"] or result != record.get("resultVerification"):
-                            invalid.append(f"logs/{name}-xctest.log")
+                    elif (not isinstance(record.get("semanticEvidenceSha256"), str)
+                          or sha256_file(xctest_log) != record["semanticEvidenceSha256"]):
+                        invalid.append(f"logs/{name}-xctest.log: changed semantic transcript")
                 elif suite["platform"] == "ios-simulator":
                     suite_missing, suite_invalid = self._validate_simulator_xcresult_artifacts(name)
                     missing.extend(suite_missing)
