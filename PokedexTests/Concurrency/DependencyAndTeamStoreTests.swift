@@ -173,17 +173,33 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             let recorder = AdaptiveContinuityRecorder()
             let seedMounted = recorder.expectRouteIdentity(generation: 0, identity: .tab(.natures))
             var rootActions: ContentViewRootActions?
+            let started = ProcessInfo.processInfo.systemUptime
+            let trace: @MainActor (String) -> Void = { event in
+                let elapsed = ProcessInfo.processInfo.systemUptime - started
+                let line = "TeamURL input=\(testCase.input) elapsed=\(elapsed) generation=\(recorder.generation) \(event)\n"
+                FileHandle.standardError.write(Data(line.utf8))
+            }
             let probe = ContentViewContinuityProbe(
                 transitionGeneration: { recorder.generation },
+                onRootSnapshot: { snapshot in
+                    trace("root.snapshot owner=\(snapshot.navigationStoreID) count=\(snapshot.navigationPathCount)")
+                },
                 onRootActionsReady: { actions in
+                    trace("root.ready owner=\(ObjectIdentifier(actions.navigationOwner))")
                     guard rootActions == nil else { return }
                     rootActions = actions
                     Task { @MainActor in
                         await Task.yield()
+                        let owner = actions.navigationOwner as? NavigationStore
+                        trace("seed.assign types,natures count=\(owner?.path.count ?? -1)")
                         actions.setNavigationPath([.tab(.types), .tab(.natures)])
+                        trace("seed.assigned count=\(owner?.path.count ?? -1)")
                     }
                 },
-                onNavigationDestination: recorder.recordRouteIdentity
+                onNavigationDestination: { identity in
+                    recorder.recordRouteIdentity(identity)
+                    trace("destination \(identity)")
+                }
             )
             let root = scope.rootView(
                 appSettings: settings,
@@ -193,9 +209,16 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             ) {
                 ContentView(continuity: probe)
             }
+            trace("host.create")
             let hosted = try HostedContentView(rootView: root, size: CGSize(width: 390, height: 844))
-            defer { hosted.remove() }
+            defer {
+                trace("host.remove")
+                hosted.remove()
+                trace("host.removed hidden=\(hosted.window.isHidden)")
+            }
+            trace("seed.wait key=\(hosted.window.isKeyWindow) attached=\(hosted.hostingController.viewIfLoaded?.window === hosted.window)")
             await fulfillment(of: [seedMounted], timeout: 5)
+            trace("seed.waitReturned count=\((rootActions?.navigationOwner as? NavigationStore)?.path.count ?? -1)")
             let actions = try XCTUnwrap(rootActions)
             let navigation = try XCTUnwrap(actions.navigationOwner as? NavigationStore)
             XCTAssertEqual(navigation.path.count, 2, testCase.input)
@@ -208,7 +231,9 @@ final class DependencyAndTeamStoreTests: XCTestCase {
             let teamsMounted = testCase.opensTeams
                 ? recorder.expectRouteIdentity(generation: 1, identity: .tab(.teams))
                 : nil
+            trace("url.open count=\(navigation.path.count)")
             actions.openURL(url)
+            trace("url.return count=\(navigation.path.count) updates=\(pathUpdates)")
 
             if let teamsMounted {
                 await fulfillment(of: [teamsMounted], timeout: 5)
