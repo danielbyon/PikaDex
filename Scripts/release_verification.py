@@ -1024,7 +1024,13 @@ class VerificationRunner:
             print(f"Gate passed: {name}", flush=True)
             return True
         except GateFailure as error:
-            self._record_secondary_failure(name, error)
+            if (self.first_failure is not None and self.first_failure.get("gate") == name
+                    and self.first_failure.get("failureKind") == "command_failure"
+                    and error.failure_kind in {"test_failure", "unexpected_skip"}):
+                self.first_failure["failureKind"] = error.failure_kind
+                self.first_failure["message"] = str(error)
+            elif self.first_failure is not None:
+                self._record_secondary_failure(name, error)
             failure_kind = error.failure_kind or classify_failure(
                 log_path.read_text(encoding="utf-8", errors="replace")
             )
@@ -2093,17 +2099,19 @@ class VerificationRunner:
             self._record_command_result(name, record, code)
             log_text = log.read_text(encoding="utf-8", errors="replace")
             self._refine_command_failure(name, code, log_text)
+            self._write_manifest()
             tests_json = self._export_xcresult(result_bundle, "tests", name, log)
             summary_json = self._export_xcresult(result_bundle, "summary", name, log)
+            export_bytes = getattr(self, "_semantic_export_bytes", {})
             result = _native_result_evidence(
                 tests_json, summary_json, record["targets"],
                 _native_expected_context(record, self.simulator_info),
             )
             record["resultVerification"] = result
             record["semanticEvidenceSha256"] = {
-                kind: sha256_file(path) if path.is_file() and not path.is_symlink() else None
+                kind: hashlib.sha256(export_bytes[(name, kind)]).hexdigest()
+                if (name, kind) in export_bytes else None
                 for kind in ("tests", "summary")
-                for path in (self.evidence / "results" / f"{name}-{kind}.json",)
             }
             self._write_manifest()
             _require_native_success(name, code, log_text, result)
@@ -2127,11 +2135,13 @@ class VerificationRunner:
             self._write_manifest()
             code = self._run_process([str(NETWORK_DENIED_XCTEST_RUNNER), str(bundle)], test_log, environment)
             self._record_command_result(name, record, code)
-            text = test_log.read_text(encoding="utf-8", errors="replace")
+            transcript_bytes = test_log.read_bytes()
+            text = transcript_bytes.decode("utf-8", errors="replace")
             self._refine_command_failure(name, code, text)
+            self._write_manifest()
             result = _database_result(text)
             record["resultVerification"] = result
-            record["semanticEvidenceSha256"] = sha256_file(test_log)
+            record["semanticEvidenceSha256"] = hashlib.sha256(transcript_bytes).hexdigest()
             self._write_manifest()
             _require_native_success(name, code, text, result)
 
@@ -2217,7 +2227,12 @@ class VerificationRunner:
             document = json.loads(result.stdout)
         except json.JSONDecodeError:
             return None
-        atomic_json(destination, document)
+        raw = result.stdout.encode("utf-8")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(raw)
+        if not hasattr(self, "_semantic_export_bytes"):
+            self._semantic_export_bytes = {}
+        self._semantic_export_bytes[(suite_name, kind)] = raw
         return document
 
     def _source_database_integrity(self, log: Path) -> None:
@@ -2321,11 +2336,13 @@ class VerificationRunner:
         for suite in self.configuration["suites"]:
             name = suite["name"]
             record = self.suite_records.get(name, {})
-            if self.gates.get(f"execute_{name}", {}).get("status") == "passed" and (
-                not record.get("executionStarted") or record.get("commandState") != "terminal"
-                or record.get("commandExitCode") != 0
-            ):
-                invalid.append(f"{name}: missing successful native command receipt")
+            if self.gates.get(f"execute_{name}", {}).get("status") == "passed":
+                verdict = record.get("resultVerification")
+                if (not record.get("executionStarted") or record.get("commandState") != "terminal"
+                        or record.get("commandExitCode") != 0):
+                    invalid.append(f"{name}: missing successful native command receipt")
+                if not isinstance(verdict, dict) or verdict.get("valid") is not True:
+                    invalid.append(f"{name}: missing valid recorded semantic verdict")
             if record.get("executionStarted") and record.get("commandState") != "terminal":
                 invalid.append(f"{name}: command interrupted before terminal receipt")
             if record.get("executionStarted"):

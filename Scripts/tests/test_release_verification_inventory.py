@@ -361,11 +361,14 @@ class ModulesNativeExecutionTests(unittest.TestCase):
             return exit_code
 
         documents = {"tests": tests_document, "summary": summary_document}
+        runner._semantic_export_bytes = {}
         runner._run_process = run_process
         def export_xcresult(_bundle, kind, name, _log):
             destination = evidence / "results" / f"{name}-{kind}.json"
             destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_text(json.dumps(documents[kind]), encoding="utf-8")
+            raw = json.dumps(documents[kind]).encode("utf-8")
+            destination.write_bytes(raw)
+            runner._semantic_export_bytes[(name, kind)] = raw
             return documents[kind]
 
         runner._export_xcresult = export_xcresult
@@ -470,7 +473,40 @@ class ModulesNativeExecutionTests(unittest.TestCase):
                 {"name": "Modules", "scheme": "Modules", "platform": "ios-simulator",
                  "testPlan": "ModulesNative"}, log
             )
-            self.assertEqual(receipt_states, ["running", "terminal", "terminal"])
+            self.assertEqual(receipt_states, ["running", "terminal", "terminal", "terminal"])
+
+    def test_export_mutation_after_parse_is_detected_by_finalizer_digest(self):
+        tests, summary, _targets = ModulesNativeResultEvidenceTests().documents()
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory) / "evidence"
+            runner, log = self.make_runner(evidence, tests, summary)
+            export = runner._export_xcresult
+            mutated = False
+
+            def mutate_after_parse(bundle, kind, name, export_log):
+                nonlocal mutated
+                result = export(bundle, kind, name, export_log)
+                if kind == "tests" and not mutated:
+                    mutated = True
+                    (evidence / "results" / f"{name}-{kind}.json").write_bytes(b"same semantic JSON with different whitespace\n")
+                return result
+
+            runner._export_xcresult = mutate_after_parse
+            runner._execute_suite(
+                {"name": "Modules", "scheme": "Modules", "platform": "ios-simulator",
+                 "testPlan": "ModulesNative"}, log
+            )
+            runner.configuration = {"suites": [{"name": "Modules", "platform": "ios-simulator"}]}
+            runner.gate_names = ["execute_Modules"]
+            runner.gates = {"execute_Modules": {"status": "passed"}}
+            for path in ("manifest.json", "provenance.json", "toolchain.json"):
+                (evidence / path).write_text("{}", encoding="utf-8")
+            gate_log = evidence / "logs/execute_Modules.log"
+            gate_log.with_suffix(".exit").write_text("0\n", encoding="utf-8")
+            with self.assertRaises(verification.GateFailure):
+                runner._evidence_completeness(evidence / "finalizer.log")
+            report = json.loads((evidence / "evidence-completeness.json").read_text())
+            self.assertTrue(any("changed semantic export" in item for item in report["invalidRequiredEvidence"]))
 
     def test_receipt_write_failure_keeps_observed_terminal_status_in_memory(self):
         tests, summary, _targets = ModulesNativeResultEvidenceTests().documents()
@@ -1645,6 +1681,32 @@ class ArtifactScopeTests(unittest.TestCase):
                     runner._evidence_completeness(evidence / "finalizer.log")
             report = json.loads((evidence / "evidence-completeness.json").read_text())
             self.assertTrue(any("changed semantic transcript" in item for item in report["invalidRequiredEvidence"]))
+
+    def test_passed_suite_requires_recorded_valid_semantic_verdict(self):
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory)
+            runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
+            runner.evidence = evidence
+            runner.configuration = {"suites": [{"name": "Modules", "platform": "ios-simulator"}]}
+            runner.gate_names = ["execute_Modules"]
+            runner.gates = {"execute_Modules": {"status": "passed"}}
+            runner.simulator_info = self.module_simulator_info()
+            runner.suite_records = {"Modules": {
+                "executionStarted": True, "commandState": "terminal", "commandExitCode": 0,
+                "resultVerification": {"valid": False},
+            }}
+            for name in ("manifest.json", "provenance.json", "toolchain.json"):
+                (evidence / name).write_text("{}", encoding="utf-8")
+            gate_log = evidence / "logs/execute_Modules.log"
+            gate_log.parent.mkdir(parents=True)
+            gate_log.write_text("", encoding="utf-8")
+            gate_log.with_suffix(".exit").write_text("0\n", encoding="utf-8")
+
+            with self.assertRaises(verification.GateFailure):
+                runner._evidence_completeness(evidence / "finalizer.log")
+            report = json.loads((evidence / "evidence-completeness.json").read_text())
+            self.assertTrue(any("missing valid recorded semantic verdict" in item
+                                for item in report["invalidRequiredEvidence"]))
 
     def test_started_suite_records_missing_results_without_overwriting_first_failure(self):
         with tempfile.TemporaryDirectory() as directory:
