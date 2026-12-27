@@ -269,9 +269,6 @@ struct ContentView: View {
                 if let stores = dependencyContext.persistenceStores {
                     DualTypeChecker(game: settings.currentGame, stores: stores,
                                     navigation: navigationStore)
-                        #if DEBUG && targetEnvironment(simulator)
-                        .observingContinuity(continuity)
-                        #endif
                 } else {
                     Text("The Pokémon catalog is unavailable.")
                 }
