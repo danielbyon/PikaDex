@@ -585,7 +585,7 @@ Python modules and XCTest targets.
 | Q11 | Qualify cache miss, exact hit and forced-regeneration paths, retaining separate evidence. |
 | Q12 | Preserve current supported-platform compatibility, read-only native provisioning and Core Data app/widget consumers under existing canonical gates. Separate installed-app campaigns for macOS or Catalyst are outside scope. |
 | Q13 | Give tests and previews independent schema-valid native stores and verify no access to production user data. |
-| Q14 | Use every required suite and target membership from `Scripts/release-verification-suites.json`; keep that registry authoritative. |
+| Q14 | Keep the canonical required-suite registry authoritative. Under the Owner-approved [#85 amendment](https://github.com/danielbyon/PikaDex/issues/85#issuecomment-8115052837), checked-in Xcode plans own native test selection and participation. |
 | Q15 | Update persistence guidance, ADRs and the consumer inventory; keep #59 as the first feature migration and #61 as the separate writable-store cutover. |
 | Q16 | Record measured generation, validation, cache, packaging and CI costs beside workload, input identity, toolchain, machine, file sizes and candidate revision. Label estimates separately. |
 | Q17 | Obtain an independent non-authoring review of the complete candidate diff and review any correction delta. |
