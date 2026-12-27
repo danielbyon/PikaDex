@@ -1246,6 +1246,8 @@ class CandidateDatabaseBindingTests(unittest.TestCase):
                     "descriptorSha256": verification.sha256_file(descriptor),
                 }
             }
+            validated_pair = runner._reference_artifacts()
+            runner._reference_artifacts = lambda: validated_pair
             runner.provenance = {
                 "candidateDatabase": {"sha256": verification.sha256_file(candidate)},
                 "packagedCatalogs": [],
@@ -1267,8 +1269,54 @@ class CandidateDatabaseBindingTests(unittest.TestCase):
                 )
 
             with patch.object(verification.subprocess, "run", return_value=commands):
-                verify_package()
+                hashed_paths = []
+                original_hash = verification.sha256_file
+
+                def record_hash(path):
+                    hashed_paths.append(Path(path))
+                    return original_hash(path)
+
+                with patch.object(verification, "sha256_file", side_effect=record_hash):
+                    verify_package()
+                self.assertEqual(
+                    [hashed_paths.count(product.with_name(name)) for name in (
+                        "Pokedex.sqlite", "PokemonReference.sqlite", "CatalogPair.json"
+                    )],
+                    [1, 1, 1],
+                )
                 self.assertEqual(len(runner.provenance["packagedExtensions"]), 2)
+
+                standalone = root / "DerivedData/Build/Products/Debug-iphonesimulator/PokedexCore.framework"
+                standalone.mkdir(parents=True)
+                for name in ("Pokedex.sqlite", "PokemonReference.sqlite", "CatalogPair.json"):
+                    app_resource = product.with_name(name)
+                    standalone_resource = standalone / name
+                    standalone_resource.write_bytes(app_resource.read_bytes())
+                    original_bytes = app_resource.read_bytes()
+                    app_resource.unlink()
+                    with self.subTest(missing_app_resource=name):
+                        with self.assertRaises(verification.GateFailure):
+                            verify_package()
+                    app_resource.write_bytes(original_bytes)
+
+                for name in ("CatalogPair.json", "Pokedex.sqlite", "PokemonReference.sqlite"):
+                    app_resource = product.with_name(name)
+                    original_bytes = app_resource.read_bytes()
+                    app_resource.write_bytes(original_bytes + b"changed")
+                    with self.subTest(changed_app_resource=name):
+                        with self.assertRaises(verification.GateFailure):
+                            verify_package()
+                    app_resource.write_bytes(original_bytes)
+
+                aliased = product.with_name("PokemonReference.sqlite")
+                original_native = aliased.read_bytes()
+                aliased.unlink()
+                aliased.symlink_to(standalone / "PokemonReference.sqlite")
+                with self.assertRaisesRegex(verification.GateFailure, "regular PokedexCore"):
+                    verify_package()
+                aliased.unlink()
+                aliased.write_bytes(original_native)
+
                 shadow = extension / "PokedexCore.framework"
                 shadow.mkdir()
                 with self.assertRaisesRegex(verification.GateFailure, "duplicate catalog"):

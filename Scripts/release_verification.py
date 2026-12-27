@@ -1952,47 +1952,6 @@ class VerificationRunner:
                     "candidate_binding",
                 )
 
-        descriptor_path = framework / "CatalogPair.json"
-        try:
-            descriptor_bytes = descriptor_path.read_bytes()
-            descriptor = json.loads(descriptor_bytes)
-        except (OSError, UnicodeError, json.JSONDecodeError) as error:
-            raise GateFailure(f"The packaged catalog pair descriptor is unreadable: {error}", 2, "candidate_binding") from error
-        artifacts = descriptor.get("artifacts") if isinstance(descriptor, dict) else None
-        generation_id = descriptor.get("generationID") if isinstance(descriptor, dict) else None
-        if (
-            not isinstance(descriptor, dict)
-            or descriptor.get("format") != "PokedexCatalogPair"
-            or descriptor.get("schemaVersion") != 1
-            or not isinstance(generation_id, str)
-            or not generation_id
-            or not isinstance(descriptor.get("inputIdentity"), str)
-            or not descriptor["inputIdentity"]
-            or not isinstance(artifacts, dict)
-            or set(artifacts) != {"legacy", "native"}
-        ):
-            raise GateFailure("The packaged catalog pair descriptor has an invalid identity", 2, "candidate_binding")
-        expected = {
-            "legacy": (framework / "Pokedex.sqlite", "Pokedex.sqlite", "CoreData"),
-            "native": (framework / "PokemonReference.sqlite", "PokemonReference.sqlite", "PokemonReference"),
-        }
-        for key, (path, file_name, format_name) in expected.items():
-            record = artifacts.get(key)
-            if (
-                not isinstance(record, dict)
-                or record.get("fileName") != file_name
-                or record.get("format") != format_name
-                or record.get("generationID") != generation_id
-                or type(record.get("bytes")) is not int
-                or record.get("bytes") != path.stat().st_size
-                or record.get("sha256") != sha256_file(path)
-            ):
-                raise GateFailure(f"The packaged {key} catalog differs from CatalogPair.json", 2, "candidate_binding")
-        native_record = artifacts["native"]
-        if (type(native_record.get("schemaVersion")) is not int or native_record["schemaVersion"] <= 0
-                or not isinstance(native_record.get("scope"), str) or not native_record["scope"]):
-            raise GateFailure("The packaged native catalog schema identity is incomplete", 2, "candidate_binding")
-
         for resource in bundle.rglob("*"):
             if resource in allowed:
                 continue
@@ -2042,6 +2001,12 @@ class VerificationRunner:
                 raise GateFailure("PikaDex.app does not contain the bundled PokedexCore catalog pair", 2)
             for bundle in sorted(bundles):
                 self._inspect_app_catalog_resources(bundle)
+                for name in expected_hashes:
+                    required = bundle / "Frameworks/PokedexCore.framework" / name
+                    if required not in expected_products[name]:
+                        raise GateFailure(
+                            f"The app catalog resource is absent from the packaged-product inventory: {name}", 2
+                        )
             if require_app_bundle:
                 self.provenance["packagedExtensions"] = self._packaged_extension_catalogs(app)
         observed = []
