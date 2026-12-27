@@ -301,12 +301,12 @@ def classify_failure(log_text: str) -> str:
     return "gate_failure"
 
 
-def _require_native_success(name: str, code: int, summary: dict) -> None:
+def _require_native_success(name: str, code: int, summary: dict, failure_kind: str | None = None) -> None:
     if code:
         raise GateFailure(
             f"{name} xcodebuild exited with status {code}",
             code,
-            "command_failure",
+            failure_kind if failure_kind and failure_kind != "gate_failure" else "command_failure",
             native_suite=name,
         )
     if not summary["valid"]:
@@ -1852,7 +1852,10 @@ class VerificationRunner:
             self._refine_command_failure(name, code, log_text)
             self._write_manifest()
             if code:
-                _require_native_success(name, code, {})
+                failure_kind = classify_failure(log_text)
+                _require_native_success(
+                    name, code, {}, failure_kind,
+                )
             summary = self._read_native_summary(result_bundle, log)
             _require_native_success(name, code, summary)
             if name == "Modules":

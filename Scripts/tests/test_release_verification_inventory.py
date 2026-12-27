@@ -152,12 +152,46 @@ class ModulesNativeExecutionTests(unittest.TestCase):
     def test_empty_native_bundle_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:
             evidence = Path(directory)
-            runner, log = self.make_runner(evidence, result_bundle=False)
+            bundle = evidence / "Empty.xcresult"
+            bundle.mkdir()
+            runner = verification.VerificationRunner.__new__(verification.VerificationRunner)
+            log = evidence / "native.log"
+            log.touch()
+            with patch("Scripts.release_verification.subprocess.run") as run:
+                with self.assertRaisesRegex(verification.GateFailure, "missing or empty"):
+                    runner._read_native_summary(bundle, log)
+                run.assert_not_called()
+
+    def test_refined_native_test_failure_reaches_gate_without_duplicate_secondary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory)
+            runner, log = self.make_runner(evidence, exit_code=65)
+            log.write_text("Test Case 'example' failed (assertion)\n", encoding="utf-8")
             runner.suite_records["Modules"] = {"scheme": "Modules", "testPlan": "ModulesNative"}
-            suite = {"name": "Modules", "platform": "ios-simulator", "scheme": "Modules",
+            runner.gates = {"execute_Modules": {"status": "running"}}
+            runner.gate_names = ["execute_Modules"]
+            suite = {"name": "Modules", "scheme": "Modules", "platform": "ios-simulator",
                      "testPlan": "ModulesNative"}
-            with self.assertRaisesRegex(verification.GateFailure, "missing or empty"):
-                runner._execute_suite(suite, log)
+            self.assertFalse(runner._gate("execute_Modules", lambda path: runner._execute_suite(suite, path)))
+            self.assertEqual(runner.first_failure["failureKind"], "test_failure")
+            self.assertEqual(runner.first_failure["exitCode"], 65)
+            self.assertEqual(runner.manifest.get("secondaryFailures", []), [])
+
+    def test_refined_native_disk_failure_reaches_gate_and_releases_reserve(self):
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory)
+            runner, log = self.make_runner(evidence, exit_code=65)
+            log.write_text("No space left on device\n", encoding="utf-8")
+            runner.suite_records["Modules"] = {"scheme": "Modules", "testPlan": "ModulesNative"}
+            runner.gates = {"execute_Modules": {"status": "running"}}
+            runner.gate_names = ["execute_Modules"]
+            runner._release_failure_reserve = Mock()
+            suite = {"name": "Modules", "scheme": "Modules", "platform": "ios-simulator",
+                     "testPlan": "ModulesNative"}
+            self.assertFalse(runner._gate("execute_Modules", lambda path: runner._execute_suite(suite, path)))
+            self.assertEqual(runner.first_failure["failureKind"], "disk_exhaustion")
+            runner._release_failure_reserve.assert_called_once_with()
+            self.assertEqual(runner.manifest.get("secondaryFailures", []), [])
 
     def test_command_failure_is_primary_and_does_not_need_summary(self):
         with tempfile.TemporaryDirectory() as directory:
