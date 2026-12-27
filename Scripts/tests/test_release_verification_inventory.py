@@ -1304,8 +1304,12 @@ class CandidateDatabaseBindingTests(unittest.TestCase):
                     original_bytes = app_resource.read_bytes()
                     app_resource.write_bytes(original_bytes + b"changed")
                     with self.subTest(changed_app_resource=name):
-                        with self.assertRaises(verification.GateFailure):
+                        with self.assertRaises(verification.GateFailure) as raised:
                             verify_package()
+                        self.assertEqual(raised.exception.failure_kind, "candidate_binding")
+                        self.assertIn(
+                            str(app_resource.relative_to(runner.derived_data)), str(raised.exception)
+                        )
                     app_resource.write_bytes(original_bytes)
 
                 aliased = product.with_name("PokemonReference.sqlite")
