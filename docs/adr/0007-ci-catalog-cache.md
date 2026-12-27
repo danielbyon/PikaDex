@@ -4,7 +4,7 @@ Status: Accepted, 2026-11-26.
 
 **Amended 2026-12-12.** CI now fingerprints and caches the complete legacy/native pair under a format-specific key. Every accepted pair still undergoes fresh offline verification against the unchanged baseline. The cache payload binds both files, the pair descriptor, the semantic report and pair-validation evidence. Incomplete or mixed generations are rejected before app handoff. Local release verification remains uncached, and final shipping-candidate qualification remains a separate gate. [Persistence decision](0009-sqlitedata-persistence.md)
 
-The pair key covers the native schema and migrations, table mappings, transformation and validation sources, the independent projection companions, dependency lock, reviewed inputs, project configuration and finite toolchain scalars. The `legacy` key and its payload format remain available for exact legacy-only use; the CI catalog path requests `pair`. Each key is immutable and identifies one artifact format. The [canonical suite registry](../../Scripts/release-verification-suites.json) is the sole suite and target inventory; the runner reads its required suites and additional targets directly.
+The pair key covers the native schema and migrations, table mappings, transformation and validation sources, the independent projection companions, dependency lock, reviewed inputs, project configuration and finite toolchain scalars. The `legacy` key and its payload format remain available for exact legacy-only use; the CI catalog path requests `pair`. Each key is immutable and identifies one artifact format. The [canonical suite registry](../../Scripts/release-verification-suites.json) defines required suites, schemes, platforms and plan names; checked-in iOS test plans define target selection, and Xcode owns participation.
 
 This decision adds an exact-key CI cache for source-generated SQLite catalog
 artifacts. The cache does not change the reviewed inputs or final shipping
@@ -67,8 +67,13 @@ verification contract.
    The `force_database_regeneration` workflow input, default `false`, skips both
    cache actions and performs fresh catalog verification.
 9. CI uses the required suite names, schemes, platforms and native test plans
-   in the canonical JSON registry. Xcode owns native plan selection and test
-   participation. A cached CI pass does not
+   in the canonical JSON registry. For iOS suites, the registry selects the
+   suite, scheme, platform and plan; the checked-in `.xctestplan` owns target
+   selection and participation. Each command must succeed and yield a fresh,
+   readable, nonempty result bundle with a Passed native summary, a positive
+   count, zero failures and zero skips. Finalization checks artifact presence;
+   app-stage validation checks native readability and summary validity. The
+   macOS database suite remains separate. A cached CI pass does not
    replace uncached final shipping-candidate qualification.
 
 ## Context

@@ -452,7 +452,12 @@ bundle. CI requires a successful xcodebuild command and a readable native
 summary with at least one executed test, zero failures and zero skips. It trusts
 Xcode to select and execute the tests specified by the plan and does not
 reconstruct target, bundle or test participation. XCUITest execution remains
-disabled. The `DatabasePipelineTests` target uses the
+disabled. The registry selects suite, scheme, platform and plan; the checked-in
+`.xctestplan` owns iOS target selection and participation. Each configured iOS
+suite requires a fresh nonempty result bundle and Passed native summary. The
+finalizer checks artifact presence; app-stage validation checks readability and
+summary validity. No separate destination requalification is added. The
+`DatabasePipelineTests` target uses the
 `xcodebuild build-for-testing` command with the `platform=macOS,arch=arm64`
 destination. The bundle runs through
 `Scripts/run-xctest-bundle-with-network-denied`, which invokes
@@ -567,7 +572,7 @@ Python modules and XCTest targets.
 | T09 interrupted promotion | Stage and exchange the full resource directory; inject interruption at first-party promotion boundaries and verify old-or-new recovery in `PipelineCoordinatorTests`. |
 | T10 packaging error | Copy the exact three application resources only after descriptor and schema checks; open the bundled pair through `PersistenceBootstrapTests`. |
 | T11 authority violation | Inject the native catalog as a read-only `DatabaseReader`; retain the writable user-data authority and verify dependency identity in composition tests. |
-| T12 qualification regression | Run the canonical local and hosted gates using the registry's suite and target inventory, with no skips and retained candidate-bound evidence. |
+| T12 qualification regression | Run the canonical local and hosted gates using the registry's suite selection and checked-in iOS test plans' target selection, with no skips and retained candidate-bound evidence. |
 | T13 excessive coexistence cost | Measure generation, validation, packaging and CI elapsed time separately; keep Q09 and Q12 within their approved L2 and canonical-gate boundaries. |
 
 | Obligation | Required qualification |

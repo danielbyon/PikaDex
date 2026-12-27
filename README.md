@@ -104,12 +104,15 @@ Build phases select the validated legacy candidate through
 `PokemonReference.sqlite` candidate is ineligible for this setting, the app
 bundle and the complete-catalog cache.
 
-The three simulator schemes run once each with `xcodebuild test`. Their
-checked-in Debug plans select five Modules bundles, the app and widget tests,
-and the concurrency tests. Xcode handles discovery and execution. The verifier
-requires a fresh result bundle, a passing summary and at least one successful
-test in every required bundle on the selected simulator. It rejects reported
-failures and skips. Logs alone cannot establish a pass.
+The three simulator schemes run once each with `xcodebuild test`. The canonical
+registry selects each suite, scheme, platform and plan. Its checked-in Debug
+plans select five Modules bundles, the app and widget tests, and the concurrency
+tests. Xcode owns target participation and execution; the verifier does not
+guarantee per-bundle participation. Each configured iOS suite requires command
+success and a fresh, readable, nonempty result bundle whose native summary is
+Passed with a positive executed-test count, zero failures and zero skips. Logs
+alone cannot establish a pass. Finalization checks artifact presence; app-stage
+validation checks native readability and summary validity.
 
 For `DatabasePipelineTests`, the runner builds the macOS arm64 bundle with
 `xcodebuild build-for-testing`. It runs that bundle through
