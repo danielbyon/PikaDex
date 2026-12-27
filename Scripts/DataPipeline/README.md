@@ -447,19 +447,23 @@ calls `python3 Scripts/ci_catalog_verification.py` with `prepare`, `catalog`,
 `app` and `finalize` in separate workflow steps. The `catalog` step owns both
 legacy selection and the scoped native check. [Simulator CI workflow](../../.github/workflows/ci.yml)
 
-Simulator suites use checked-in test plans and retain native results. The
-`DatabasePipelineTests` target uses `xcodebuild build-for-testing` with the
-`platform=macOS,arch=arm64` destination. The bundle runs through
+Simulator suites invoke the checked-in test plans and retain each native result
+bundle. CI requires a successful xcodebuild command and a readable native
+summary with at least one executed test, zero failures and zero skips. It trusts
+Xcode to select and execute the tests specified by the plan and does not
+reconstruct target, bundle or test participation. XCUITest execution remains
+disabled. The `DatabasePipelineTests` target uses the
+`xcodebuild build-for-testing` command with the `platform=macOS,arch=arm64`
+destination. The bundle runs through
 `Scripts/run-xctest-bundle-with-network-denied`, which invokes
 `/usr/bin/xcrun xctest` with network access denied. The test bundle is at
 `$PIKADEX_RELEASE_BUILD_ROOT/work/DerivedData/Build/Products/Debug/DatabasePipelineTests.xctest`.
 
-The runner reads the required suites and target memberships from [the canonical registry](../release-verification-suites.json).
-It keeps the full registry in local and hosted qualification without a second
-hardcoded suite list. Module tests open the catalog through the `PokedexCore`
-bundle. Pipeline tests use temporary SQLite fixtures and fake process runners;
-they do not invoke live crawlers or require Numbers. See `NEW_GAME.md` for the
-released-game workflow.
+The runner reads the required suite names, schemes, platforms and native plans
+from [the canonical registry](../release-verification-suites.json). Module
+tests open the catalog through the `PokedexCore` bundle. Pipeline tests use
+temporary SQLite fixtures and fake process runners. They do not invoke live
+crawlers or require Numbers. See `NEW_GAME.md` for the released-game workflow.
 
 ## 10. CI catalog cache
 
@@ -537,7 +541,7 @@ and native schema before copying the three application resources. Cache
 metadata has a size limit before JSON parsing. Cache-save success does not
 prove GitHub published the entry.
 
-Local and hosted qualification use every suite and target membership from the [canonical registry](../release-verification-suites.json).
+Local and hosted qualification use every required suite from the [canonical registry](../release-verification-suites.json).
 Q09 uses controlled L2 tests of the production selector and provisioning path;
 the mixed-pair negative case needs no additional full-catalog generation or
 hosted campaign. Q12 preserves supported-platform compatibility and the

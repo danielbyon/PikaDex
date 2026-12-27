@@ -66,8 +66,9 @@ verification contract.
 8. The local `Scripts/pokedex-release-verification` command remains uncached.
    The `force_database_regeneration` workflow input, default `false`, skips both
    cache actions and performs fresh catalog verification.
-9. CI uses the suite names, required target memberships and simulator
-   requirements in the canonical JSON registry. A cached CI pass does not
+9. CI uses the required suite names, schemes, platforms and native test plans
+   in the canonical JSON registry. Xcode owns native plan selection and test
+   participation. A cached CI pass does not
    replace uncached final shipping-candidate qualification.
 
 ## Context
