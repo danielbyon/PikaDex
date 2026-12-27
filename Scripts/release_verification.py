@@ -1034,7 +1034,7 @@ class VerificationRunner:
                 and self.first_failure.get("gate") == name
                 and self.first_failure.get("exitCode") == error.exit_code
                 and suite_record.get("commandState") == "terminal"
-                and suite_record.get("commandExitCode") == error.exit_code
+                and suite_record.get("commandFailure", {}).get("exitCode") == error.exit_code
                 and error.failure_kind != "evidence_invalid"
             )
             if (same_command_failure and self.first_failure.get("failureKind") == "command_failure"
@@ -2021,6 +2021,8 @@ class VerificationRunner:
                     "generationID": pair["generationID"],
                     "pairDescriptorSha256": pair["descriptorSha256"],
                 })
+        with log.open("a", encoding="utf-8") as output:
+            output.write(json.dumps(observed, indent=2) + "\n")
         mismatched = [item for item in observed if not item["matchesCandidate"]]
         if mismatched:
             paths = [item["productPath"] for item in mismatched]
@@ -2041,8 +2043,6 @@ class VerificationRunner:
             }
         self.provenance["packagedCatalogs"] = [catalog_records[key] for key in sorted(catalog_records)]
         atomic_json(self.evidence / "provenance.json", self.provenance)
-        with log.open("a", encoding="utf-8") as output:
-            output.write(json.dumps(observed, indent=2) + "\n")
 
     def _build_for_testing(self, suite: dict, log: Path) -> None:
         self._require_process(
@@ -2131,11 +2131,12 @@ class VerificationRunner:
         record["commandExitCode"] = code
         record["commandState"] = "terminal"
         if code != 0:
-            record["commandFailure"] = {"exitCode": code, "failureKind": "command_failure"}
+            normalized_code = GateFailure("command failed", code).exit_code
+            record["commandFailure"] = {"exitCode": normalized_code, "failureKind": "command_failure"}
             if self.first_failure is None:
                 self.first_failure = {
                     "gate": f"execute_{name}",
-                    "exitCode": code,
+                    "exitCode": normalized_code,
                     "failureKind": "command_failure",
                     "message": f"{name} command exited with status {code}",
                 }
@@ -2496,7 +2497,7 @@ class VerificationRunner:
         self._write_manifest()
         print(f"Verification {'failed' if self.first_failure else 'passed'}; evidence: {self.evidence}", flush=True)
         if self.first_failure:
-            return int(self.first_failure["exitCode"])
+            return GateFailure("verification failed", self.first_failure["exitCode"]).exit_code
         return 0
 
 

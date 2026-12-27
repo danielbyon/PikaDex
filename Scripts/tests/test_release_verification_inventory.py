@@ -454,7 +454,7 @@ class ModulesNativeExecutionTests(unittest.TestCase):
         tests, summary, _targets = ModulesNativeResultEvidenceTests().documents()
         with tempfile.TemporaryDirectory() as directory:
             evidence = Path(directory) / "evidence"
-            runner, log = self.make_runner(evidence, tests, summary, exit_code=65)
+            runner, log = self.make_runner(evidence, tests, summary, exit_code=-15)
             runner.gates = {"execute_Modules": {"status": "running"}}
             runner.gate_names = ["execute_Modules"]
 
@@ -463,7 +463,9 @@ class ModulesNativeExecutionTests(unittest.TestCase):
                  "testPlan": "ModulesNative"}, path
             )))
             self.assertEqual(runner.first_failure["gate"], "execute_Modules")
-            self.assertEqual(runner.first_failure["exitCode"], 65)
+            self.assertEqual(runner.first_failure["exitCode"], 1)
+            self.assertEqual(runner.suite_records["Modules"]["commandExitCode"], -15)
+            self.assertEqual(runner.suite_records["Modules"]["commandFailure"]["exitCode"], 1)
             self.assertEqual(runner.manifest.get("secondaryFailures", []), [])
 
     def test_recognized_native_failure_refines_nonzero_command_without_secondary(self):
@@ -506,7 +508,7 @@ class ModulesNativeExecutionTests(unittest.TestCase):
         tests, summary, _targets = ModulesNativeResultEvidenceTests().documents()
         with tempfile.TemporaryDirectory() as directory:
             evidence = Path(directory) / "evidence"
-            runner, log = self.make_runner(evidence, None, summary, exit_code=65)
+            runner, log = self.make_runner(evidence, None, summary, exit_code=-15)
             runner.gates = {"execute_Modules": {"status": "running"}}
             runner.gate_names = ["execute_Modules"]
             malformed_tests = dict(tests)
@@ -520,7 +522,8 @@ class ModulesNativeExecutionTests(unittest.TestCase):
                  "testPlan": "ModulesNative"}, path
             )))
             self.assertEqual(runner.first_failure["failureKind"], "command_failure")
-            self.assertEqual(runner.first_failure["exitCode"], 65)
+            self.assertEqual(runner.first_failure["exitCode"], 1)
+            self.assertEqual(runner.suite_records["Modules"]["commandExitCode"], -15)
             self.assertEqual(len(runner.manifest["secondaryFailures"]), 1)
             self.assertIn("invalid", runner.manifest["secondaryFailures"][0]["message"].lower())
 
