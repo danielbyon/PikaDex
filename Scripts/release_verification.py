@@ -2021,8 +2021,12 @@ class VerificationRunner:
                     "generationID": pair["generationID"],
                     "pairDescriptorSha256": pair["descriptorSha256"],
                 })
-        if not all(item["matchesCandidate"] for item in observed):
-            raise GateFailure(f"A packaged PokedexCore catalog pair differs from the verified pair for {platform}", 2)
+        mismatched = [item for item in observed if not item["matchesCandidate"]]
+        if mismatched:
+            paths = [item["productPath"] for item in mismatched]
+            raise GateFailure(
+                f"Packaged PokedexCore resources differ from the verified pair: {paths}", 2, "candidate_binding"
+            )
         catalog_records = {
             item["productPath"]: item
             for item in self.provenance.get("packagedCatalogs", [])
