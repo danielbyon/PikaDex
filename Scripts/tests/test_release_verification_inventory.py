@@ -76,6 +76,7 @@ class NativeSummaryTests(unittest.TestCase):
             self.assertTrue(result["valid"])
             self.assertEqual(run.call_args.args[0][1:5], ["xcresulttool", "get", "test-results", "summary"])
             self.assertFalse((root / "Modules-tests.json").exists())
+            self.assertNotIn("totalTestCount", log.read_text(encoding="utf-8"))
 
 
 class ModulesNativeExecutionTests(unittest.TestCase):

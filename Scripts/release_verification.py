@@ -1949,8 +1949,6 @@ class VerificationRunner:
         except OSError as error:
             raise GateFailure(f"Could not read native result summary: {error}", 2, "infrastructure_unavailable") from error
         with log.open("a", encoding="utf-8") as output:
-            if completed.stdout:
-                output.write(completed.stdout + "\n")
             if completed.stderr:
                 output.write(completed.stderr + "\n")
         if completed.returncode:
