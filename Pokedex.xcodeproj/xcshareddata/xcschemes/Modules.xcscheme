@@ -69,31 +69,12 @@
       selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
       shouldUseLaunchSchemeArgsEnv = "YES">
-      <Testables>
-         <TestableReference skipped = "NO" parallelizable = "NO"><BuildableReference BuildableIdentifier = "primary" BlueprintIdentifier = "F90000000000000000000001" BuildableName = "PokedexUIComponentTests.xctest" BlueprintName = "PokedexUIComponentTests" ReferencedContainer = "container:Pokedex.xcodeproj"/></TestableReference>
-         <TestableReference skipped = "NO" parallelizable = "NO"><BuildableReference BuildableIdentifier = "primary" BlueprintIdentifier = "F80000000000000000000001" BuildableName = "DesignSystemTests.xctest" BlueprintName = "DesignSystemTests" ReferencedContainer = "container:Pokedex.xcodeproj"/></TestableReference>
-         <TestableReference
-            skipped = "NO"
-            parallelizable = "YES">
-            <BuildableReference
-               BuildableIdentifier = "primary"
-               BlueprintIdentifier = "65401F4A2978EA91005BF4DC"
-               BuildableName = "PokedexCoreTests.xctest"
-               BlueprintName = "PokedexCoreTests"
-               ReferencedContainer = "container:Pokedex.xcodeproj">
-            </BuildableReference>
-         </TestableReference>
-         <TestableReference skipped = "NO">
-            <BuildableReference BuildableIdentifier = "primary" BlueprintIdentifier = "F59000000000000000000024"
-               BuildableName = "PokedexFeaturesTests.xctest" BlueprintName = "PokedexFeaturesTests"
-               ReferencedContainer = "container:Pokedex.xcodeproj"/>
-         </TestableReference>
-         <TestableReference skipped = "NO">
-            <BuildableReference BuildableIdentifier = "primary" BlueprintIdentifier = "C5900000000000000000000E"
-               BuildableName = "PokedexRenderingTests.xctest" BlueprintName = "PokedexRenderingTests"
-               ReferencedContainer = "container:Pokedex.xcodeproj"/>
-         </TestableReference>
-      </Testables>
+      <TestPlans>
+         <TestPlanReference
+            reference = "container:ModulesNative.xctestplan"
+            default = "YES">
+         </TestPlanReference>
+      </TestPlans>
    </TestAction>
    <LaunchAction
       buildConfiguration = "Debug"

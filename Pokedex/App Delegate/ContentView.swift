@@ -269,9 +269,6 @@ struct ContentView: View {
                 if let stores = dependencyContext.persistenceStores {
                     DualTypeChecker(game: settings.currentGame, stores: stores,
                                     navigation: navigationStore)
-                        #if DEBUG && targetEnvironment(simulator)
-                        .observingContinuity(continuity)
-                        #endif
                 } else {
                     Text("The Pokémon catalog is unavailable.")
                 }
@@ -508,10 +505,6 @@ struct ContentViewContinuityProbe {
     let onBattleAssistantSnapshot: ((BattleAssistantContinuitySnapshot) -> Void)?
     let onBattleAssistantActionsReady: ((BattleAssistantContinuityActions) -> Void)?
     let onBattleAssistantLearnsetSnapshot: ((BattleAssistantLearnsetSnapshot) -> Void)?
-    #if DEBUG && targetEnvironment(simulator)
-    var onDualTypeSnapshot: ((DualTypeContinuitySnapshot) -> Void)?
-    var onDualTypeActionsReady: ((DualTypeContinuityActions) -> Void)?
-    #endif
     let onTeamListSnapshot: ((TeamListContinuitySnapshot) -> Void)?
     let onTeamListActionsReady: ((TeamListContinuityActions) -> Void)?
     let onTeamListCellGeometry: ((TeamListCellGeometrySnapshot) -> Void)?

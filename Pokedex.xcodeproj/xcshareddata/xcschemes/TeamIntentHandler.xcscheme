@@ -54,17 +54,6 @@
                ReferencedContainer = "container:Pokedex.xcodeproj">
             </BuildableReference>
          </TestableReference>
-         <TestableReference
-            skipped = "NO"
-            parallelizable = "YES">
-            <BuildableReference
-               BuildableIdentifier = "primary"
-               BlueprintIdentifier = "6547F815237968D50091A083"
-               BuildableName = "PokedexUITests.xctest"
-               BlueprintName = "PokedexUITests"
-               ReferencedContainer = "container:Pokedex.xcodeproj">
-            </BuildableReference>
-         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction

@@ -386,6 +386,33 @@ import Testing
         await session.store.send(.disappeared).finish()
     }
 
+    @Test func sessionRetainsTypeSelectionAcrossGameChangeWithSameCatalog() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stores = try PersistenceBootstrap.makeBundledCatalogForTesting(userDataDirectoryURL: directory)
+        let session = DualTypeSession(game: .sword, stores: stores) { _, _ in true }
+        await session.store.send(.appeared).finish()
+        let readerID = session.readerID
+
+        await session.store.send(.primaryChanged(.water)).finish()
+        await session.store.send(.secondaryChanged(.ground)).finish()
+        let swordRows = session.store.rows
+        #expect(!swordRows.isEmpty)
+        #expect(session.store.loaded == session.store.selection)
+        #expect(session.store.canNavigate)
+
+        await session.store.send(.gameChanged(.shield)).finish()
+        #expect(session.readerID == readerID)
+        #expect(session.store.selection.game == .shield)
+        #expect(session.store.selection.primary == .water)
+        #expect(session.store.selection.secondary == .ground)
+        #expect(session.store.loaded == session.store.selection)
+        #expect(!session.store.rows.isEmpty)
+        #expect(session.store.rows != swordRows)
+        #expect(session.store.canNavigate)
+    }
+
     @Test func sessionReadsFromReplacementCatalog() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)

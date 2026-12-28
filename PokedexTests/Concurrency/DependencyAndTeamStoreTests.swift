@@ -2149,177 +2149,6 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         XCTAssertEqual(navigation.path, original)
     }
 
-    func testContentViewPreservesDualTypeSelectionsAcrossResizing() async throws {
-        let isolatedDefaults = IsolatedUserDefaults()
-        defer { isolatedDefaults.cleanUp() }
-        let settings = AppSettings(userDefaults: isolatedDefaults.defaults)
-        settings.currentGame = .sword
-        let purchaseHarness = PurchasedProductStateTestHarness()
-        defer { purchaseHarness.cleanUp() }
-        let persistenceStores = try PersistenceBootstrap.makeBundledCatalogForTesting()
-        let reader = PokemonReferenceQueries(reader: persistenceStores.nativeCatalog)
-        let originalRows = try await reader.matchingForms(game: .sword, primary: .water, secondary: .ground)
-        let changedRows = try await reader.matchingForms(game: .shield, primary: .water, secondary: .ground)
-        XCTAssertFalse(originalRows.isEmpty)
-        XCTAssertFalse(changedRows.isEmpty)
-        XCTAssertNotEqual(originalRows, changedRows)
-        let teamStore = DefaultTeamStore(storage: VolatileTeamStorage(), debounceInterval: 60)
-        let dependencyScope = AppDependencyScope(
-            storeClientReference: StoreClientReference(TestStoreClient())
-        )
-        let recorder = AdaptiveContinuityRecorder()
-        var didConfigureRoot = false
-        var didConfigureDualTypes = false
-
-        var continuity = ContentViewContinuityProbe(
-            transitionGeneration: { recorder.generation },
-            onGeometry: recorder.record,
-            onRootSnapshot: recorder.record,
-            onRootActionsReady: { actions in
-                guard !didConfigureRoot else { return }
-                didConfigureRoot = true
-                Task { @MainActor in
-                    await Task.yield()
-                    recorder.navigationStore = actions.navigationOwner
-                    recorder.sheetState = actions.sheetOwner
-                    actions.setNavigationPath([.tab(.dualType)])
-                }
-            }
-        )
-        continuity.onDualTypeSnapshot = recorder.record
-        continuity.onDualTypeActionsReady = { actions in
-            guard !didConfigureDualTypes else { return }
-            didConfigureDualTypes = true
-            Task { @MainActor in
-                await Task.yield()
-                actions.setFirstType(.water)
-                actions.setSecondType(.ground)
-            }
-        }
-        let rootView = dependencyScope.rootView(
-            appSettings: settings,
-            purchasedProductState: purchaseHarness.state,
-            teamStore: teamStore,
-            persistenceStores: persistenceStores
-        ) {
-            ContentView(continuity: continuity)
-        }
-        let compactSize = CGSize(width: 390, height: 844)
-        let hostedContent = try HostedContentView(rootView: rootView, size: compactSize)
-        let hostingController = hostedContent.hostingController
-        let window = hostedContent.window
-        let container = hostedContent.container
-        let widthConstraint = hostedContent.widthConstraint
-        let heightConstraint = hostedContent.heightConstraint
-        defer { hostedContent.remove() }
-
-        let initialRoot = recorder.expectRootSnapshot(
-            generation: 0,
-            sizeClass: .compact,
-            pathCount: 1,
-            sheet: nil,
-            selectedGame: .sword
-        )
-        let initialTypes = recorder.expectDualTypeSnapshot(
-            generation: 0,
-            sizeClass: .compact,
-            game: .sword,
-            firstType: .water,
-            secondType: .ground
-        )
-        resize(
-            hostingController,
-            container: container,
-            widthConstraint: widthConstraint,
-            heightConstraint: heightConstraint,
-            to: compactSize,
-            sizeClass: .compact
-        )
-        let initialGeometry = recorder.expectGeometry(
-            generation: 0,
-            sizeClass: .compact,
-            size: mountedContentSize(in: hostingController)
-        )
-        await fulfillment(of: [initialRoot, initialTypes, initialGeometry], timeout: 5)
-        assertMountedContentGeometry(
-            try XCTUnwrap(recorder.latestGeometry(for: 0)),
-            in: hostingController,
-            expectedSizeClass: .compact
-        )
-
-        let initialRootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 0))
-        let initialTypeSnapshot = try XCTUnwrap(recorder.latestDualTypeSnapshot(for: 0))
-        let initialNavigationID = initialRootSnapshot.navigationStoreID
-        let initialSheetID = initialRootSnapshot.sheetStateID
-
-        XCTAssertEqual(initialTypeSnapshot.readerID, ObjectIdentifier(persistenceStores.nativeCatalog))
-        XCTAssertEqual(initialTypeSnapshot.rows, originalRows)
-        XCTAssertEqual(initialTypeSnapshot.loadedGame, .sword)
-        XCTAssertTrue(initialTypeSnapshot.canNavigate)
-        XCTAssertFalse(initialTypeSnapshot.destinationFailed)
-
-        // The destination must consume the new app setting on resize without replacing its store.
-        settings.currentGame = .shield
-        for (generation, size, sizeClass) in [
-            (1, CGSize(width: 1024, height: 768), UserInterfaceSizeClass.regular),
-            (2, compactSize, UserInterfaceSizeClass.compact)
-        ] {
-            recorder.generation = generation
-            let rootChanged = recorder.expectRootSnapshot(
-                generation: generation,
-                sizeClass: sizeClass,
-                pathCount: 1,
-                sheet: nil,
-                selectedGame: .shield
-            )
-            let typesChanged = recorder.expectDualTypeSnapshot(
-                generation: generation,
-                sizeClass: sizeClass,
-                game: .shield,
-                firstType: .water,
-                secondType: .ground
-            )
-            resize(
-                hostingController,
-                container: container,
-                widthConstraint: widthConstraint,
-                heightConstraint: heightConstraint,
-                to: size,
-                sizeClass: sizeClass
-            )
-            let geometryChanged = recorder.expectGeometry(
-                generation: generation,
-                sizeClass: sizeClass,
-                size: mountedContentSize(in: hostingController)
-            )
-            await fulfillment(of: [rootChanged, typesChanged, geometryChanged], timeout: 5)
-            assertMountedContentGeometry(
-                try XCTUnwrap(recorder.latestGeometry(for: generation)),
-                in: hostingController,
-                expectedSizeClass: sizeClass
-            )
-
-            let rootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: generation))
-            let typeSnapshot = try XCTUnwrap(recorder.latestDualTypeSnapshot(for: generation))
-            XCTAssertEqual(rootSnapshot.navigationStoreID, initialNavigationID)
-            XCTAssertEqual(rootSnapshot.sheetStateID, initialSheetID)
-            XCTAssertEqual(rootSnapshot.navigationPathCount, 1)
-            XCTAssertEqual(rootSnapshot.selectedGame, .shield)
-            XCTAssertFalse(rootSnapshot.isSheetPresented)
-            XCTAssertNil(rootSnapshot.presentedSheet)
-            XCTAssertEqual(typeSnapshot.storeID, initialTypeSnapshot.storeID)
-            XCTAssertEqual(typeSnapshot.readerID, initialTypeSnapshot.readerID)
-            XCTAssertEqual(typeSnapshot.readerGeneration, initialTypeSnapshot.readerGeneration)
-            XCTAssertEqual(typeSnapshot.game, .shield)
-            XCTAssertEqual(typeSnapshot.loadedGame, .shield)
-            XCTAssertEqual(typeSnapshot.rows, changedRows)
-            XCTAssertTrue(typeSnapshot.canNavigate)
-            XCTAssertFalse(typeSnapshot.destinationFailed)
-            XCTAssertEqual(typeSnapshot.firstType, initialTypeSnapshot.firstType)
-            XCTAssertEqual(typeSnapshot.secondType, initialTypeSnapshot.secondType)
-        }
-    }
-
     func testContentViewPreservesBattleAssistantStateAcrossResizing() async throws {
         let isolatedDefaults = IsolatedUserDefaults()
         defer { isolatedDefaults.cleanUp() }
@@ -3586,15 +3415,6 @@ private final class AdaptiveContinuityRecorder {
         let expectation: XCTestExpectation
     }
 
-    private struct DualTypeWaiter {
-        let generation: Int
-        let sizeClass: UserInterfaceSizeClass
-        let game: Game
-        let firstType: PokemonType
-        let secondType: PokemonType
-        let expectation: XCTestExpectation
-    }
-
     private struct BattleAssistantWaiter {
         let generation: Int
         let sizeClass: UserInterfaceSizeClass
@@ -3619,7 +3439,6 @@ private final class AdaptiveContinuityRecorder {
     private var teamViewCellGeometryWaiters: [TeamViewCellGeometryWaiter] = []
     private var teamMemberWaiters: [TeamMemberWaiter] = []
     private var teamMemberEditorVisibilityWaiters: [(Bool, XCTestExpectation)] = []
-    private var dualTypeWaiters: [DualTypeWaiter] = []
     private var battleAssistantWaiters: [BattleAssistantWaiter] = []
 
     var generation = 0
@@ -3644,7 +3463,6 @@ private final class AdaptiveContinuityRecorder {
     private(set) var teamListCellGeometrySnapshots: [TeamListCellGeometrySnapshot] = []
     private(set) var teamViewCellGeometrySnapshots: [TeamViewCellGeometrySnapshot] = []
     private(set) var teamMemberSnapshots: [TeamMemberContinuitySnapshot] = []
-    private(set) var dualTypeSnapshots: [DualTypeContinuitySnapshot] = []
     private(set) var battleAssistantSnapshots: [BattleAssistantContinuitySnapshot] = []
     private(set) var battleAssistantLearnsetSnapshots: [BattleAssistantLearnsetSnapshot] = []
     private var battleAssistantLearnsetWaiters: [BattleAssistantLearnsetWaiter] = []
@@ -3812,22 +3630,6 @@ private final class AdaptiveContinuityRecorder {
             && $0.isEditorPresented == snapshot.isEditorPresented
         }
         teamMemberWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
-        fulfilled.forEach { $0.expectation.fulfill() }
-    }
-
-    func record(_ snapshot: DualTypeContinuitySnapshot) {
-        dualTypeSnapshots.append(snapshot)
-        let fulfilled = dualTypeWaiters.filter {
-            $0.generation == snapshot.generation
-            && $0.sizeClass == snapshot.horizontalSizeClass
-            && $0.game == snapshot.game
-            && snapshot.loadedGame == snapshot.game
-            && snapshot.canNavigate
-            && !snapshot.rows.isEmpty
-            && $0.firstType == snapshot.firstType
-            && $0.secondType == snapshot.secondType
-        }
-        dualTypeWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
         fulfilled.forEach { $0.expectation.fulfill() }
     }
 
@@ -4232,25 +4034,6 @@ private final class AdaptiveContinuityRecorder {
         return result
     }
 
-    func expectDualTypeSnapshot(
-        generation: Int,
-        sizeClass: UserInterfaceSizeClass,
-        game: Game,
-        firstType: PokemonType,
-        secondType: PokemonType
-    ) -> XCTestExpectation {
-        let result = XCTestExpectation(description: "Dual-type selections at transition \(generation)")
-        dualTypeWaiters.append(.init(
-            generation: generation,
-            sizeClass: sizeClass,
-            game: game,
-            firstType: firstType,
-            secondType: secondType,
-            expectation: result
-        ))
-        return result
-    }
-
     func expectBattleAssistantSnapshot(
         generation: Int,
         sizeClass: UserInterfaceSizeClass,
@@ -4330,10 +4113,6 @@ private final class AdaptiveContinuityRecorder {
 
     func latestTeamMemberSnapshot(for generation: Int) -> TeamMemberContinuitySnapshot? {
         teamMemberSnapshots.last { $0.generation == generation }
-    }
-
-    func latestDualTypeSnapshot(for generation: Int) -> DualTypeContinuitySnapshot? {
-        dualTypeSnapshots.last { $0.generation == generation }
     }
 
     func latestBattleAssistantSnapshot(for generation: Int) -> BattleAssistantContinuitySnapshot? {
