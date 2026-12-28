@@ -93,8 +93,7 @@ that are not cached; database generation uses only the reviewed repository
 inputs. Developers can run `prepare-tools` to build the tools explicitly.
 
 On GitHub Actions, the CI verifier passes `-skipMacroValidation` to the three
-tool builds and to app and test builds, including test enumeration and
-execution through Xcode. This skips fingerprint validation for every macro in
+tool builds, the app build and the Xcode test commands. This skips fingerprint validation for every macro in
 those commands. Local verification uses Xcode’s usual macro validation. The
 reviewed package lock and package-plugin validation still apply.
 
@@ -448,20 +447,28 @@ calls `python3 Scripts/ci_catalog_verification.py` with `prepare`, `catalog`,
 `app` and `finalize` in separate workflow steps. The `catalog` step owns both
 legacy selection and the scoped native check. [Simulator CI workflow](../../.github/workflows/ci.yml)
 
-Each canonical suite gate records Xcode's compiled test inventory. The
-`DatabasePipelineTests` target uses `xcodebuild build-for-testing` with the
-`platform=macOS,arch=arm64` destination. The bundle runs through
+Simulator suites invoke the checked-in test plans and retain each native result
+bundle. CI requires a successful xcodebuild command and a readable native
+summary with at least one executed test, zero failures and zero skips. It trusts
+Xcode to select and execute the tests specified by the plan and does not
+reconstruct target, bundle or test participation. XCUITest execution remains
+disabled. The registry selects suite, scheme, platform and plan; the checked-in
+`.xctestplan` owns iOS target selection and participation. Each configured iOS
+suite requires a fresh nonempty result bundle and Passed native summary. The
+finalizer checks artifact presence; app-stage validation checks readability and
+summary validity. No separate destination requalification is added. The
+`DatabasePipelineTests` target uses the
+`xcodebuild build-for-testing` command with the `platform=macOS,arch=arm64`
+destination. The bundle runs through
 `Scripts/run-xctest-bundle-with-network-denied`, which invokes
 `/usr/bin/xcrun xctest` with network access denied. The test bundle is at
 `$PIKADEX_RELEASE_BUILD_ROOT/work/DerivedData/Build/Products/Debug/DatabasePipelineTests.xctest`.
 
-The runner reads the required suites, target memberships and disposable
-simulator setting from [the canonical registry](../release-verification-suites.json).
-It keeps the full registry in local and hosted qualification without a second
-hardcoded suite list. Module tests open the catalog through the `PokedexCore`
-bundle. Pipeline tests use temporary SQLite fixtures and fake process runners;
-they do not invoke live crawlers or require Numbers. See `NEW_GAME.md` for the
-released-game workflow.
+The runner reads the required suite names, schemes, platforms and native plans
+from [the canonical registry](../release-verification-suites.json). Module
+tests open the catalog through the `PokedexCore` bundle. Pipeline tests use
+temporary SQLite fixtures and fake process runners. They do not invoke live
+crawlers or require Numbers. See `NEW_GAME.md` for the released-game workflow.
 
 ## 10. CI catalog cache
 
@@ -539,8 +546,7 @@ and native schema before copying the three application resources. Cache
 metadata has a size limit before JSON parsing. Cache-save success does not
 prove GitHub published the entry.
 
-Local and hosted qualification use every suite, target membership and
-disposable simulator requirement from the [canonical registry](../release-verification-suites.json).
+Local and hosted qualification use every required suite from the [canonical registry](../release-verification-suites.json).
 Q09 uses controlled L2 tests of the production selector and provisioning path;
 the mixed-pair negative case needs no additional full-catalog generation or
 hosted campaign. Q12 preserves supported-platform compatibility and the
@@ -566,7 +572,7 @@ Python modules and XCTest targets.
 | T09 interrupted promotion | Stage and exchange the full resource directory; inject interruption at first-party promotion boundaries and verify old-or-new recovery in `PipelineCoordinatorTests`. |
 | T10 packaging error | Copy the exact three application resources only after descriptor and schema checks; open the bundled pair through `PersistenceBootstrapTests`. |
 | T11 authority violation | Inject the native catalog as a read-only `DatabaseReader`; retain the writable user-data authority and verify dependency identity in composition tests. |
-| T12 qualification regression | Run the canonical local and hosted gates using the registry's suite and target inventory, with no skips and retained candidate-bound evidence. |
+| T12 qualification regression | Run the canonical local and hosted gates using the registry's suite selection and checked-in iOS test plans' target selection, with no skips and retained candidate-bound evidence. |
 | T13 excessive coexistence cost | Measure generation, validation, packaging and CI elapsed time separately; keep Q09 and Q12 within their approved L2 and canonical-gate boundaries. |
 
 | Obligation | Required qualification |
@@ -584,7 +590,7 @@ Python modules and XCTest targets.
 | Q11 | Qualify cache miss, exact hit and forced-regeneration paths, retaining separate evidence. |
 | Q12 | Preserve current supported-platform compatibility, read-only native provisioning and Core Data app/widget consumers under existing canonical gates. Separate installed-app campaigns for macOS or Catalyst are outside scope. |
 | Q13 | Give tests and previews independent schema-valid native stores and verify no access to production user data. |
-| Q14 | Use every required suite, target membership and disposable simulator setting from `Scripts/release-verification-suites.json`; keep that registry authoritative. |
+| Q14 | Keep the canonical required-suite registry authoritative. Under the Owner-approved [#85 amendment](https://github.com/danielbyon/PikaDex/issues/85#issuecomment-8115052837), checked-in Xcode plans own native test selection and participation. |
 | Q15 | Update persistence guidance, ADRs and the consumer inventory; keep #59 as the first feature migration and #61 as the separate writable-store cutover. |
 | Q16 | Record measured generation, validation, cache, packaging and CI costs beside workload, input identity, toolchain, machine, file sizes and candidate revision. Label estimates separately. |
 | Q17 | Obtain an independent non-authoring review of the complete candidate diff and review any correction delta. |

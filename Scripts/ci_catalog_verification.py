@@ -347,9 +347,6 @@ class CICatalogVerificationRunner(release.VerificationRunner):
             "initialWorkspaceLock": self.initial_workspace_lock,
             "simulatorDestination": self.simulator_destination,
             "simulatorInfo": self.simulator_info,
-            "uiSimulatorDestination": self.ui_simulator_destination,
-            "uiSimulatorInfo": self.ui_simulator_info,
-            "uiSimulatorOwnerToken": self.ui_simulator_owner_token,
             "cacheFingerprint": self.cache_fingerprint,
             "cacheRestore": self.cache_restore,
             "cacheDecision": self.cache_decision,
@@ -469,21 +466,6 @@ class CICatalogVerificationRunner(release.VerificationRunner):
         self.initial_workspace_lock = state["initialWorkspaceLock"]
         self.simulator_destination = state["simulatorDestination"]
         self.simulator_info = state["simulatorInfo"]
-        ui_destination = state.get("uiSimulatorDestination", "")
-        ui_info = state.get("uiSimulatorInfo", {})
-        self.ui_simulator_owner_token = state.get("uiSimulatorOwnerToken")
-        if (
-            not isinstance(ui_destination, str)
-            or not isinstance(ui_info, dict)
-            or (self.ui_simulator_owner_token is not None and not isinstance(self.ui_simulator_owner_token, str))
-        ):
-            raise release.VerificationError("Catalog verification stage state has invalid disposable simulator fields")
-        self.ui_simulator_destination = ui_destination
-        self.ui_simulator_info = ui_info
-        if self.ui_simulator_owner_token is None:
-            ownership = self.manifest.get("uiSimulatorOwnership")
-            if isinstance(ownership, dict):
-                self.ui_simulator_owner_token = ownership.get("ownerToken")
         self.cache_fingerprint = state["cacheFingerprint"]
         self.cache_restore = state["cacheRestore"]
         self.cache_decision = state["cacheDecision"]
@@ -518,7 +500,7 @@ class CICatalogVerificationRunner(release.VerificationRunner):
         if self.evidence.is_symlink() or (self.evidence.exists() and not self.evidence.is_dir()):
             raise release.VerificationError(f"Cannot preserve evidence at unsafe path: {self.evidence}")
         existing_evidence = self.evidence.exists()
-        if existing_evidence and not self._has_only_current_run_diagnostics():
+        if existing_evidence:
             failure_path = self.evidence / "finalization-failure.json"
             if failure_path.is_symlink() or failure_path.exists():
                 raise release.VerificationError(
@@ -593,60 +575,6 @@ class CICatalogVerificationRunner(release.VerificationRunner):
         self._write_manifest()
         self._save_stage_state()
 
-    def _has_only_current_run_diagnostics(self) -> bool:
-        diagnostics = self.evidence / "hosted-simulator-diagnostics"
-        try:
-            entries = list(self.evidence.iterdir())
-            evidence_information = self.evidence.lstat()
-            diagnostics_information = diagnostics.lstat()
-        except OSError:
-            return False
-        if (
-            not stat.S_ISDIR(evidence_information.st_mode)
-            or evidence_information.st_uid != os.getuid()
-            or evidence_information.st_mode & 0o022
-            or len(entries) != 1
-            or entries[0] != diagnostics
-            or not stat.S_ISDIR(diagnostics_information.st_mode)
-            or diagnostics_information.st_uid != os.getuid()
-            or diagnostics_information.st_mode & 0o022
-        ):
-            return False
-
-        for directory, child_directories, filenames in os.walk(diagnostics, followlinks=False):
-            for name in [*child_directories, *filenames]:
-                path = Path(directory) / name
-                try:
-                    information = path.lstat()
-                except OSError:
-                    return False
-                if (
-                    stat.S_ISLNK(information.st_mode)
-                    or information.st_uid != os.getuid()
-                    or information.st_mode & 0o022
-                    or not (stat.S_ISDIR(information.st_mode) or stat.S_ISREG(information.st_mode))
-                ):
-                    return False
-
-        status_path = diagnostics / "collection-status.txt"
-        try:
-            status = status_path.read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
-            return False
-        observed = {}
-        for line in status.splitlines():
-            key, separator, value = line.partition("=")
-            if separator:
-                observed[key] = value
-        workflow = self._workflow_identity()
-        return (
-            self._workflow_identity_is_complete(workflow)
-            and observed.get("workflow_run_id") == workflow["runId"]
-            and observed.get("workflow_run_attempt") == workflow["runAttempt"]
-            and observed.get("workflow_file_sha") == workflow["workflowSha"]
-            and observed.get("workflow_ref") == workflow["workflowRef"]
-        )
-
     def _restore_from_existing_evidence(self) -> None:
         self._validate_root()
         if not self.evidence.is_dir() or self.evidence.is_symlink():
@@ -691,9 +619,6 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                     pass
         self.suite_records = self.manifest.get("suites", {})
         self.first_failure = self.manifest.get("firstFailure")
-        ownership = self.manifest.get("uiSimulatorOwnership")
-        if isinstance(ownership, dict):
-            self.ui_simulator_owner_token = ownership.get("ownerToken")
         if self.first_failure is not None and (
             not isinstance(self.first_failure, dict)
             or not isinstance(self.first_failure.get("gate"), str)
@@ -1667,7 +1592,6 @@ class CICatalogVerificationRunner(release.VerificationRunner):
                     "message": f"Could not record cache action outcomes: {error}",
                 }
         for name, action in (
-            ("disposable_simulator_cleanup", self._cleanup_disposable_ui_simulator),
             ("source_database_integrity", self._source_database_integrity),
             ("evidence_completeness", self._evidence_completeness),
         ):

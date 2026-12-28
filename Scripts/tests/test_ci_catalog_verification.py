@@ -58,7 +58,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
                 runner = runner_type()
                 pair = {"nativeSha256": "a" * 64, "descriptorSha256": "b" * 64}
                 with patch.object(runner, "_reference_artifacts", return_value={"pair": pair}):
-                    for action in ("build", "build-for-testing", "test", "test-without-building"):
+                    for action in ("build", "build-for-testing", "test"):
                         args = runner._xcode_build_args("PokedexTests", "platform=iOS Simulator", action)
                         self.assertEqual(args.count("-skipMacroValidation"), int(expected))
                         self.assertNotIn("-skipPackagePluginValidation", args)
@@ -75,14 +75,6 @@ class CICatalogVerificationStageTests(unittest.TestCase):
 
         self.assertEqual(identity.get("workflowRef"), os.environ["GITHUB_WORKFLOW_REF"])
         self.assertEqual(identity.get("workflowSha"), os.environ["GITHUB_WORKFLOW_SHA"])
-
-    def test_ci_workflow_keeps_legacy_event_sha_diagnostic(self):
-        workflow_path = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
-        workflow = workflow_path.read_text(encoding="utf-8")
-
-        self.assertIn("printf 'workflow_sha=%s\\n' \"${GITHUB_SHA:-unknown}\"", workflow)
-        self.assertIn("printf 'workflow_file_sha=%s\\n' \"${GITHUB_WORKFLOW_SHA:-unknown}\"", workflow)
-        self.assertIn("printf 'workflow_ref=%s\\n' \"${GITHUB_WORKFLOW_REF:-unknown}\"", workflow)
 
     def test_ci_python_test_step_matches_the_local_preflight_inventory(self):
         workflow_path = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
@@ -1797,53 +1789,6 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         self.assertEqual(state["task"], ci_verification.VERIFICATION_PURPOSE)
         self.assertTrue((self.runner.root_marker).is_file())
 
-    def test_initialization_failure_preserves_current_workflow_diagnostics(self):
-        self.runner.root.mkdir(parents=True)
-        self.runner.root_marker.write_text(
-            "PikaDex A2 verification runner owns this directory.\n",
-            encoding="utf-8",
-        )
-        diagnostics = self.runner.evidence / "hosted-simulator-diagnostics"
-        diagnostics.mkdir(parents=True)
-        status = diagnostics / "collection-status.txt"
-        status.write_text(
-            "workflow_run_id=123456789\n"
-            "workflow_run_attempt=3\n"
-            f"workflow_file_sha={os.environ['GITHUB_WORKFLOW_SHA']}\n"
-            f"workflow_ref={os.environ['GITHUB_WORKFLOW_REF']}\n",
-            encoding="utf-8",
-        )
-
-        self.runner._initialize_failure_evidence("Xcode tools were unavailable")
-
-        self.assertEqual(status.read_text(encoding="utf-8").splitlines()[0], "workflow_run_id=123456789")
-        manifest = json.loads((self.runner.evidence / "manifest.json").read_text())
-        self.assertEqual(manifest["initializationState"], "failed")
-        self.assertEqual(manifest["firstFailure"]["message"], "Xcode tools were unavailable")
-
-    def test_initialization_failure_rejects_diagnostics_from_another_workflow_attempt(self):
-        self.runner.root.mkdir(parents=True)
-        self.runner.root_marker.write_text(
-            "PikaDex A2 verification runner owns this directory.\n",
-            encoding="utf-8",
-        )
-        diagnostics = self.runner.evidence / "hosted-simulator-diagnostics"
-        diagnostics.mkdir(parents=True)
-        status = diagnostics / "collection-status.txt"
-        stale_status = (
-            "workflow_run_id=stale-run\n"
-            "workflow_run_attempt=3\n"
-            f"workflow_file_sha={os.environ['GITHUB_WORKFLOW_SHA']}\n"
-            f"workflow_ref={os.environ['GITHUB_WORKFLOW_REF']}\n"
-        )
-        status.write_text(stale_status, encoding="utf-8")
-
-        with self.assertRaisesRegex(release_verification.VerificationError, "Existing evidence was preserved"):
-            self.runner._initialize_failure_evidence("Xcode tools were unavailable")
-
-        self.assertFalse((self.runner.evidence / "manifest.json").exists())
-        self.assertEqual(status.read_text(encoding="utf-8"), stale_status)
-
     def test_evidence_recovery_records_a_labeled_baseline_when_initialization_was_incomplete(self):
         self._initialize_with_stage_state()
         provenance_path = self.runner.evidence / "provenance.json"
@@ -2014,17 +1959,14 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         with (
             patch.object(self.runner, "_validate_stage_handoff", return_value=None),
             patch.object(self.runner, "_app_build", return_value=None),
-            patch.object(self.runner, "_provision_disposable_ui_simulator", return_value=None),
-            patch.object(self.runner, "_enumerate_suite", return_value=None),
             patch.object(self.runner, "_build_for_testing", return_value=None),
             patch.object(self.runner, "_execute_suite", return_value=None),
         ):
             self.assertEqual(self.runner._app(), 0)
 
         self.assertEqual(self.runner.gates["stage_handoff_validation"]["status"], "passed")
-        self.assertEqual(self.runner.gates["disposable_simulator_provision"]["status"], "passed")
         for suite in self.runner.configuration["suites"]:
-            self.assertEqual(self.runner.gates[f"enumerate_{suite['name']}"]["status"], "passed")
+            self.assertNotIn(f"enumerate_{suite['name']}", self.runner.gates)
             self.assertEqual(self.runner.gates[f"execute_{suite['name']}"]["status"], "passed")
 
     def test_modules_commands_keep_existing_actions_and_macro_scope(self):
@@ -2032,7 +1974,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
                                       (ci_verification.CICatalogVerificationRunner, 1)):
             with patch.dict(os.environ, GITHUB_ACTIONS="true"):
                 runner = runner_type()
-            suite = runner._modules_suite()
+            suite = next(s for s in runner.configuration["suites"] if s["name"] == "Modules")
             destination = "platform=iOS Simulator,id=base"
             runner.simulator_destination = destination
             runner.suite_records["Modules"] = {}
@@ -2042,58 +1984,31 @@ class CICatalogVerificationStageTests(unittest.TestCase):
                 patch.object(runner, "_reference_artifacts", return_value={"pair": {
                     "nativeSha256": "a" * 64, "descriptorSha256": "b" * 64,
                 }}),
-                patch.object(runner, "_require_process", side_effect=RuntimeError("captured")) as enumeration,
                 patch.object(runner, "_run_process", side_effect=RuntimeError("captured")) as execution,
             ):
                 with self.assertRaisesRegex(RuntimeError, "captured"):
-                    runner._enumerate_suite(suite, self.root / "enumeration")
-                with self.assertRaisesRegex(RuntimeError, "captured"):
                     runner._execute_suite(suite, self.root / "execution")
-            for call in (enumeration, execution):
-                command = call.call_args.args[0]
-                self.assertEqual(command[1], "test")
-                self.assertEqual(command[command.index("-destination") + 1], destination)
-                self.assertEqual(command.count("-skipMacroValidation"), expected)
-                self.assertNotIn("-skipPackagePluginValidation", command)
-                self.assertTrue(set(release_verification.XCODE_OFFLINE_FLAGS).issubset(command))
-                self.assertEqual("-enumerate-tests" in command, call is enumeration)
-                self.assertEqual(command[command.index("-testLanguage") + 1], "en")
-                self.assertEqual(command[command.index("-testRegion") + 1], "US")
-            self.assertEqual(enumeration.call_args.args[2]["TEST_RUNNER_TZ"], "UTC")
+            command = execution.call_args.args[0]
+            self.assertEqual(command[1], "test")
+            self.assertEqual(command[command.index("-destination") + 1], destination)
+            self.assertEqual(command[command.index("-testPlan") + 1], "ModulesNative")
+            self.assertEqual(command.count("-skipMacroValidation"), expected)
+            self.assertNotIn("-skipPackagePluginValidation", command)
+            self.assertTrue(set(release_verification.XCODE_OFFLINE_FLAGS).issubset(command))
+            self.assertNotIn("-enumerate-tests", command)
+            self.assertEqual(command[command.index("-testLanguage") + 1], "en")
+            self.assertEqual(command[command.index("-testRegion") + 1], "US")
             self.assertEqual(execution.call_args.kwargs["env"]["TEST_RUNNER_TZ"], "UTC")
 
-    def test_stage_state_retains_disposable_simulator_ownership_fields(self):
-        self._initialize_with_stage_state()
-        self.runner.ui_simulator_destination = "platform=iOS Simulator,id=B3DFF729-23BC-4A48-91D4-6DF11BDA04F4"
-        self.runner.ui_simulator_info = {
-            "name": "PikaDex User Journey Disposable test",
-            "identifier": "B3DFF729-23BC-4A48-91D4-6DF11BDA04F4",
-            "runtime": "com.apple.CoreSimulator.SimRuntime.iOS-27-0",
-            "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17",
-        }
-        self.runner.ui_simulator_owner_token = "owner-token"
-        self.runner._save_stage_state()
-
-        resumed = ci_verification.CICatalogVerificationRunner()
-        resumed._load_stage_state()
-
-        self.assertEqual(resumed.ui_simulator_destination, self.runner.ui_simulator_destination)
-        self.assertEqual(resumed.ui_simulator_info, self.runner.ui_simulator_info)
-        self.assertEqual(resumed.ui_simulator_owner_token, "owner-token")
-
-    def test_optional_simulator_collection_brackets_unconditional_finalization(self):
+    def test_ci_always_finalizes_and_uploads_after_app(self):
         workflow = (ci_verification.release.REPOSITORY_ROOT / ".github/workflows/ci.yml").read_text()
-        snapshot = workflow.index("Scripts.capture_simulator_failure snapshot")
-        finalize = workflow.index("      - name: Finalize verification evidence")
-        collect = workflow.index("      - name: Collect simulator failure logs")
-        upload = workflow.index("      - name: Upload verification evidence")
-        self.assertLess(snapshot, finalize)
-        self.assertLess(finalize, collect)
-        self.assertLess(collect, upload)
-        self.assertIn("if: always()", workflow[finalize:collect])
-        self.assertNotIn("continue-on-error", workflow[finalize:collect])
-        self.assertIn("continue-on-error: true", workflow[collect:upload])
-        self.assertIn("--publish-staged", workflow[:snapshot])
+        app = workflow.index("      - name: Build app and run canonical suites")
+        finalize = workflow.index("      - name: Finalize verification evidence", app)
+        upload = workflow.index("      - name: Upload verification evidence", finalize)
+        self.assertIn("run: python3 Scripts/ci_catalog_verification.py app", workflow[app:finalize])
+        self.assertIn("if: always()", workflow[finalize:upload])
+        self.assertNotIn("continue-on-error", workflow[finalize:upload])
+        self.assertIn("if: always()", workflow[upload:])
 
     def test_finalize_keeps_success_when_optional_diagnostics_are_absent(self):
         self._initialize_with_stage_state()
@@ -2103,27 +2018,24 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         }
         with (
             patch.dict(os.environ, outcomes),
-            patch.object(self.runner, "_cleanup_disposable_ui_simulator", return_value=None) as cleanup,
             patch.object(self.runner, "_record_cache_action_outcomes"),
             patch.object(self.runner, "_source_database_integrity", return_value=None),
             patch.object(self.runner, "_evidence_completeness", return_value=None),
         ):
             self.assertEqual(self.runner._finalize(), 0)
-        cleanup.assert_called_once()
         self.assertIsNone(self.runner.first_failure)
 
-    def test_finalize_runs_simulator_cleanup_without_replacing_app_failure(self):
+    def test_finalize_preserves_app_failure(self):
         self._initialize_with_stage_state()
         self.runner.first_failure = {
-            "gate": "execute_UserJourneyUITests",
+            "gate": "execute_PokedexTests",
             "exitCode": 2,
             "failureKind": "test_failure",
-            "message": "UI assertion failed",
+            "message": "App assertion failed",
         }
         self.runner._save_stage_state()
 
         with (
-            patch.object(self.runner, "_cleanup_disposable_ui_simulator", return_value=None) as cleanup,
             patch.object(self.runner, "_record_cache_action_outcomes", return_value=None),
             patch.object(self.runner, "_source_database_integrity", return_value=None),
             patch.object(self.runner, "_evidence_completeness", return_value=None),
@@ -2131,9 +2043,8 @@ class CICatalogVerificationStageTests(unittest.TestCase):
         ):
             result = self.runner._finalize()
 
-        cleanup.assert_called_once()
         self.assertEqual(result, 2)
-        self.assertEqual(self.runner.first_failure["gate"], "execute_UserJourneyUITests")
+        self.assertEqual(self.runner.first_failure["gate"], "execute_PokedexTests")
 
     def test_app_stage_rejects_missing_catalog_prerequisite_gate_without_running_build(self):
         self._initialize_with_stage_state()

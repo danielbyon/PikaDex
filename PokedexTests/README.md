@@ -12,11 +12,29 @@ stores. Its Team URL case invokes the production callback on a mounted root and
 checks the selected game and live navigation state without requesting OS URL
 delivery.
 
-`UserJourneyUITests` covers application wiring that lower layers cannot establish.
-It uses the verifier's isolated UI simulator. `Modules` includes feature behavior
-and direct production rendering. Derive active cases from the current candidate
-and [suite registry](../Scripts/release-verification-suites.json). Apply the
-[testing boundary](../docs/agents/feature-architecture.md) to every target.
+The [#85 decision](https://github.com/danielbyon/PikaDex/issues/85#issuecomment-8082841102)
+retires XCUITest execution. Keep the Swift source for reference only. The
+[suite registry](../Scripts/release-verification-suites.json) selects unit
+bundles. Use the [testing boundary](../docs/agents/feature-architecture.md)
+when reviewing the following open application wiring claims under #54, #58
+and #70. Existing domain and rendering checks cover parts of these flows.
+None establishes the whole journey.
+
+| Former journey | Remaining claim to check in application code |
+| --- | --- |
+| Storage full | Block startup until acknowledgment and request termination. |
+| Home and game selection | Apply game-specific section availability after selection. |
+| Pokémon search | Route a selected result to its detail and related ability. |
+| Reference sections | Open the selected move, ability, item, location and nature. Follow type links to moves and machines. |
+| Teams | Save a team and member edits, then reopen the saved member. |
+| Dual Type selection | Bind both selections to the displayed effectiveness. |
+| Dual Type navigation | Open the West Sea form and preserve the return path. |
+| Battle Assistant | Update move guidance for the selected Pokémon and level. |
+| Settings and Store | Keep the height preference across relaunch. Show the unavailable store state, hide restore and handle dismissal. |
+
+Use focused integration, reducer, rendering or accessibility checks where a
+claim remains unique. #59 stays paused. The built package check covers
+extension linkage and duplicate catalogs. It makes no claim about installation.
 
 Reusable domain contracts belong to `PokedexCoreTests` and run through the shared `Modules` scheme:
 
