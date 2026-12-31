@@ -120,14 +120,18 @@ final class TeamPersistenceTests: XCTestCase {
         XCTAssertEqual(probe.outcomes, [.noWriter])
     }
 
-    func testSettlementWithoutAPendingEditDoesNotWrite() async {
+    func testSettlementWithoutAPendingEditDoesNotWrite() async throws {
         let probe = TerminationProbe()
+        var expire: (@Sendable () -> Void)?
         let storage = RecordingTeamStorage()
-        let coordinator = StorageFailureCoordinator(terminate: probe.record)
+        let coordinator = StorageFailureCoordinator(schedule: { expire = $0 }, terminate: probe.record)
         coordinator.block(teamStore: DefaultTeamStore(storage: storage))
         coordinator.acknowledge()
         await fulfillment(of: [probe.called], timeout: 2)
         XCTAssertEqual(storage.saveCount, 0)
+        XCTAssertEqual(probe.outcomes, [.noPendingWork])
+        let deadline = try XCTUnwrap(expire)
+        deadline()
         XCTAssertEqual(probe.outcomes, [.noPendingWork])
     }
 
