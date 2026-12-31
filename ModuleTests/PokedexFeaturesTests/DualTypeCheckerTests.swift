@@ -264,6 +264,125 @@ import Testing
         #expect(store.state.rows.isEmpty)
     }
 
+    @Test func consecutiveInitialSelectionsKeepLatestRowsAfterCancelledReadsReturn() async {
+        typealias PendingRead = (
+            Game,
+            PokemonType,
+            PokemonType,
+            CheckedContinuation<[TypeMatch], Never>
+        )
+        let (pendingReads, signal) = AsyncStream<PendingRead>.makeStream()
+        defer { signal.finish() }
+        let completions = LockIsolated<[(PokemonType, PokemonType, Bool)]>([])
+        let navigatedRows = LockIsolated<[TypeMatch]>([])
+        let initialRow = Self.row
+        let intermediateRow = TypeMatch(
+            game: .sword,
+            speciesIndex: 130,
+            ordinal: 0,
+            number: 130,
+            pokemonName: "Gyarados",
+            formName: "Gyarados",
+            primary: .water,
+            secondary: .flying
+        )
+        let latestRow = TypeMatch(
+            game: .sword,
+            speciesIndex: 423,
+            ordinal: 0,
+            number: 423,
+            pokemonName: "Gastrodon",
+            formName: "Gastrodon",
+            primary: .water,
+            secondary: .ground
+        )
+        let store = TestStore(initialState: DualTypeChecker.State(game: .sword)) {
+            DualTypeChecker { row in
+                navigatedRows.withValue { $0.append(row) }
+                return true
+            }
+        } withDependencies: {
+            $0.typeMatches = .init { game, primary, secondary in
+                let rows: [TypeMatch] = await withCheckedContinuation { continuation in
+                    signal.yield((game, primary, secondary, continuation))
+                }
+                completions.withValue {
+                    $0.append((primary, secondary, Task.isCancelled))
+                }
+                return rows
+            }
+        }
+        var requests = pendingReads.makeAsyncIterator()
+
+        await store.send(.appeared) {
+            $0.loading = true
+            $0.generation = 1
+        }
+        guard let initialRequest = await requests.next() else {
+            Issue.record("The initial type-match request did not start")
+            return
+        }
+        #expect(initialRequest.0 == .sword)
+        #expect(initialRequest.1 == .fire)
+        #expect(initialRequest.2 == .flying)
+
+        await store.send(.primaryChanged(.water)) {
+            $0.selection.primary = .water
+            $0.loading = true
+            $0.generation = 2
+        }
+        guard let intermediateRequest = await requests.next() else {
+            Issue.record("The first replacement type-match request did not start")
+            return
+        }
+        #expect(intermediateRequest.0 == .sword)
+        #expect(intermediateRequest.1 == .water)
+        #expect(intermediateRequest.2 == .flying)
+
+        await store.send(.secondaryChanged(.ground)) {
+            $0.selection.secondary = .ground
+            $0.loading = true
+            $0.generation = 3
+        }
+        guard let latestRequest = await requests.next() else {
+            Issue.record("The final replacement type-match request did not start")
+            return
+        }
+        #expect(latestRequest.0 == .sword)
+        #expect(latestRequest.1 == .water)
+        #expect(latestRequest.2 == .ground)
+
+        latestRequest.3.resume(returning: [latestRow])
+        await store.receive(.response(3, [latestRow])) {
+            $0.loading = false
+            $0.rows = [latestRow]
+            $0.loaded = $0.selection
+        }
+
+        initialRequest.3.resume(returning: [initialRow])
+        intermediateRequest.3.resume(returning: [intermediateRow])
+        await store.finish()
+
+        let completedReads = completions.value
+        #expect(completedReads.count == 3)
+        #expect(completedReads.contains { $0.0 == .fire && $0.1 == .flying && $0.2 })
+        #expect(completedReads.contains { $0.0 == .water && $0.1 == .flying && $0.2 })
+        #expect(completedReads.contains { $0.0 == .water && $0.1 == .ground && !$0.2 })
+        #expect(store.state.selection.primary == .water)
+        #expect(store.state.selection.secondary == .ground)
+        #expect(store.state.generation == 3)
+        #expect(store.state.rows == [latestRow])
+        #expect(store.state.loaded == store.state.selection)
+        #expect(!store.state.loading)
+        #expect(!store.state.failed)
+        #expect(store.state.canNavigate)
+
+        await store.send(.selected(latestRow))
+        await store.send(.selected(initialRow))
+        await store.finish()
+        #expect(navigatedRows.value == [latestRow])
+    }
+
     @Test func missingDestinationCanBeDismissedAndSelectedAgain() async {
         let row = Self.row
         var state = DualTypeChecker.State(game: .sword)
