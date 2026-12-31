@@ -1,5 +1,36 @@
 # PikaDex
 
+## Swift formatting
+
+Select Xcode and run `make bootstrap` from the primary checkout or a linked
+worktree that contains this migration. Git shares hooks across worktrees,
+so wait until other writers are idle before installing. Bootstrap installs
+`git-format-staged` through Homebrew if missing and adds a pre-commit hook
+alongside the existing TokenSave hooks. It leaves custom hook paths and
+existing hooks alone.
+
+The hook skips older branches only when both `HEAD` and the index lack
+`.swift-format`, `Scripts/swift-format` and `Scripts/bootstrap-swift-format`.
+If you maintain a custom pre-commit hook, integrate the guarded entry from
+[`Scripts/bootstrap-swift-format`](Scripts/bootstrap-swift-format) and
+propagate failures.
+
+Use `make format` to rewrite tracked Swift files in place and `make lint` to
+check them without editing. Stage new files to include them. Both commands
+use Xcode's `xcrun swift-format` and the root `.swift-format`. CI uses Xcode
+27.2 (27B52). The older `.swiftformat` belongs to a different tool.
+[The source list](Scripts/swift-format) excludes SwiftGen output, UI automation,
+dependencies, build caches and the frozen move baseline's `CaptureReads.swift`.
+The baseline manifest checks that file's exact bytes.
+
+Stage your changes with `git add` or `git add -p`, then run plain `git commit`.
+The hook checks that `.swift-format` and `Scripts/swift-format` match the index,
+formats staged Swift, checks those blobs and runs strict lint on the working
+tree. An unstaged violation can block the commit. A failed hook can leave
+formatting staged, and a patch warning means the working copy may still
+need formatting. Inspect both `git diff --cached` and `git diff`, reconcile
+the changes and stage only the intended hunks before retrying.
+
 ## Production source layout
 
 The production application target is `Pokedex`, which produces `PikaDex.app`.

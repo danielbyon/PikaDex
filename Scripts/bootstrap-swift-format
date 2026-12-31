@@ -1,0 +1,49 @@
+#!/bin/bash
+set -euo pipefail
+
+fail() {
+  echo "$*" >&2
+  exit 1
+}
+
+git rev-parse --show-toplevel >/dev/null
+xcrun swift-format --version
+if git config --get core.hooksPath >/dev/null; then
+  fail "Custom core.hooksPath detected. See README.md for pre-commit integration."
+fi
+
+hook=$(git rev-parse --git-path hooks/pre-commit)
+entry='#!/bin/bash
+set -euo pipefail
+
+# Historical checkouts share this hook. Check both trees so staging the
+# migration enables checks and staging its removal cannot skip them.
+markers=(.swift-format Scripts/swift-format Scripts/bootstrap-swift-format)
+committed=$(git ls-tree --name-only HEAD -- "${markers[@]}")
+indexed=$(git ls-files --cached -- "${markers[@]}")
+if [[ -z "$committed$indexed" ]]; then
+  exit 0
+fi
+if ! git show :Scripts/swift-format | cmp -s Scripts/swift-format -; then
+  echo "Reconcile Scripts/swift-format with the commit index before committing." >&2
+  exit 1
+fi
+exec bash Scripts/swift-format staged'
+if [[ -e "$hook" || -L "$hook" ]]; then
+  if [[ -L "$hook" || ! -f "$hook" ]] || ! printf '%s\n' "$entry" | cmp -s "$hook" -; then
+    fail "Existing pre-commit hook at $hook. See README.md for pre-commit integration."
+  fi
+  [[ -x "$hook" ]] || fail "Existing pre-commit hook at $hook is disabled. Review it before enabling it."
+fi
+
+if ! command -v git-format-staged >/dev/null; then
+  command -v brew >/dev/null || fail "Install Homebrew or provide git-format-staged on PATH."
+  brew install git-format-staged
+fi
+git-format-staged --version
+
+if [[ ! -e "$hook" ]]; then
+  mkdir -p "$(dirname "$hook")"
+  (set -C; printf '%s\n' "$entry" > "$hook")
+  chmod +x "$hook"
+fi

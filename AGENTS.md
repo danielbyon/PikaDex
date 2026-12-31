@@ -1,5 +1,15 @@
 ## Agent skills
 
+### Swift formatting
+
+Run `make bootstrap` from a migrated checkout only when other writers are idle.
+Keep existing hooks intact. The shared pre-commit hook skips older checkouts.
+Stage with `git add` or `git add -p` and use plain `git commit`. Run `make lint`
+on the working tree. After a hook failure or patch warning, inspect
+`git diff --cached` and `git diff` before restaging. See
+[Swift formatting](README.md#swift-formatting) for setup and recovery.
+Leave generated Swift and XCUITest sources untouched. Never run XCUITests.
+
 ### Issue tracker
 
 Issues and specs live in GitHub Issues for `danielbyon/PikaDex`; use the `gh` CLI. See `docs/agents/issue-tracker.md`.
