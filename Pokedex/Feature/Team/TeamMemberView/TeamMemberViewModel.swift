@@ -19,6 +19,8 @@ public final class TeamMemberViewModel: ObservableObject {
     PokemonDetailFormFilter(pokemonName: teamMember.pokemon, formName: teamMember.formName, game: teamMember.game)
   }
 
+  // The selected team member requires a matching catalog form.
+  // swift-format-ignore: NeverForceUnwrap, NeverUseForceTry
   var pokemonForm: PokemonDetailForm { try! dataStore.fetch(PokemonDetailForm.self, filter: pokemonFormFilter).first! }
 
   /// Looks up the member's form in the data store captured by this model.
@@ -145,12 +147,14 @@ public final class TeamMemberViewModel: ObservableObject {
 }
 
 extension TeamMemberViewModel: @MainActor Equatable {
+  /// Compares the edited member and the original team.
   public static func == (lhs: TeamMemberViewModel, rhs: TeamMemberViewModel) -> Bool {
     lhs.teamMember == rhs.teamMember && lhs.initialTeam == rhs.initialTeam
   }
 }
 
 extension TeamMemberViewModel: @MainActor Hashable {
+  /// Hashes the fields used to compare team member view model values.
   public func hash(into hasher: inout Hasher) {
     hasher.combine(teamMember.internalID)
     hasher.combine(initialTeam.internalID)

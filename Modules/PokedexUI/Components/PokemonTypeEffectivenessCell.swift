@@ -8,6 +8,7 @@
 import PokedexCore
 import SwiftUI
 
+/// A list row for Pokémon type effectiveness details.
 public struct PokemonTypeEffectivenessCell: View {
   let type: PokemonType
   let value: Double
@@ -29,6 +30,7 @@ public struct PokemonTypeEffectivenessCell: View {
     }
   }
 
+  /// The formatted multiplier alongside its type.
   public var body: some View {
     HStack(spacing: 2.0) {
       Text(formattedValue).font(.system(isSmall ? .caption : .body, design: .monospaced))
@@ -40,6 +42,7 @@ public struct PokemonTypeEffectivenessCell: View {
     .accessibilityElement(children: .ignore).accessibilityLabel(type.rawValue).accessibilityValue(formattedValue)
   }
 
+  /// Pairs a type badge with its damage multiplier.
   public init(type: PokemonType, value: Double, equalWidths: Bool = true, isSmall: Bool = true) {
     self.type = type
     self.value = value

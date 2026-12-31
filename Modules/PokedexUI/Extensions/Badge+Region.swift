@@ -8,6 +8,7 @@
 import DesignSystem
 
 extension Badge {
+  /// Uses the region's label and color.
   public init(region: Region, equalWidths: Bool = false) {
     self.init(title: region.name, fillColor: region.color, equalWidths: equalWidths)
   }

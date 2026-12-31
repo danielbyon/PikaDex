@@ -8,6 +8,7 @@
 
 import Foundation
 
+/// Ways a player can encounter a wild Pokémon.
 public enum CaptureMethod: String {
   case berryPiles = "Berry Piles"
   case flying = "Flying"

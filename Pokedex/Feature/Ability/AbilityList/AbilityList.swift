@@ -8,12 +8,14 @@
 import PokedexUI
 import SwiftUI
 
+/// A browsable list of ability entries.
 public struct AbilityList: View {
   @Query
   private var abilities: QueryResults<Ability>
 
   private let game: Game
 
+  /// Search results for the current ability query.
   public var body: some View {
     SearchableList(
       items: abilities,
@@ -29,6 +31,7 @@ public struct AbilityList: View {
     .onAppear { $abilities.wrappedValue = .init(game: game) }
   }
 
+  /// Lists abilities for the given game.
   public init(game: Game) { self.game = game }
 }
 

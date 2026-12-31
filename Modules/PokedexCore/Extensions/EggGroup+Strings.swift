@@ -9,6 +9,7 @@
 import Foundation
 
 extension EggGroup {
+  /// Display title for this egg group.
   public var title: String {
     switch self {
     case .amorphous, .bug, .ditto, .dragon, .fairy, .field, .flying, .grass, .humanLike, .mineral, .monster,

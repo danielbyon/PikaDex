@@ -114,7 +114,7 @@ final class StoreViewModel: ObservableObject {
 
   private func updateProducts(with products: [SKProduct]) {
     var productsByidentifier: [String: SKProduct] = [:]
-    products.forEach { productsByidentifier[$0.productIdentifier] = $0 }
+    for product in products { productsByidentifier[product.productIdentifier] = product }
 
     let allConsoleProducts = PokepediaProduct.allConsoleProductsInOrder
       .compactMap { productsByidentifier[$0.productIdentifier] }

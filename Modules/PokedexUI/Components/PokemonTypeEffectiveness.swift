@@ -8,6 +8,7 @@
 import PokedexCore
 import SwiftUI
 
+/// Displays damage multipliers by type.
 public struct PokemonTypeEffectiveness: View {
   private let typeViewModels: [PokemonTypeEffectivenessViewModel]
 
@@ -17,6 +18,7 @@ public struct PokemonTypeEffectiveness: View {
   private var minimumColumnWidth: CGFloat { dynamicTypeSize.isAccessibilitySize ? 180 : 140 }
   private var maximumColumnWidth: CGFloat { dynamicTypeSize.isAccessibilitySize ? 240 : 180 }
 
+  /// An adaptive grid of type matchups.
   public var body: some View {
     LazyVGrid(
       columns: [GridItem(.adaptive(minimum: minimumColumnWidth, maximum: maximumColumnWidth), spacing: 8.0)],
@@ -27,6 +29,7 @@ public struct PokemonTypeEffectiveness: View {
     }
   }
 
+  /// Displays the chosen matchup direction for the selected types.
   public init(primaryType: PokemonType, secondaryType: PokemonType?, kind: TypeEffectiveness.Kind, game: Game) {
     typeViewModels = TypeEffectiveness(primary: primaryType, secondary: secondaryType)
       .orderedTypeValues(for: kind, generation: game.typeEffectivenessRulesGeneration)
@@ -50,6 +53,8 @@ extension TypeEffectiveness {
     for kind: TypeEffectiveness.Kind,
     generation: Generation,
   ) -> [PokemonTypeEffectivenessViewModel] {
+    // The display order must include every type being sorted.
+    // swift-format-ignore: NeverForceUnwrap
     PokemonType.allCases
       .sorted { PokemonType.allTypesByOrder.firstIndex(of: $0)! < PokemonType.allTypesByOrder.firstIndex(of: $1)! }
       .map {

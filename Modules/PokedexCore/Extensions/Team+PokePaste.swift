@@ -9,6 +9,7 @@
 import Foundation
 
 extension Team {
+  /// Team description in PokéPaste format.
   public var pokePaste: String {
     func renderNameLine(_ member: TeamMember) -> String {
       var components: [String] = []

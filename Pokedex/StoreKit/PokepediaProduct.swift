@@ -52,7 +52,7 @@ extension PokepediaProduct {
 
   static let allTipProductsInOrder: [PokepediaProduct] = [.smallTip, .mediumTip, .largeTip]
 
-  /// Discount values for applicable product identifiers, in percent
+  /// Discount values for applicable product identifiers, in percent.
   static let allBundleDiscounts: [String: Int] = [
     Self.allGames.productIdentifier: 64, Self.all3DSGames.productIdentifier: 50, Self.allDSGames.productIdentifier: 50,
     Self.allGameBoyGames.productIdentifier: 50,
@@ -90,34 +90,37 @@ extension PokepediaProduct {
     var value: Int64 = 0
     switch self {
     case .all3DSGames:
-      [Game.x, .y, .omegaRuby, .alphaSapphire, .sun, .moon, .ultraSun, .ultraMoon].forEach { value |= $0.bitwiseValue }
+      for game in [Game.x, .y, .omegaRuby, .alphaSapphire, .sun, .moon, .ultraSun, .ultraMoon] {
+        value |= game.bitwiseValue
+      }
     case .allDSGames:
-      [Game.diamond, .pearl, .platinum, .heartGold, .soulSilver, .black, .white, .black2, .white2]
-        .forEach { value |= $0.bitwiseValue }
+      for game in [Game.diamond, .pearl, .platinum, .heartGold, .soulSilver, .black, .white, .black2, .white2] {
+        value |= game.bitwiseValue
+      }
     case .allGameBoyGames:
-      [Game.red, .blue, .yellow, .gold, .silver, .crystal, .ruby, .sapphire, .emerald, .fireRed, .leafGreen]
-        .forEach { value |= $0.bitwiseValue }
+      for game in [
+        Game.red, .blue, .yellow, .gold, .silver, .crystal, .ruby, .sapphire, .emerald, .fireRed, .leafGreen,
+      ] { value |= game.bitwiseValue }
     case .allSwitchGames:
-      [
+      for game in [
         Game.letsGoPikachu, .letsGoEevee, .sword, .shield, .brilliantDiamond, .shiningPearl, .legendsArceus, .scarlet,
         .violet,
-      ]
-      .forEach { value |= $0.bitwiseValue }
-    case .allGames: Game.allDatasets.forEach { value |= $0.bitwiseValue }
-    case .generation1: Generation.i.games.forEach { value |= $0.bitwiseValue }
-    case .generation2: Generation.ii.games.forEach { value |= $0.bitwiseValue }
-    case .rubySapphireEmerald: [Game.ruby, .sapphire, .emerald].forEach { value |= $0.bitwiseValue }
-    case .fireRedLeafGreen: [Game.fireRed, .leafGreen].forEach { value |= $0.bitwiseValue }
-    case .diamondPearlPlatinum: [Game.diamond, .pearl, .platinum].forEach { value |= $0.bitwiseValue }
-    case .heartGoldSoulSilver: [Game.heartGold, .soulSilver].forEach { value |= $0.bitwiseValue }
-    case .blackWhite: [Game.black, .white].forEach { value |= $0.bitwiseValue }
-    case .black2White2: [Game.black2, .white2].forEach { value |= $0.bitwiseValue }
-    case .xY: [Game.x, .y].forEach { value |= $0.bitwiseValue }
-    case .omegaRubyAlphaSapphire: [Game.omegaRuby, .alphaSapphire].forEach { value |= $0.bitwiseValue }
-    case .sunMoon: [Game.sun, .moon].forEach { value |= $0.bitwiseValue }
-    case .ultraSunUltraMoon: [Game.ultraSun, .ultraMoon].forEach { value |= $0.bitwiseValue }
-    case .letsGoPikachuLetsGoEevee: [Game.letsGoPikachu, .letsGoEevee].forEach { value |= $0.bitwiseValue }
-    case .swordShield: [Game.sword, .shield].forEach { value |= $0.bitwiseValue }
+      ] { value |= game.bitwiseValue }
+    case .allGames: for game in Game.allDatasets { value |= game.bitwiseValue }
+    case .generation1: for game in Generation.i.games { value |= game.bitwiseValue }
+    case .generation2: for game in Generation.ii.games { value |= game.bitwiseValue }
+    case .rubySapphireEmerald: for game in [Game.ruby, .sapphire, .emerald] { value |= game.bitwiseValue }
+    case .fireRedLeafGreen: for game in [Game.fireRed, .leafGreen] { value |= game.bitwiseValue }
+    case .diamondPearlPlatinum: for game in [Game.diamond, .pearl, .platinum] { value |= game.bitwiseValue }
+    case .heartGoldSoulSilver: for game in [Game.heartGold, .soulSilver] { value |= game.bitwiseValue }
+    case .blackWhite: for game in [Game.black, .white] { value |= game.bitwiseValue }
+    case .black2White2: for game in [Game.black2, .white2] { value |= game.bitwiseValue }
+    case .xY: for game in [Game.x, .y] { value |= game.bitwiseValue }
+    case .omegaRubyAlphaSapphire: for game in [Game.omegaRuby, .alphaSapphire] { value |= game.bitwiseValue }
+    case .sunMoon: for game in [Game.sun, .moon] { value |= game.bitwiseValue }
+    case .ultraSunUltraMoon: for game in [Game.ultraSun, .ultraMoon] { value |= game.bitwiseValue }
+    case .letsGoPikachuLetsGoEevee: for game in [Game.letsGoPikachu, .letsGoEevee] { value |= game.bitwiseValue }
+    case .swordShield: for game in [Game.sword, .shield] { value |= game.bitwiseValue }
     case .smallTip, .mediumTip, .largeTip: break
     }
     return value

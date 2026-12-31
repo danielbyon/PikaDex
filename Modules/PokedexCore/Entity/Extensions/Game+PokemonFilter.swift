@@ -9,10 +9,12 @@
 import Foundation
 
 extension Game {
+  /// Filter for the National Pokédex.
   public var nationalFilterBy: StoredPokemon.Filter.FilterBy {
     .init(title: "All Pokémon in \(title)", keyPath: #keyPath(StoredPokemon.z_index))
   }
 
+  /// Pokédex filters available for the selected game.
   public var filterBys: [StoredPokemon.Filter.FilterBy] {
     var filters = [nationalFilterBy]
     switch self {

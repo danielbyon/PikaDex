@@ -8,6 +8,7 @@
 import DesignSystem
 
 extension Badge {
+  /// Uses the move category's label and color.
   public init(moveCategory: MoveCategory, equalWidths: Bool = false, isSmall: Bool = false) {
     self.init(title: moveCategory.title, fillColor: moveCategory.uiColor, equalWidths: equalWidths, isSmall: isSmall)
   }

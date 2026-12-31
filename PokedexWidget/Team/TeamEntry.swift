@@ -19,6 +19,7 @@ struct TeamEntry: TimelineEntry {
   let game: String?
 
   /// The URL attached to the widget's populated root content.
+  ///
   /// Opens the Teams section using the identity represented by this entry.
   var widgetURL: URL? {
     guard teamName != nil else { return nil }

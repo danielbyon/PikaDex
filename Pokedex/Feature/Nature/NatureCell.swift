@@ -8,9 +8,11 @@
 import PokedexUI
 import SwiftUI
 
+/// A list row for nature details.
 public struct NatureCell: View {
   let viewModel: NatureCellViewModel
 
+  /// A card summarizing the selected nature.
   public var body: some View {
     Card {
       VStack(alignment: .leading, spacing: 8.0) {
@@ -47,6 +49,7 @@ public struct NatureCell: View {
     }
   }
 
+  /// Displays the nature's effects from its view model.
   public init(viewModel: NatureCellViewModel) { self.viewModel = viewModel }
 }
 

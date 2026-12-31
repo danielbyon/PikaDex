@@ -8,6 +8,7 @@
 import PokedexUI
 import SwiftUI
 
+/// Lists moves a form can learn by the selected method.
 public struct PokemonLearnsetView: View {
   @Query
   private var entries: QueryResults<LearnsetEntry>
@@ -19,6 +20,7 @@ public struct PokemonLearnsetView: View {
 
   private var title: String { selectedLearnsetType.rawValue }
 
+  /// The moves for the selected learning method and controls for switching methods.
   public var body: some View {
     VStack {
       SegmentedControl(selectedSegment: $selectedLearnsetType, segments: LearnsetType.allCases(for: game))
@@ -42,6 +44,7 @@ public struct PokemonLearnsetView: View {
     .onChange(of: selectedLearnsetType) { _, newLearnsetType in updateQueryFilter(learnsetType: newLearnsetType) }
   }
 
+  /// Lists the form's moves for the selected game and learning method.
   public init(form: PokemonDetailForm, game: Game, learnsetType: LearnsetType) {
     self.form = form
     self.game = game

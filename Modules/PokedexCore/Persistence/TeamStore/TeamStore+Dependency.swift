@@ -23,6 +23,7 @@ private struct TeamStoreKey: DependencyKey {
 }
 
 extension DependencyValues {
+  /// Shared access to the team's current data.
   public var teamStore: TeamStore {
     get { self[TeamStoreKey.self].store }
     set { self[TeamStoreKey.self] = TeamStoreDependencyValue(store: newValue) }

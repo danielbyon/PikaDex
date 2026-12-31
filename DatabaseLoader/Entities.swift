@@ -88,13 +88,23 @@ struct BulbapediaBerry: Decodable {
   private let bitter: String?
   private let sour: String?
 
+  // The legacy loader treats invalid source fields and missing references as fatal.
+  // swift-format-ignore: NeverForceUnwrap
   var berryGame: Game { Game(rawValue: game)! }
+  // swift-format-ignore: NeverForceUnwrap
   var generationIntroduced: Generation { Generation(rawValue: Int(generation)!)! }
+  // swift-format-ignore: NeverForceUnwrap
   var size: Double { sizeInCm != nil ? Double(sizeInCm!)! : -1 }
+  // swift-format-ignore: NeverForceUnwrap
   var berryFirmness: BerryFirmness { BerryFirmness(rawValue: firmness!)! }
+  // swift-format-ignore: NeverForceUnwrap
   var berrySpicy: Int16? { spicy != nil ? Int16(spicy!)! : nil }
+  // swift-format-ignore: NeverForceUnwrap
   var berryDry: Int16? { dry != nil ? Int16(dry!)! : nil }
+  // swift-format-ignore: NeverForceUnwrap
   var berrySweet: Int16? { sweet != nil ? Int16(sweet!)! : nil }
+  // swift-format-ignore: NeverForceUnwrap
   var berryBitter: Int16? { bitter != nil ? Int16(bitter!)! : nil }
+  // swift-format-ignore: NeverForceUnwrap
   var berrySour: Int16? { sour != nil ? Int16(sour!)! : nil }
 }

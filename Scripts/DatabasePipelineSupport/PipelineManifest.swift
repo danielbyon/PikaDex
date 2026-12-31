@@ -7,15 +7,23 @@ import Foundation
 /// consumed without a manifest entry; it never repairs the reviewed input set
 /// by downloading data or inferring a manual spreadsheet transformation.
 public struct PipelineManifest: Codable, Equatable, Sendable {
+  /// Manifest version the loader understands.
   public static let supportedSchemaVersion = 4
 
+  /// Version of the schema used to interpret the data.
   public let schemaVersion: Int
+  /// Version expected for canonical database comparisons.
   public let canonicalSnapshotSchemaVersion: Int
+  /// Source data required for generation.
   public let sourceInputs: [SourceInput]
+  /// Model files used to build the database.
   public let modelInputs: [Artifact]
+  /// Steps for obtaining the source inputs.
   public let acquisitionSteps: [AcquisitionStep]
+  /// Tool versions required by the pipeline.
   public let toolchain: Toolchain
 
+  /// Describes the source files, model, acquisition steps and required tools.
   public init(
     schemaVersion: Int,
     canonicalSnapshotSchemaVersion: Int,
@@ -32,28 +40,45 @@ public struct PipelineManifest: Codable, Equatable, Sendable {
     self.toolchain = toolchain
   }
 
+  /// Description and provenance of a source file.
   public struct SourceInput: Codable, Equatable, Sendable {
+    /// Encoding structure used to read an input.
     public enum Format: String, Codable, Sendable {
       case json
       case tsv
       case text
     }
 
+    /// Path to the file described by this manifest entry.
     public let path: String
+    /// SHA-256 digest of the file contents.
     public let sha256: String
+    /// Format identifier used to interpret this file.
     public let format: Format
+    /// Origin of the source data.
     public let provenance: String
+    /// Character encoding of the input.
     public let encoding: String
+    /// Separator between fields.
     public let delimiter: String?
+    /// Column names that must appear in the input.
     public let requiredHeaders: [String]
+    /// Rule used to distinguish source records.
     public let rowIdentity: RowIdentityPolicy
+    /// Significance of the input row order.
     public let orderingSemantics: String
+    /// Sources used to produce this input.
     public let upstreamSources: [String]
+    /// Document maintained by the data editor.
     public let manualDocument: String?
+    /// Worksheet containing the manually curated rows.
     public let manualWorksheet: String?
+    /// Manual operation that produces this input.
     public let responsibleManualStep: String
+    /// Reason the input cannot be transformed automatically.
     public let transformationBlocker: String?
 
+    /// Records the file's expected digest, layout and provenance.
     public init(
       path: String,
       sha256: String,
@@ -88,6 +113,7 @@ public struct PipelineManifest: Codable, Equatable, Sendable {
 
     /// Declares the identity contract the existing loader actually applies.
     public struct RowIdentityPolicy: Codable, Equatable, Sendable {
+      /// Strategies for identifying input rows.
       public enum Kind: String, Codable, Sendable {
         case uniqueKey
         case compositeUniqueKey
@@ -96,9 +122,12 @@ public struct PipelineManifest: Codable, Equatable, Sendable {
         case positionalTable
       }
 
+      /// Rule used to identify a source row.
       public let kind: Kind
+      /// Columns used to identify a row.
       public let columns: [String]
 
+      /// Defines how to identify each source row and which columns to use.
       public init(kind: Kind, columns: [String] = []) {
         self.kind = kind
         self.columns = columns
@@ -106,24 +135,36 @@ public struct PipelineManifest: Codable, Equatable, Sendable {
     }
   }
 
+  /// Path and expected digest of a pipeline file.
   public struct Artifact: Codable, Equatable, Sendable {
+    /// Path to the file described by this manifest entry.
     public let path: String
+    /// SHA-256 digest of the file contents.
     public let sha256: String
 
+    /// Pins the file at this path to the supplied digest.
     public init(path: String, sha256: String) {
       self.path = path
       self.sha256 = sha256
     }
   }
 
+  /// Instructions for obtaining a set of inputs.
   public struct AcquisitionStep: Codable, Equatable, Sendable {
+    /// Name used to reference this step.
     public let identifier: String
+    /// Script that performs the acquisition.
     public let script: String
+    /// Files produced by this step.
     public let outputs: [String]
+    /// Hosts this acquisition step may contact.
     public let allowedHosts: [String]
+    /// Whether this step has been verified.
     public let verified: Bool
+    /// Reason the step cannot proceed.
     public let blocker: String?
 
+    /// Declares the acquisition script, expected outputs and permitted hosts.
     public init(
       identifier: String,
       script: String,
@@ -141,12 +182,18 @@ public struct PipelineManifest: Codable, Equatable, Sendable {
     }
   }
 
+  /// Expected tools and language settings for generation.
   public struct Toolchain: Codable, Equatable, Sendable {
+    /// Required Xcode version.
     public let xcode: String
+    /// Swift language mode for compiling the pipeline.
     public let swiftLanguageMode: String
+    /// Required Python version.
     public let python: String
+    /// Tools needed to acquire the input files.
     public let acquisitionRequirements: String
 
+    /// Specifies the versions needed to acquire and build the catalog.
     public init(xcode: String, swiftLanguageMode: String, python: String, acquisitionRequirements: String) {
       self.xcode = xcode
       self.swiftLanguageMode = swiftLanguageMode
@@ -156,6 +203,7 @@ public struct PipelineManifest: Codable, Equatable, Sendable {
   }
 }
 
+/// Loads the description of reviewed pipeline inputs.
 public enum PipelineManifestLoader {
   /// Loads and validates a manifest without consulting the network.
   public static func load(from url: URL) throws -> PipelineManifest {

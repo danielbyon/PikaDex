@@ -7,6 +7,7 @@
 
 import Foundation
 
+/// Classification of a move as physical, special or status.
 public enum MoveCategory: String, Codable, Hashable {
   case physical
   case status

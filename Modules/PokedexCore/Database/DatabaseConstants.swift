@@ -8,4 +8,8 @@
 
 import Foundation
 
-public enum DatabaseConstants { public static let fetchBatchSize = 0 }
+/// Settings shared by Core Data fetches.
+public enum DatabaseConstants {
+  /// Number of objects Core Data loads per batch.
+  public static let fetchBatchSize = 0
+}

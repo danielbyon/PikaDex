@@ -9,6 +9,7 @@
 import SwiftUI
 
 struct ColorSchemeModifier: ViewModifier {
+  /// Saved appearance preference.
   @AppStorage("preferredColorScheme")
   public var storedPreferredColorScheme = 0
 

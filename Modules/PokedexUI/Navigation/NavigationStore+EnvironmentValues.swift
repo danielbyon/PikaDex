@@ -17,6 +17,7 @@ private struct NavigationStoreKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+  /// Navigation state shared by views in this hierarchy.
   public var navigationStore: NavigationStore {
     get { self[NavigationStoreKey.self] }
     set { self[NavigationStoreKey.self] = newValue }
@@ -24,5 +25,6 @@ extension EnvironmentValues {
 }
 
 extension View {
+  /// Navigation state shared by views in this hierarchy.
   public func navigationStore(_ store: NavigationStore) -> some View { environment(\.navigationStore, store) }
 }

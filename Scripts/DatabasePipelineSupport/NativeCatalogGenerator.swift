@@ -2,6 +2,7 @@ import Foundation
 import PokedexCore
 import SQLiteData
 
+/// Writes the native SQLite catalog from the reviewed inputs.
 public enum NativeCatalogGenerator {
   /// Writes a closed reference catalog into an empty output directory.
   /// `generationID` must match the paired legacy store's NSStoreUUID.

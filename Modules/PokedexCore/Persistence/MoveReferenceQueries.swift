@@ -1,13 +1,20 @@
 import Foundation
 import SQLiteData
 
-/// Reads stable catalog identities through the caller's connection. Local row IDs stay inside each read.
+/// Reads stable catalog identities through the caller's connection.
+///
+/// Local row IDs stay inside each read.
 public struct MoveReferenceQueries {
+  /// Identifies a move by dataset, catalog index and name.
   public struct MoveKey: Codable, Equatable, Sendable {
+    /// Game or aggregate dataset this entry belongs to.
     public let game: String
+    /// Numeric identifier of a move within its dataset.
     public let moveIndex: Int
+    /// Name of the move entry.
     public let name: String
 
+    /// Identifies a move by game, index and name.
     public init(game: String, moveIndex: Int, name: String) {
       self.game = game
       self.moveIndex = moveIndex
@@ -15,11 +22,15 @@ public struct MoveReferenceQueries {
     }
   }
 
+  /// Identifies a form within a species and dataset.
   public struct FormKey: Codable, Equatable, Sendable {
+    /// Game or aggregate dataset this entry belongs to.
     public let game: String
     public let speciesIndex, ordinal: Int
+    /// Name of the specific Pokémon form.
     public let formName: String
 
+    /// Identifies a form by dataset, species, position and name.
     public init(game: String, speciesIndex: Int, ordinal: Int, formName: String) {
       self.game = game
       self.speciesIndex = speciesIndex
@@ -28,43 +39,68 @@ public struct MoveReferenceQueries {
     }
   }
 
+  /// Species referenced by a move or evolution.
   public struct Species: Codable, Equatable, Sendable {
+    /// Game or aggregate dataset this entry belongs to.
     public let game: String
+    /// Species number shared by its forms.
     public let speciesIndex: Int
+    /// Species name in this dataset.
     public let name: String
   }
 
+  /// A numbered machine and the move it teaches.
   public struct Machine: Codable, Equatable, Sendable {
     public let game, kind: String
+    /// Number printed on the machine.
     public let number: Int
+    /// Move associated with this entry.
     public let move: MoveKey
   }
 
+  /// A form's method of learning a particular move.
   public struct Entry: Codable, Equatable, Sendable {
+    /// Game or aggregate dataset this entry belongs to.
     public let game: String
+    /// Pokémon form that learns the move.
     public let form: FormKey
+    /// How this form learns the move.
     public let method: String
+    /// Level associated with this entry.
     public let level: Int
+    /// Move associated with this entry.
     public let move: MoveKey
+    /// Machine that teaches this move.
     public let machine: Machine?
-    /// Present when the caller requested breeding detail. A fatherless entry has an empty array.
+    /// Present when the caller requested breeding detail.
+    ///
+    /// A fatherless entry has an empty array.
     public let fathers: [Species]?
   }
 
+  /// Values returned by the reference query.
   public struct Payload: Codable, Equatable, Sendable { public let name, data: String }
 
+  /// Identifies an item within a dataset.
   public struct ItemKey: Codable, Equatable, Sendable { public let game, name: String }
 
+  /// An evolution linking two Pokémon forms.
   public struct Evolution: Codable, Equatable, Sendable {
     public let game, family: String
     public let from, to: FormKey
+    /// Trigger for this evolution.
     public let method: Payload
     public let condition, condition2: Payload?
+    /// Move associated with this entry.
     public let move: MoveKey?
+    /// Pokémon associated with this record.
     public let pokemon: Species?
+    /// Ability referenced by the evolution, if any.
     public let ability: String?
+    /// Item associated with this record.
     public let item: ItemKey?
 
+    /// Encodes both condition slots and omits unused references.
     public func encode(to encoder: Encoder) throws {
       var values = encoder.container(keyedBy: CodingKeys.self)
       try values.encode(game, forKey: .game)
@@ -82,17 +118,23 @@ public struct MoveReferenceQueries {
     }
   }
 
+  /// Move information for a specific dataset.
   public struct Detail: Codable, Equatable, Sendable {
+    /// Game or aggregate dataset this entry belongs to.
     public let game: String
+    /// Numeric identifier of a move within its dataset.
     public let moveIndex: Int
     public let name, canonicalName, type, category: String
+    /// Game generation for this entry.
     public let generation: Int
     public let accuracy, power, pp, maxPP: Int?
+    /// Turn order modifier for the move.
     public let priority: Int
     public let moveDescription, targetDescription: String
     public let targetSelf, targetAlly1, targetAlly2, targetEnemy1, targetEnemy2, targetEnemy3: Bool
     public let bulbapediaURL, pokemonDBURL: String
 
+    /// Encodes the reference row, including nulls for missing fields.
     public func encode(to encoder: Encoder) throws {
       var values = encoder.container(keyedBy: CodingKeys.self)
       try values.encode(game, forKey: .game)
@@ -122,9 +164,12 @@ public struct MoveReferenceQueries {
 
   private let reader: any DatabaseReader
 
+  /// Runs reference queries against the supplied catalog reader.
   public init(reader: any DatabaseReader) { self.reader = reader }
 
-  /// Resolves all three parts of the move key. A move absent from this game returns nil.
+  /// Resolves all three parts of the move key.
+  ///
+  /// A move absent from this game returns nil.
   public func detail(_ key: MoveKey) throws -> Detail? {
     try reader.read { db in
       guard
@@ -162,6 +207,7 @@ public struct MoveReferenceQueries {
     }
   }
 
+  /// Fetches the machines for a given game.
   public func machines(for key: MoveKey) throws -> [Machine] {
     try reader.read { db in
       let rows = try NativeMachine.where { $0.dataset.eq(key.game) }.join(NativeMove.all) { $0.moveID.eq($1.id) }
@@ -207,7 +253,9 @@ public struct MoveReferenceQueries {
     let machineMoveName: String?
   }
 
-  /// Returns ordered acquisitions for an exact form. The level cap includes moves learned at that level.
+  /// Returns ordered acquisitions for an exact form.
+  ///
+  /// The level cap includes moves learned at that level.
   public func learnset(
     for form: FormKey,
     method: LearnsetType,
@@ -241,7 +289,9 @@ public struct MoveReferenceQueries {
     }
   }
 
-  /// Reverse machine reads follow the linked machine's move index. National entries may retain a source-game machine.
+  /// Reverse machine reads follow the linked machine's move index.
+  ///
+  /// National entries may retain a source-game machine.
   public func learners(of key: MoveKey, method: LearnsetType) throws -> [Entry] {
     try reader.read { db in
       let target = NativeMove.where {
@@ -369,7 +419,9 @@ extension MoveReferenceQueries {
     let toName: String?
   }
 
-  /// Returns the form's recorded family list. A stored evolution can be absent from every list.
+  /// Returns the form's recorded family list.
+  ///
+  /// A stored evolution can be absent from every list.
   public func family(of form: FormKey) throws -> [Evolution] {
     try reader.read { db in
       let id = try Self.formID(form, in: db)

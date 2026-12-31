@@ -8,6 +8,7 @@
 import CoreData
 import Foundation
 
+/// A value that can produce a managed object for storage.
 public protocol Persistable {
   associatedtype ModelType: NSManagedObject
 

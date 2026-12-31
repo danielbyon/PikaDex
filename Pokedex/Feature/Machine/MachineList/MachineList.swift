@@ -8,6 +8,7 @@
 import PokedexUI
 import SwiftUI
 
+/// A browsable list of machine entries.
 public struct MachineList: View {
   let title: String
   let game: Game
@@ -35,6 +36,7 @@ public struct MachineList: View {
     }
   }
 
+  /// The current machines with links to their moves.
   public var body: some View {
     List {
       ForEach(currentMachines, id: \.number) { machine in
@@ -46,6 +48,7 @@ public struct MachineList: View {
     .onAppear { $machines.wrappedValue = .init(game: game) }
   }
 
+  /// Lists machines for the game under the given title.
   public init(title: String, game: Game) {
     self.title = title
     self.game = game

@@ -12,6 +12,7 @@ import Foundation
 import PokedexCore
 
 /// Keeps one generation run's Core Data container and lookup tables together.
+///
 /// The loader uses its view context synchronously on the main actor.
 @MainActor
 private final class LoaderState {
@@ -31,9 +32,12 @@ private final class LoaderState {
   }
 
   func getPokemon(forName name: String, game: Game) -> StoredPokemon {
+    // The legacy loader treats invalid source fields and missing references as fatal.
+    // swift-format-ignore: NeverForceUnwrap
     allPokemonByName[CatalogLearnsets.speciesKey(for: name)]![game]!
   }
 
+  // swift-format-ignore: NeverForceUnwrap
   func getAbility(forName name: String) -> StoredAbility { allAbilities[sanitizedName(name)]! }
 
   func getLocation(forName locationName: String, region: String, game: Game) -> StoredLocation? {
@@ -183,6 +187,7 @@ for input in referenceInputs.pokemon {
     form.game = input.game
     form.index = row.speciesIndex
     form.pokemonIndex = row.speciesIndex
+    // swift-format-ignore: NeverForceUnwrap
     form.i_pokemonNameIndex = Int16(nameIndices[key]!)
     form.formIndex = value.ordinal
     form.familyName = value.familyName
@@ -296,7 +301,9 @@ let locationExternalLinksDict: [String: [String: String]] = {
   let file = loader.loadTSV(from: "Research/LocationExternalLinks.tsv")
   var retVal: [String: [String: String]] = [:]
   for dict in file {
+    // swift-format-ignore: NeverForceUnwrap
     let region = dict["region"]!
+    // swift-format-ignore: NeverForceUnwrap
     let name = dict["name"]!
     let key = "\(region)-\(name)"
     retVal[key] = dict
@@ -313,13 +320,16 @@ func getOrMakeLocation(withName locationNameCandidate: String, regionName: Strin
   } else {
     location = StoredLocation(context: loaderState.context)
     location.name = locationName
+    // swift-format-ignore: NeverForceUnwrap
     location.region = Region(rawValue: resolvedRegionName)!
     location.game = game
 
     if let externalLinksDict = locationExternalLinksDict["\(regionName)-\(locationName)"]
       ?? locationExternalLinksDict["\(resolvedRegionName)-\(locationName)"]
     {
+      // swift-format-ignore: NeverForceUnwrap
       location.bulbapediaURL = Helper.sanitizedURL(from: externalLinksDict["bulbapediaURL"]!)
+      // swift-format-ignore: NeverForceUnwrap
       location.pokemonDBURL = Helper.sanitizedURL(from: externalLinksDict["pokemonDBURL"]!)
     }
 
@@ -332,18 +342,23 @@ func processLocationDict(locationName: String, regionName: String, locationDict:
   for (generationNumber, areaDicts) in locationDict.sorted(by: { $0.key < $1.key }) {
     for (areaName, areaDict) in areaDicts.sorted(by: { $0.key < $1.key }) {
       for (methodName, methodAny) in areaDict.sorted(by: { $0.key < $1.key }) {
+        // swift-format-ignore: NeverForceUnwrap
         let methodDict = methodAny as! [String: Any]
+        // swift-format-ignore: NeverForceUnwrap
         let encounterMethodDicts = methodDict["pokemon"] as! [String: [[String: Any]]]
         for (encounterCondition, pokemonDicts) in encounterMethodDicts.sorted(by: { $0.key < $1.key }) {
           for pokemonDict in pokemonDicts {
+            // swift-format-ignore: NeverForceUnwrap
             let games = (pokemonDict["games"] as! [String])
               .map { Game(locationAbbreviation: $0, generation: Generation(rawValue: Int(generationNumber)!)!) }
             for game in games {
               let location = getOrMakeLocation(withName: locationName, regionName: regionName, game: game)
 
+              // swift-format-ignore: NeverForceUnwrap
               let name = pokemonDict["name"] as! String
               let pokemon = loaderState.getPokemon(forName: name, game: game)
 
+              // swift-format-ignore: NeverForceUnwrap
               let rarity = pokemonDict["rarity"] as! String
               let encounterRate: EncounterRate
               if let rarityInt = Int(rarity.trimmingCharacters(in: CharacterSet(charactersIn: "%"))) {
@@ -354,12 +369,15 @@ func processLocationDict(locationName: String, regionName: String, locationDict:
                 encounterRate = EncounterRate(rateType: .rarity, rate: rarity)
               }
 
+              // swift-format-ignore: NeverForceUnwrap
               let levels = pokemonDict["levels"] as! String
               let levelLow: Int
               let levelHigh: Int?
               if levels != "—" {
                 let levelComponents = levels.components(separatedBy: "-")
+                // swift-format-ignore: NeverForceUnwrap
                 levelLow = Int(levelComponents[0])!
+                // swift-format-ignore: NeverForceUnwrap
                 if levelComponents.count == 2 { levelHigh = Int(levelComponents[1])! } else { levelHigh = nil }
               } else {
                 levelLow = 0
@@ -368,12 +386,14 @@ func processLocationDict(locationName: String, regionName: String, locationDict:
 
               let detail = (pokemonDict["description"] as? String)?.removingQuotes()
 
+              // swift-format-ignore: NeverForceUnwrap
               let timeOfDay = (pokemonDict["times_of_day"] as? [String])?.map { TimeOfDay(rawValue: $0)! }
 
               let locationPokemon = StoredLocationPokemon(context: loaderState.context)
               locationPokemon.pokemon = pokemon
               locationPokemon.detail = detail
               locationPokemon.area = areaName
+              // swift-format-ignore: NeverForceUnwrap
               locationPokemon.captureMethod = CaptureMethod(rawValue: methodName)!
               locationPokemon.levelLow = levelLow
               locationPokemon.levelHigh = levelHigh
@@ -391,22 +411,28 @@ func processLocationDict(locationName: String, regionName: String, locationDict:
     }
   }
 }
-for (regionName, regionDict)
-  in (loader.loadJSON(from: "Data/PokemonLocations.json") as! [String: [String: [String: [String: [String: Any]]]]])
-  .sorted(by: { $0.key < $1.key })
-{
-  for (locationName, locationDict) in regionDict.sorted(by: { $0.key < $1.key }) {
-    guard !(locationName == "Fortree City" && regionName == "hoenn") else { continue }
-    processLocationDict(locationName: locationName, regionName: regionName, locationDict: locationDict)
+do {
+  // A malformed location file must fail generation before any of its rows are imported.
+  // swift-format-ignore: NeverForceUnwrap
+  let locations =
+    loader.loadJSON(from: "Data/PokemonLocations.json") as! [String: [String: [String: [String: [String: Any]]]]]
+  for (regionName, regionDict) in locations.sorted(by: { $0.key < $1.key }) {
+    for (locationName, locationDict) in regionDict.sorted(by: { $0.key < $1.key })
+    where !(locationName == "Fortree City" && regionName == "hoenn") {
+      processLocationDict(locationName: locationName, regionName: regionName, locationDict: locationDict)
+    }
   }
 }
-for (regionName, regionDict)
-  in (loader.loadJSON(from: "Research/ManualPokemonLocations.json")
-  as! [String: [String: [String: [String: [String: Any]]]]])
-  .sorted(by: { $0.key < $1.key })
-{
-  for (locationName, locationDict) in regionDict.sorted(by: { $0.key < $1.key }) {
-    processLocationDict(locationName: locationName, regionName: regionName, locationDict: locationDict)
+do {
+  // A malformed location file must fail generation before any of its rows are imported.
+  // swift-format-ignore: NeverForceUnwrap
+  let locations =
+    loader.loadJSON(from: "Research/ManualPokemonLocations.json")
+    as! [String: [String: [String: [String: [String: Any]]]]]
+  for (regionName, regionDict) in locations.sorted(by: { $0.key < $1.key }) {
+    for (locationName, locationDict) in regionDict.sorted(by: { $0.key < $1.key }) {
+      processLocationDict(locationName: locationName, regionName: regionName, locationDict: locationDict)
+    }
   }
 }
 
@@ -433,7 +459,9 @@ func makeLocationPokemonCopy(source: StoredLocationPokemon, pokemon: StoredPokem
 // Copy locations to national
 for (_, gameToPokemon) in loaderState.allPokemonByName.sorted(by: { $0.key < $1.key }) {
   let latest = latestPokemon(gameToPokemon)
+  // swift-format-ignore: NeverForceUnwrap
   let national = gameToPokemon[.national]!
+  // swift-format-ignore: NeverForceUnwrap
   let locationPokemons = latest.z_locationPokemons!.allObjects as! [StoredLocationPokemon]
 
   for source in locationPokemons { makeLocationPokemonCopy(source: source, pokemon: national, game: .national) }
@@ -446,6 +474,7 @@ func makeGrandUndergroundLocation(for game: Game) {
   location.name = "Grand Underground"
   location.region = .sinnoh
   location.game = game
+  // swift-format-ignore: NeverForceUnwrap
   location.bulbapediaURL = URL(string: "https://bulbapedia.bulbagarden.net/wiki/Grand_Underground")!
   location.pokemonDBURL = nil
 
@@ -457,39 +486,46 @@ makeGrandUndergroundLocation(for: .national)
 
 // MARK: Galar Wild Dens
 let wildDenStarKeys = ["one", "two", "three", "four", "five"]
-for (locationName, locationDict)
-  in (loader.loadJSON(from: "Data/PokemonWildDen.json") as! [String: [String: [String: [[String: Any]]]]])
-  .sorted(by: { $0.key < $1.key })
-{
-  for (denName, denDict) in locationDict.sorted(by: { $0.key < $1.key }) {
-    for (poolName, poolDicts) in denDict.sorted(by: { $0.key < $1.key }) {
-      let area = "Den \(denName)"
+do {
+  // A malformed location file must fail generation before any of its rows are imported.
+  // swift-format-ignore: NeverForceUnwrap
+  let wildDens = loader.loadJSON(from: "Data/PokemonWildDen.json") as! [String: [String: [String: [[String: Any]]]]]
+  for (locationName, locationDict) in wildDens.sorted(by: { $0.key < $1.key }) {
+    for (denName, denDict) in locationDict.sorted(by: { $0.key < $1.key }) {
+      for (poolName, poolDicts) in denDict.sorted(by: { $0.key < $1.key }) {
+        let area = "Den \(denName)"
 
-      for poolDict in poolDicts {
-        var games: [Game] = []
-        if poolDict["sword"] as? Bool == true { games.append(.sword) }
-        if poolDict["shield"] as? Bool == true { games.append(.shield) }
+        for poolDict in poolDicts {
+          var games: [Game] = []
+          if poolDict["sword"] as? Bool == true { games.append(.sword) }
+          if poolDict["shield"] as? Bool == true { games.append(.shield) }
 
-        games.forEach { game in
-          let location = loaderState.getLocation(forName: locationName, region: "galar", game: game)!
-          for (star, key) in wildDenStarKeys.enumerated() {
-            let percentString = poolDict[key] as! String
-            guard percentString != "0%" else { continue }
+          for game in games {
+            // swift-format-ignore: NeverForceUnwrap
+            let location = loaderState.getLocation(forName: locationName, region: "galar", game: game)!
+            for (star, key) in wildDenStarKeys.enumerated() {
+              // swift-format-ignore: NeverForceUnwrap
+              let percentString = poolDict[key] as! String
+              guard percentString != "0%" else { continue }
 
-            let level = -(star + 1)
-            let percent = Int(percentString.trimmingCharacters(in: CharacterSet(charactersIn: "%")))! // negative for stars
+              // Negative levels encode the raid star count.
+              let level = -(star + 1)
+              // swift-format-ignore: NeverForceUnwrap
+              let percent = Int(percentString.trimmingCharacters(in: CharacterSet(charactersIn: "%")))!
 
-            let locationPokemon = StoredLocationPokemon(context: loaderState.context)
-            locationPokemon.pokemon = loaderState.getPokemon(forName: poolDict["pokemon"] as! String, game: game)
-            locationPokemon.location = location
-            locationPokemon.game = game
-            locationPokemon.area = area
-            locationPokemon.levelLow = level
-            locationPokemon.encounterCondition = poolName.removingQuotes()
-            locationPokemon.encounterRate = .percent(percent)
-            locationPokemon.captureMethod = .wildDen
+              let locationPokemon = StoredLocationPokemon(context: loaderState.context)
+              // swift-format-ignore: NeverForceUnwrap
+              locationPokemon.pokemon = loaderState.getPokemon(forName: poolDict["pokemon"] as! String, game: game)
+              locationPokemon.location = location
+              locationPokemon.game = game
+              locationPokemon.area = area
+              locationPokemon.levelLow = level
+              locationPokemon.encounterCondition = poolName.removingQuotes()
+              locationPokemon.encounterRate = .percent(percent)
+              locationPokemon.captureMethod = .wildDen
 
-            loaderState.locationCaptureMethods.insert(.wildDen)
+              loaderState.locationCaptureMethods.insert(.wildDen)
+            }
           }
         }
       }
@@ -499,12 +535,17 @@ for (locationName, locationDict)
 
 // MARK: Location Maps
 for mapDict in loader.loadTSV(from: "Research/LocationMaps.tsv") {
+  // swift-format-ignore: NeverForceUnwrap
   let locationName = mapDict["location"]!
+  // swift-format-ignore: NeverForceUnwrap
   let region = mapDict["region"]!
+  // swift-format-ignore: NeverForceUnwrap
   let game = Game(rawValue: mapDict["game"]!)!
   let location = getOrMakeLocation(withName: locationName, regionName: region, game: game)
 
+  // swift-format-ignore: NeverForceUnwrap
   let areaName = mapDict["areaName"]!
+  // swift-format-ignore: NeverForceUnwrap
   let filename = mapDict["filename"]!
 
   let locationMap = StoredLocationMap(context: loaderState.context)
@@ -513,14 +554,17 @@ for mapDict in loader.loadTSV(from: "Research/LocationMaps.tsv") {
   locationMap.filename = filename
 }
 
-loaderState.allLocations.sorted(by: { $0.key.databaseIndex < $1.key.databaseIndex })
-  .forEach {
-    $0.value.values.sorted { if $0.name == $1.name { return $0.region < $1.region } else { return $0.name < $1.name } }
-      .enumerated().forEach { i, location in location.i_nameIndex = Int16(i) }
+for entry in loaderState.allLocations.sorted(by: { $0.key.databaseIndex < $1.key.databaseIndex }) {
+  let locations = entry.value.values.sorted {
+    if $0.name == $1.name { return $0.region < $1.region } else { return $0.name < $1.name }
   }
+  for (i, location) in locations.enumerated() { location.i_nameIndex = Int16(i) }
+}
 
 // MARK: - Items
 print("--- Items ---")
+// Invalid item data must stop generation before any item is written.
+// swift-format-ignore: NeverUseForceTry
 let bulbapediaItems = try! JSONDecoder()
   .decode([BulbapediaItem].self, from: loader.loadJSONData(from: "Data/BulbapediaItems.json"))
 let itemDescriptions = try CatalogItemDescriptions(loader: loader)
@@ -531,6 +575,7 @@ for bulbapediaItem in bulbapediaItems {
   print("Processing item \(bulbapediaItem.name)")
 
   for game in Game.allGamesNewestFirstExceptNational {
+    // swift-format-ignore: NeverForceUnwrap
     let generationIntroduced = Generation(rawValue: Int(bulbapediaItem.generationIntroduced)!)!
 
     let bulbapediaItemInfo = bulbapediaItem.itemInfo(for: game)
@@ -577,31 +622,43 @@ for bulbapediaItem in bulbapediaItems {
 }
 
 for dict in loader.loadTSV(from: "Research/Berries.tsv") {
+  // swift-format-ignore: NeverForceUnwrap
   let game = Game(rawValue: dict["game"]!)!
   let item = StoredItem(context: loaderState.context)
+  // swift-format-ignore: NeverForceUnwrap
   item.name = dict["name"]!
   item.game = game
   item.i_gameIndex = Int16(item.game.index)
+  // swift-format-ignore: NeverForceUnwrap
   item.generationIntroduced = Generation(rawValue: Int(dict["generation"]!)!)!
   item.imageName = item.name.lowercased().replacingOccurrences(of: " ", with: "-").removingDiacritics()
   item.itemType = .berry
+  // swift-format-ignore: NeverForceUnwrap
   item.itemDescription =
     itemDescriptions.pokemonDBDescription(for: item.name, game: game, reportMissing: { print($0) })
     ?? dict["description"]!.removingQuotes()
+  // swift-format-ignore: NeverForceUnwrap
   item.bulbapediaURL = URL(string: itemExternalLinksBulbapedia[sanitizedItemName(item.name)]!["bulbapediaURL"]!)!
   if let pokemonDBURLString = itemExternalLinksPokemonDB[sanitizedItemName(item.name)]?["pokemonDBURL"] {
     item.pokemonDBURL = URL(string: pokemonDBURLString)
   }
 
   let info = StoredBerryItemInfo(context: loaderState.context)
+  // swift-format-ignore: NeverForceUnwrap
   info.itemDescription =
     itemDescriptions.pokemonDBDescription(for: item.name, game: game, reportMissing: { print($0) })
     ?? dict["description"]!.removingQuotes()
+  // swift-format-ignore: NeverForceUnwrap
   info.firmness = dict["firmness"] != "" ? BerryFirmness(rawValue: dict["firmness"]!)! : nil
+  // swift-format-ignore: NeverForceUnwrap
   info.spicy = dict["spicy"] != "" ? Int16(dict["spicy"]!)! : -1
+  // swift-format-ignore: NeverForceUnwrap
   info.dry = dict["dry"] != "" ? Int16(dict["dry"]!)! : -1
+  // swift-format-ignore: NeverForceUnwrap
   info.sweet = dict["sweet"] != "" ? Int16(dict["sweet"]!)! : -1
+  // swift-format-ignore: NeverForceUnwrap
   info.bitter = dict["bitter"] != "" ? Int16(dict["bitter"]!)! : -1
+  // swift-format-ignore: NeverForceUnwrap
   info.sour = dict["sour"] != "" ? Int16(dict["sour"]!)! : -1
 
   item.berryInfo = info
@@ -695,12 +752,13 @@ for (_, gameToItem) in loaderState.allItems.sorted(by: { $0.key < $1.key }) wher
   }
 }
 
-loaderState.allItems.keys.sorted().enumerated()
-  .forEach { i, key in
-    let index = Int16(i)
-    loaderState.allItems[key]!.sorted(by: { $0.key.databaseIndex < $1.key.databaseIndex })
-      .forEach { $0.value.i_nameIndex = index }
+for (i, key) in loaderState.allItems.keys.sorted().enumerated() {
+  let index = Int16(i)
+  // swift-format-ignore: NeverForceUnwrap
+  for entry in loaderState.allItems[key]!.sorted(by: { $0.key.databaseIndex < $1.key.databaseIndex }) {
+    entry.value.i_nameIndex = index
   }
+}
 
 // MARK: - Evolutions
 print("--- Evolutions ---")
@@ -768,8 +826,9 @@ do {
 print("--- Cleanup ---")
 
 // Cleanup Pokemon that don't have forms
-loaderState.allPokemon.values.flatMap { $0.values }.filter { $0.forms.isEmpty }
-  .forEach { loaderState.context.delete($0) }
+for pokemon in loaderState.allPokemon.values.flatMap({ $0.values }).filter({ $0.forms.isEmpty }) {
+  loaderState.context.delete(pokemon)
+}
 
 print()
 print("Done importing!")

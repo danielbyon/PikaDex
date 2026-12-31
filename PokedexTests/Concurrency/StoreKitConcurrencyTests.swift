@@ -311,7 +311,7 @@ private final class TestProductsRequest: ProductRequestHandle, @unchecked Sendab
       startWaiters.removeAll()
       return waiters
     }
-    waiters.forEach { $0.resume() }
+    for waiter in waiters { waiter.resume() }
   }
 
   func cancel() { lock.withLock { cancellations += 1 } }
@@ -346,7 +346,7 @@ private final class RequestFactory: @unchecked Sendable {
       requests.append(request)
       return requestWaiters.removeValue(forKey: requests.count - 1) ?? []
     }
-    waiters.forEach { $0.resume(returning: request) }
+    for waiter in waiters { waiter.resume(returning: request) }
     return request
   }
 
@@ -375,7 +375,7 @@ private actor TwoPartyGate {
       guard waiters.count == 2 else { return }
       let ready = waiters
       waiters.removeAll()
-      ready.forEach { $0.resume() }
+      for waiter in ready { waiter.resume() }
     }
   }
 }

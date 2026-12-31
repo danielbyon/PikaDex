@@ -8,6 +8,7 @@
 import PokedexUI
 import SwiftUI
 
+/// Displays a form's regular and hidden abilities.
 public struct PokemonAbilities: View {
   let form: PokemonDetailForm
   let pokedex: Pokedex
@@ -16,6 +17,7 @@ public struct PokemonAbilities: View {
   private var secondaryAbility: Ability? { form.secondaryAbility }
   private var hiddenAbility: Ability? { form.hiddenAbility }
 
+  /// Links to the abilities available to this Pokémon.
   public var body: some View {
     if let primaryAbility = primaryAbility {
       NavigationLink(value: Route.content(.ability(primaryAbility, game: form.game, pokedex: pokedex))) {
@@ -34,6 +36,7 @@ public struct PokemonAbilities: View {
     }
   }
 
+  /// Displays the form's abilities with links into the selected Pokédex.
   public init(form: PokemonDetailForm, pokedex: Pokedex) {
     self.form = form
     self.pokedex = pokedex

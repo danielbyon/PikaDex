@@ -25,5 +25,7 @@ private final class SharedAppGroupDefaults: @unchecked Sendable {
 
   let value: UserDefaults
 
+  // Falling back to standard defaults would isolate the app from its extensions.
+  // swift-format-ignore: NeverForceUnwrap
   private init() { value = UserDefaults(suiteName: UserDefaults.appGroupSuiteName)! }
 }

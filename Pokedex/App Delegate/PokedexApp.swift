@@ -121,6 +121,7 @@ struct StorageFailureView: View {
 
 #if DEBUG && targetEnvironment(simulator)
   /// The host provides a window scene for tests that mount their own views.
+  ///
   /// Each launch owns its stores and never registers a StoreKit queue observer.
   @MainActor
   final class HostedTestSession {

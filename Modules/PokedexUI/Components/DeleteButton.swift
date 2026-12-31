@@ -8,9 +8,11 @@
 
 import SwiftUI
 
+/// Button for requesting deletion.
 public struct DeleteButton: View {
   var action: () -> Void
 
+  /// A minus button that invokes the deletion action.
   public var body: some View {
     Button(action: action) {
       Image(systemName: "minus.circle.fill").resizable().foregroundColor(Color(.systemRed))
@@ -18,6 +20,7 @@ public struct DeleteButton: View {
     }
   }
 
+  /// Runs the action when deletion is requested.
   public init(action: @escaping () -> Void) { self.action = action }
 }
 

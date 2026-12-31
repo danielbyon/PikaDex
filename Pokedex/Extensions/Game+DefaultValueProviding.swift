@@ -9,4 +9,7 @@
 import Foundation
 import PokedexCore
 
-extension Game: DefaultValueProviding { public static var defaultValue: Game { .sword } }
+extension Game: DefaultValueProviding {
+  /// Value to use when no preference has been saved.
+  public static var defaultValue: Game { .sword }
+}

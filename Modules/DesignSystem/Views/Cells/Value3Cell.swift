@@ -8,12 +8,14 @@
 
 import SwiftUI
 
+/// A list row for value3 details.
 public struct Value3Cell: View {
   let title: String
   var subtitle: String?
   var detail: String?
   var image: UIImage?
 
+  /// A row with an optional image and accompanying text.
   public var body: some View {
     HStack {
       if let image = image { Image(uiImage: image).resizable().frame(width: 40.0, height: 40.0).scaledToFit() }
@@ -30,6 +32,7 @@ public struct Value3Cell: View {
     .contentShape(Rectangle())
   }
 
+  /// Builds a row with a subtitle, trailing detail and optional image.
   public init(title: String, subtitle: String? = nil, detail: String? = nil, image: UIImage? = nil) {
     self.title = title
     self.subtitle = subtitle

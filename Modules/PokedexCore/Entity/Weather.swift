@@ -8,6 +8,7 @@
 
 import Foundation
 
+/// Weather conditions used by the game.
 public enum Weather: String, Codable, Hashable {
   case blizzard
   case clear

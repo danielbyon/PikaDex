@@ -8,6 +8,7 @@
 
 import SwiftUI
 
+/// A prominent button with a colored background.
 public struct BigColoredButton: View {
   var icon: Image?
   let title: String
@@ -17,6 +18,7 @@ public struct BigColoredButton: View {
   private var cornerRadius: CGFloat { 16.0 }
   private var padding: CGFloat { 16.0 }
 
+  /// The button content on a rounded, colored background.
   public var body: some View {
     ZStack(alignment: .topLeading) {
       RoundedRectangle(cornerRadius: cornerRadius).fill(fillColor).shadow(radius: 3.0)
@@ -28,6 +30,7 @@ public struct BigColoredButton: View {
     }
   }
 
+  /// Sets the button's label, colors and action.
   public init(icon: Image? = nil, title: String, textColor: Color = .white, fillColor: Color) {
     self.icon = icon
     self.title = title

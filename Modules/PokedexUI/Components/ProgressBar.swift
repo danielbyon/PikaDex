@@ -8,6 +8,7 @@
 
 import SwiftUI
 
+/// A bar showing progress relative to a total.
 public struct ProgressBar: View {
   let progress: Double
   let color: Color
@@ -15,6 +16,7 @@ public struct ProgressBar: View {
   let useGradient: Bool
   let useRoundedProgress: Bool
 
+  /// A bar whose fill tracks progress between zero and one.
   public var body: some View {
     ZStack {
       if (0.0...1.0).contains(progress) {
@@ -41,6 +43,7 @@ public struct ProgressBar: View {
     .clipShape(Capsule(style: .circular))
   }
 
+  /// Sets the progress and colors of the filled and remaining portions.
   public init(
     progress: Double,
     color: Color,

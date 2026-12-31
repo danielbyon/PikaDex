@@ -14,7 +14,9 @@ private enum Constants {
   static let stackDimension: CGFloat = 1024
 }
 
+/// Layers the artwork for an app icon.
 public struct IconStack<IconContent>: View where IconContent: View {
+  /// The icon content scaled to the available canvas.
   public var body: some View {
     return GeometryReader { proxy in
       ZStack(alignment: .center) {
@@ -30,13 +32,17 @@ public struct IconStack<IconContent>: View where IconContent: View {
     .edgesIgnoringSafeArea(.all).scaledToFit().clipped()
   }
 
+  /// Artwork drawn on the icon canvas.
   public var content: (CanvasProxy) -> IconContent
 
+  /// Builds icon layers using the canvas dimensions.
   public init(@ViewBuilder content: @escaping (CanvasProxy) -> IconContent) { self.content = content }
 }
 
+/// Provides dimensions for laying out the icon artwork.
 public struct CanvasProxy {
   private let proxy: GeometryProxy
+  /// Reference size used when laying out the icon.
   public let expected: CGSize
 
   init(proxy: GeometryProxy, expected: CGSize) {
@@ -47,8 +53,10 @@ public struct CanvasProxy {
   /// The size of the container view.
   public var actual: CGSize { return proxy.size }
 
+  /// Scale applied to the reference coordinates.
   public var scale: CGFloat { return self.actual.width / self.expected.width }
 
+  /// Scales a reference measurement to the canvas.
   public subscript(_ points: CGFloat) -> CGFloat { return points * scale }
 }
 
@@ -63,7 +71,8 @@ extension View {
 }
 
 extension View {
-  /// Previews the icon using `.previewLayout()` with a `.fixed(width:height:)` layout, clipping to an approximation of the Apple icon shape
+  /// Previews the icon using `.previewLayout()` with a `.fixed(width:height:)` layout, clipping to an approximation of the Apple icon shape.
+  ///
   /// - Parameter dimension: The width and height to use when laying out the icon. Defaults to 500
   /// - Returns: A View suitible for previewing in SwiftUI previews
   public func previewIcon(dimension: CGFloat = 500) -> some View {
@@ -71,7 +80,8 @@ extension View {
       .clipShape(RoundedRectangle(cornerRadius: dimension / Constants.radiusFactor, style: .continuous))
   }
 
-  /// A View representing the app's name
+  /// A View representing the app's name.
+  ///
   /// - Parameter name: The name to use
   /// - Returns: A View with text for the passed in name
   private func app(name: String) -> some View {
@@ -79,7 +89,8 @@ extension View {
       .shadow(color: Color.black.opacity(0.2), radius: 4, x: 0, y: 0)
   }
 
-  /// A fake icon for use in the `previewHomescreenIcon(dimension:)` function
+  /// A fake icon for use in the `previewHomescreenIcon(dimension:)` function.
+  ///
   /// - Parameters:
   ///   - color: The color to use as the background
   ///   - dimension: The width and height to use when laying out the icon. Defaults to 100
@@ -93,7 +104,8 @@ extension View {
     }
   }
 
-  /// Previews the icon as a 'homescreen' icon with the icon and app name with approximately correct padding
+  /// Previews the icon as a 'homescreen' icon with the icon and app name with approximately correct padding.
+  ///
   /// - Parameter dimension: The dimension to make the icon in the preview
   /// - Returns: A View suitable for preview of just your app's icon on the homescreen
   public func previewHomescreenIcon(dimension: CGFloat = 100) -> some View {
@@ -104,7 +116,8 @@ extension View {
     }
   }
 
-  /// Previews an entire Homescreen with 9 apps where your app's icon is the middle icon
+  /// Previews an entire Homescreen with 9 apps where your app's icon is the middle icon.
+  ///
   /// - Returns: A View suitable for preview of your app plus several other fake app icons
   public func previewHomescreen() -> some View {
     let spacingX: CGFloat = 10

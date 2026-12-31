@@ -368,8 +368,9 @@ final class StoreClientRequestLifetime {
 }
 
 /// Minimal request surface owned by the serialized product-request coordinator.
-/// StoreKit requests are wrapped so tests never need to subclass framework
-/// request objects, which is unsupported by StoreKit.
+///
+/// StoreKit requests are wrapped so tests never need to subclass framework request objects, which is
+/// unsupported by StoreKit.
 protocol ProductRequestHandle: AnyObject {
   var delegate: SKProductsRequestDelegate? { get set }
   func start()
@@ -415,7 +416,9 @@ private enum StoreClientKey: DependencyKey {
 }
 
 extension DependencyValues {
-  /// The dependency carries the reference across isolation boundaries. Access to its client stays on the main actor.
+  /// The dependency carries the reference across isolation boundaries.
+  ///
+  /// Access to its client stays on the main actor.
   var storeClient: StoreClientReference {
     get { self[StoreClientKey.self] }
     set { self[StoreClientKey.self] = newValue }

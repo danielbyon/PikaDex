@@ -8,6 +8,7 @@
 import PokedexUI
 import SwiftUI
 
+/// Shows where the selected form can be encountered.
 public struct PokemonLocations: View {
   let pokemonForm: PokemonDetailForm
 
@@ -21,6 +22,7 @@ public struct PokemonLocations: View {
     var viewModels: [ViewModel]
   }
 
+  /// Encounter locations or an explanation when the Pokémon is unavailable.
   public var body: some View {
     List {
       if locationPokemons.isEmpty {
@@ -42,6 +44,7 @@ public struct PokemonLocations: View {
     .onAppear { $locationPokemons.wrappedValue = .init(pokemonForm: pokemonForm) }
   }
 
+  /// Shows where to encounter this form.
   public init(pokemonForm: PokemonDetailForm) { self.pokemonForm = pokemonForm }
 }
 
@@ -96,7 +99,7 @@ extension Collection where Self.Element == LocationPokemon {
   @MainActor
   fileprivate var sections: [PokemonLocations.LocationSection] {
     var sections: [PokemonLocations.LocationSection] = .init()
-    self.forEach { element in
+    for element in self {
       if let index = sections.firstIndex(where: { $0.location == element.location }) {
         var section = sections[index]
         section.viewModels.append(.init(locationPokemon: element))

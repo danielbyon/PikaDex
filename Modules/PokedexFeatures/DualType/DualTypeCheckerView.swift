@@ -2,9 +2,12 @@ import ComposableArchitecture
 import PokedexUI
 import SwiftUI
 
-/// One destination owns one store. The database binding can change without replacing either picker.
+/// One destination owns one store.
+///
+/// The database binding can change without replacing either picker.
 @MainActor
 public final class DualTypeSession: ObservableObject {
+  /// Store driving the type checker.
   public let store: StoreOf<DualTypeChecker>
   private let catalog: Catalog
 
@@ -34,6 +37,7 @@ public final class DualTypeSession: ObservableObject {
     }
   }
 
+  /// Starts a session with the selected game, stores and navigation handler.
   public init(
     game: Game,
     stores: PersistenceStores,
@@ -55,8 +59,10 @@ public final class DualTypeSession: ObservableObject {
     catalog.store = store
   }
 
+  /// Identity of the active catalog reader.
   public var readerID: ObjectIdentifier { catalog.reader.value.id }
 
+  /// Switches the catalogs used for future lookups.
   public func replaceStores(_ stores: PersistenceStores) {
     let replacement = Reader(stores)
     catalog.stores = stores
@@ -65,32 +71,38 @@ public final class DualTypeSession: ObservableObject {
     store.send(.readerChanged)
   }
 
+  /// Inputs the user currently sees.
   public var selection: DualTypeChecker.Selection { store.selection }
 
+  /// First type selected in the picker.
   public var firstType: Binding<PokemonType> {
     Binding(get: { self.store.selection.primary }, set: { self.store.send(.primaryChanged($0)) })
   }
 
+  /// Second type selected in the picker.
   public var secondType: Binding<PokemonType> {
     Binding(get: { self.store.selection.secondary }, set: { self.store.send(.secondaryChanged($0)) })
   }
 
+  /// Updates the game used to look up matching forms.
   public func updateGame(_ game: Game) { store.send(.gameChanged(game)) }
 }
 
+/// Shows type matchups and the forms matching a pair of types.
 public struct DualTypeCheckerView: View {
   @Bindable
   private var store: StoreOf<DualTypeChecker>
   private let firstType: Binding<PokemonType>
   private let secondType: Binding<PokemonType>
 
+  /// Displays the checker using an existing session.
   public init(session: DualTypeSession) {
     store = session.store
     firstType = session.firstType
     secondType = session.secondType
   }
 
-  /// Embed a checker with explicit state, catalog access and destination handling.
+  /// Builds the checker with explicit state, lookup and navigation dependencies.
   public init(
     initialState: DualTypeChecker.State,
     client: TypeMatchClient,
@@ -105,12 +117,14 @@ public struct DualTypeCheckerView: View {
     )
   }
 
+  /// Displays the checker using an existing store.
   public init(store: StoreOf<DualTypeChecker>) {
     self.store = store
     firstType = Binding(get: { store.selection.primary }, set: { store.send(.primaryChanged($0)) })
     secondType = Binding(get: { store.selection.secondary }, set: { store.send(.secondaryChanged($0)) })
   }
 
+  /// A form for selecting two types and inspecting their matchups.
   public var body: some View {
     let alert = destinationAlert
     Form {

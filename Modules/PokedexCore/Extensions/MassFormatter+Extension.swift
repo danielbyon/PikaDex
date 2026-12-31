@@ -9,8 +9,10 @@
 import Foundation
 
 extension MassFormatter {
-  /// Shared UI formatter. All access is confined to the main actor because
-  /// `MassFormatter` and its nested `NumberFormatter` are mutable classes.
+  /// Shared UI formatter.
+  ///
+  /// All access is confined to the main actor because `MassFormatter` and its nested `NumberFormatter`
+  /// are mutable classes.
   @MainActor
   public static let weight: MassFormatter = {
     let massFormatter = MassFormatter()

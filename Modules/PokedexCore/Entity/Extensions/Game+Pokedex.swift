@@ -9,6 +9,7 @@
 import Foundation
 
 extension Game {
+  /// Pokédexes available for this game.
   public var pokedexes: [Pokedex] {
     var retVal: [Pokedex] = [.national]
     switch self {

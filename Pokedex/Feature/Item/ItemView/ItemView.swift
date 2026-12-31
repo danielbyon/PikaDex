@@ -8,9 +8,11 @@
 import PokedexUI
 import SwiftUI
 
+/// Detail screen for the selected item.
 public struct ItemView: View {
   let item: Item
 
+  /// The item description and details specific to its category.
   public var body: some View {
     List {
       Section { DescriptionCell(text: item.itemDescription) }
@@ -37,6 +39,7 @@ public struct ItemView: View {
     .toolbar { ToolbarItemGroup(placement: .navigationBarLeading) { HomeButton() } }
   }
 
+  /// Shows details for the selected item.
   public init(item: Item) { self.item = item }
 }
 

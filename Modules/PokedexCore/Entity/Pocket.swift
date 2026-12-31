@@ -8,6 +8,7 @@
 
 import Foundation
 
+/// Bag compartment used to group items.
 public enum Pocket: String {
   case battle = "battle items"
   case berry = "berries"

@@ -8,9 +8,11 @@
 import PokedexCore
 import SwiftUI
 
+/// A list row for move details.
 public struct MoveCell: View {
   let move: Move
 
+  /// The move name and its classification badges.
   public var body: some View {
     HStack {
       Text(move.name).monospacedBody()
@@ -22,6 +24,7 @@ public struct MoveCell: View {
     }
   }
 
+  /// Displays the move's summary in a row.
   public init(move: Move) { self.move = move }
 }
 

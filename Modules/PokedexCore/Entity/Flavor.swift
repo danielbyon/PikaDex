@@ -8,6 +8,7 @@
 
 import Foundation
 
+/// Taste associated with berries and nature preferences.
 public enum Flavor: String, Codable, Equatable, Hashable, Sendable {
   case bitter
   case dry

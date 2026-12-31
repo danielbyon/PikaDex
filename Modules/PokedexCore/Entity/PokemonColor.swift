@@ -7,6 +7,7 @@
 
 import Foundation
 
+/// Color category assigned to a Pokémon in the Pokédex.
 public enum PokemonColor: String, Codable, Hashable {
   case black
   case blue

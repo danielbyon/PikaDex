@@ -10,13 +10,19 @@ import SQLite3
 /// excluded. Records and relationships use explicit domain key strategies so
 /// semantically identical stores compare equal even when SQLite layout differs.
 public struct CanonicalDatabaseSnapshot: Codable, Equatable, Sendable {
+  /// Version of the schema used to interpret the data.
   public static let schemaVersion = 2
 
+  /// Version of the schema used to interpret the data.
   public let schemaVersion: Int
+  /// Identifies the Core Data model used to produce the snapshot.
   public let modelFingerprint: String
+  /// Game datasets included in the snapshot.
   public let datasets: [String]
+  /// Records grouped by entity.
   public let entities: [Entity]
 
+  /// Captures the model identity, datasets and entity records together.
   public init(modelFingerprint: String, datasets: [String], entities: [Entity]) {
     self.schemaVersion = Self.schemaVersion
     self.modelFingerprint = modelFingerprint
@@ -24,21 +30,30 @@ public struct CanonicalDatabaseSnapshot: Codable, Equatable, Sendable {
     self.entities = entities
   }
 
+  /// Snapshot of all records for a managed object type.
   public struct Entity: Codable, Equatable, Sendable {
+    /// Entity name from the database model.
     public let name: String
+    /// Captured rows for this entity.
     public let records: [Record]
 
+    /// Groups records under their entity name.
     public init(name: String, records: [Record]) {
       self.name = name
       self.records = records
     }
   }
 
+  /// Attributes and outgoing relationships for one row.
   public struct Record: Codable, Equatable, Sendable {
+    /// Stable key for the captured record.
     public let key: String
+    /// Scalar fields included in the comparison.
     public let attributes: [Field]
+    /// Links to other records in the snapshot.
     public let relationships: [Relationship]
 
+    /// Pairs a stable record key with its attributes and relationships.
     public init(key: String, attributes: [Field], relationships: [Relationship]) {
       self.key = key
       self.attributes = attributes
@@ -46,30 +61,40 @@ public struct CanonicalDatabaseSnapshot: Codable, Equatable, Sendable {
     }
   }
 
+  /// A named attribute with its canonical value.
   public struct Field: Codable, Equatable, Sendable {
+    /// Name of the captured field.
     public let name: String
+    /// Value stored for this field.
     public let value: String
 
+    /// Pairs an attribute name with its canonical value.
     public init(name: String, value: String) {
       self.name = name
       self.value = value
     }
   }
 
+  /// A named link to the keys of related rows.
   public struct Relationship: Codable, Equatable, Sendable {
+    /// Name of the captured relationship.
     public let name: String
+    /// Keys of the records referenced by this relationship.
     public let targetKeys: [String]
 
+    /// Identifies related records by their stable keys.
     public init(name: String, targetKeys: [String]) {
       self.name = name
       self.targetKeys = targetKeys
     }
   }
 
+  /// Number of rows captured per entity.
   public var rowCounts: [String: Int] {
     Dictionary(uniqueKeysWithValues: entities.map { ($0.name, $0.records.count) })
   }
 
+  /// Computes a digest of the canonical snapshot.
   public func digest() throws -> String {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -77,6 +102,7 @@ public struct CanonicalDatabaseSnapshot: Codable, Equatable, Sendable {
     return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
   }
 
+  /// Computes a separate digest for each entity.
   public func entityDigests() throws -> [String: String] {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -135,6 +161,7 @@ public struct CanonicalDatabaseSnapshot: Codable, Equatable, Sendable {
   }
 }
 
+/// Impact of a finding on catalog validation.
 public enum ValidationSeverity: String, Codable, Equatable, Sendable, Comparable {
   case error
   case warning
@@ -148,18 +175,27 @@ public enum ValidationSeverity: String, Codable, Equatable, Sendable, Comparable
     }
   }
 
+  /// Sorts errors before warnings and informational findings.
   public static func < (lhs: Self, rhs: Self) -> Bool { lhs.sortOrder < rhs.sortOrder }
 
+  /// Whether this finding outranks the supplied severity.
   public func isMoreSevere(than other: Self) -> Bool { sortOrder < other.sortOrder }
 }
 
+/// A catalog validation finding and the scope it affects.
 public struct ValidationIssue: Codable, Equatable, Sendable, Comparable {
+  /// Impact of the finding.
   public let severity: ValidationSeverity
+  /// Machine-readable category of the finding.
   public let code: String
+  /// Entity affected by the finding or comparison.
   public let entity: String
+  /// Finding-specific key, such as a record key, a dataset identifier or an empty string for an entity.
   public let key: String
+  /// Explanation of the finding.
   public let message: String
 
+  /// Records the severity, code, scope and explanation of a finding.
   public init(severity: ValidationSeverity = .error, code: String, entity: String, key: String, message: String) {
     self.severity = severity
     self.code = code
@@ -168,24 +204,35 @@ public struct ValidationIssue: Codable, Equatable, Sendable, Comparable {
     self.message = message
   }
 
+  /// Orders findings by severity, code, entity, key and message.
   public static func < (lhs: Self, rhs: Self) -> Bool {
     (lhs.severity, lhs.code, lhs.entity, lhs.key, lhs.message) < (
       rhs.severity, rhs.code, rhs.entity, rhs.key, rhs.message,
     )
   }
 
+  /// Identity used to match findings against the baseline.
   public var baselineIdentity: String { [code, entity, key, message].joined(separator: "\u{001F}") }
 }
 
+/// Snapshot identity, counts and findings for a database.
 public struct DatabaseValidationReport: Codable, Equatable, Sendable {
+  /// Snapshot format used for this report.
   public let snapshotSchemaVersion: Int
+  /// Role of this database in the comparison.
   public let databaseRole: String
+  /// Whether the validation succeeded.
   public let passed: Bool
+  /// Identifies the Core Data model used to produce the snapshot.
   public let modelFingerprint: String
+  /// Digest of the canonical catalog content.
   public let semanticDigest: String
+  /// Number of rows captured per entity.
   public let rowCounts: [String: Int]
+  /// Findings recorded during validation.
   public let issues: [ValidationIssue]
 
+  /// Summarizes validation findings and the snapshot they describe.
   public init(databaseRole: String, snapshot: CanonicalDatabaseSnapshot, issues: [ValidationIssue]) throws {
     self.snapshotSchemaVersion = CanonicalDatabaseSnapshot.schemaVersion
     self.databaseRole = databaseRole
@@ -197,37 +244,64 @@ public struct DatabaseValidationReport: Codable, Equatable, Sendable {
   }
 }
 
+/// Differences between a baseline catalog and its candidate.
 public struct SemanticComparisonReport: Codable, Equatable, Sendable {
+  /// Snapshot format used for this report.
   public let snapshotSchemaVersion: Int
+  /// Whether the candidate matches the baseline.
   public let matches: Bool
+  /// Digest of the reference snapshot.
   public let baselineDigest: String
+  /// Digest of the proposed snapshot.
   public let candidateDigest: String
+  /// Total findings for the baseline.
   public let baselineValidationIssueCount: Int
+  /// Total findings for the candidate.
   public let candidateValidationIssueCount: Int
+  /// Errors reported for the baseline.
   public let baselineErrorCount: Int
+  /// Errors reported for the candidate.
   public let candidateErrorCount: Int
+  /// Whether the candidate meets the baseline validation requirements.
   public let validationCompatible: Bool
+  /// Candidate errors absent from the baseline.
   public let newErrors: [ValidationIssue]
+  /// Existing findings that became more severe.
   public let severityIncreases: [SeverityIncrease]
+  /// Entities with changes to their canonical content.
   public let semanticEntityChanges: [String]
+  /// Differences in the compared catalog records.
   public let semanticDifferences: [EntityDifference]
+  /// Changes to the number of records per entity.
   public let rowCountChanges: [RowCountChange]
 
+  /// Row counts for one entity on both sides of the comparison.
   public struct RowCountChange: Codable, Equatable, Sendable, Comparable {
+    /// Entity affected by the finding or comparison.
     public let entity: String
+    /// Value recorded for the reference database.
     public let baseline: Int
+    /// Value recorded for the proposed database.
     public let candidate: Int
 
+    /// Orders row count changes by entity name.
     public static func < (lhs: Self, rhs: Self) -> Bool { lhs.entity < rhs.entity }
   }
 
+  /// A finding whose impact increased in the candidate.
   public struct SeverityIncrease: Codable, Equatable, Sendable, Comparable {
+    /// Machine-readable category of the finding.
     public let code: String
+    /// Entity affected by the finding or comparison.
     public let entity: String
+    /// Key from the finding whose severity increased, possibly empty for an entity-wide finding.
     public let key: String
+    /// Value recorded for the reference database.
     public let baseline: ValidationSeverity
+    /// Value recorded for the proposed database.
     public let candidate: ValidationSeverity
 
+    /// Orders increases by code, entity, key, baseline severity and candidate severity.
     public static func < (lhs: Self, rhs: Self) -> Bool {
       (lhs.code, lhs.entity, lhs.key, lhs.baseline, lhs.candidate) < (
         rhs.code, rhs.entity, rhs.key, rhs.baseline, rhs.candidate,
@@ -235,28 +309,42 @@ public struct SemanticComparisonReport: Codable, Equatable, Sendable {
     }
   }
 
+  /// A count associated with a named field.
   public struct NamedCount: Codable, Equatable, Sendable, Comparable {
+    /// Label for the reported count.
     public let name: String
+    /// Number of elements in the collection.
     public let count: Int
 
+    /// Orders counts by name.
     public static func < (lhs: Self, rhs: Self) -> Bool { lhs.name < rhs.name }
   }
 
+  /// Added, removed and changed data for a single entity.
   public struct EntityDifference: Codable, Equatable, Sendable, Comparable {
+    /// Entity affected by the finding or comparison.
     public let entity: String
+    /// Keys found only in the candidate.
     public let addedKeys: Int
+    /// Keys found only in the baseline.
     public let removedKeys: Int
+    /// Number of matching keys whose records differ.
     public let changedRecordCount: Int
+    /// Counts of differences by attribute.
     public let changedAttributes: [NamedCount]
+    /// Counts of differences by relationship.
     public let changedRelationships: [NamedCount]
 
+    /// Orders differences by entity name.
     public static func < (lhs: Self, rhs: Self) -> Bool { lhs.entity < rhs.entity }
   }
 
+  /// Compares the candidate snapshot against the baseline.
   public init(baseline: CanonicalDatabaseSnapshot, candidate: CanonicalDatabaseSnapshot) throws {
     try self.init(baseline: baseline, candidate: candidate, baselineIssues: [], candidateIssues: [])
   }
 
+  /// Compares catalog contents and their validation findings.
   public init(
     baseline: CanonicalDatabaseSnapshot,
     candidate: CanonicalDatabaseSnapshot,
@@ -307,6 +395,7 @@ public struct SemanticComparisonReport: Codable, Equatable, Sendable {
       .sorted()
   }
 
+  /// Builds a comparison from previously computed digests and counts.
   public init(
     baselineDigest: String,
     candidateDigest: String,
@@ -544,10 +633,12 @@ enum SQLiteDatabase {
   }
 }
 
+/// Reads catalog records into a comparable representation.
 public enum CanonicalSnapshotBuilder {
   /// Attribute and relationship components defining stable record identity.
-  /// Relationship components begin with `@` and resolve to the destination's
-  /// own stable key. The map is part of snapshot schema version 2.
+  ///
+  /// Relationship components begin with `@` and resolve to the destination's own stable key. The map is
+  /// part of snapshot schema version 2.
   public static let stableKeyComponents: [String: [String]] = [
     "StoredAbility": ["z_name"], "StoredBagItemInfo": ["@z_item"], "StoredBerryItemInfo": ["@z_item"],
     "StoredEvolution": [
@@ -579,10 +670,12 @@ public enum CanonicalSnapshotBuilder {
     "StoredPokemonForm": ["i_hiddenAbilityIndex", "i_primaryAbilityIndex", "i_secondaryAbilityIndex"],
   ]
 
+  /// Builds a canonical snapshot from a database file.
   public static func build(databaseURL: URL) throws -> (CanonicalDatabaseSnapshot, [ValidationIssue]) {
     try build(databaseURL: databaseURL, cacheCandidate: false)
   }
 
+  /// Builds the snapshot used to evaluate a cached database.
   public static func buildCacheCandidate(databaseURL: URL) throws -> (CanonicalDatabaseSnapshot, [ValidationIssue]) {
     try build(databaseURL: databaseURL, cacheCandidate: true)
   }
@@ -746,8 +839,10 @@ public enum CanonicalSnapshotBuilder {
     return (snapshot, issues.sorted())
   }
 
-  /// The production reverse lookup uses these three scalar caches. The snapshot compares
-  /// the named relationships, so a stale cache needs a separate format-specific error.
+  /// The production reverse lookup uses these three scalar caches.
+  ///
+  /// The snapshot compares the named relationships, so a stale cache needs a separate format-specific
+  /// error.
   private static func abilitySlotIssues(
     _ form: StoredPokemonForm,
     key: String,

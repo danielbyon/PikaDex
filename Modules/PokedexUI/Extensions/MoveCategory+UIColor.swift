@@ -10,6 +10,9 @@
   import UIKit
 
   extension MoveCategory {
+    // Keep the compiler’s color-literal precision for this palette.
+    // swift-format-ignore: NoPlaygroundLiterals
+    /// UIKit color used to display this value.
     public var uiColor: UIColor {
       switch self {
       case .physical: return #colorLiteral(red: 0.787, green: 0.124, blue: 0.03, alpha: 1.0)

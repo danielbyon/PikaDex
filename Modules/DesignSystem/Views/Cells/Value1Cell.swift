@@ -8,11 +8,13 @@
 
 import SwiftUI
 
+/// A list row for value1 details.
 public struct Value1Cell: View {
   let text: String
   var detailText: String?
   var image: Image?
 
+  /// A label and value with an optional leading image.
   public var body: some View {
     HStack {
       if let image = image { image.resizable().scaledToFit().frame(width: 40.0, height: 40.0) }
@@ -28,6 +30,7 @@ public struct Value1Cell: View {
     .contentShape(Rectangle())
   }
 
+  /// Pairs a label with optional detail text and an image.
   public init(text: String, detailText: String? = nil, image: Image? = nil) {
     self.text = text
     self.detailText = detailText

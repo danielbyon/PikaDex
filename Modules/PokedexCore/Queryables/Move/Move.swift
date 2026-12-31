@@ -7,32 +7,56 @@
 
 import Foundation
 
+/// A move's battle properties and targeting information.
 public struct Move: Queryable {
+  /// Filter used when fetching move records.
   public typealias Filter = MoveFilter
 
+  /// Name used to identify this move.
   public let name: String
+  /// Game or aggregate dataset this entry belongs to.
   public let game: Game
+  /// First generation in which this entry appears.
   public let generationIntroduced: Generation
+  /// Numeric catalog index for this move.
   public let index: Int
+  /// Type associated with this move entry.
   public let type: PokemonType
+  /// Damage class of the move.
   public let category: MoveCategory
+  /// Link to the corresponding Bulbapedia article.
   public let bulbapediaURL: URL
+  /// Link to the corresponding Pokémon Database entry.
   public let pokemonDBURL: URL
 
+  /// Base accuracy recorded for the move.
   public let accuracy: Int?
+  /// Maximum power points after PP upgrades.
   public let maxPP: Int?
+  /// Effect text for the move.
   public let moveDescription: String
+  /// Base power recorded for the move.
   public let power: Int?
+  /// Initial power points for the move.
   public let pp: Int?
+  /// Turn order modifier for the move.
   public let priority: Int
+  /// Targeting flag for ally position 1.
   public let targetAlly1: Bool
+  /// Targeting flag for ally position 2.
   public let targetAlly2: Bool
+  /// Description of the move's targeting pattern.
   public let targetDescription: String
+  /// Targeting flag for opponent position 1.
   public let targetEnemy1: Bool
+  /// Targeting flag for opponent position 2.
   public let targetEnemy2: Bool
+  /// Targeting flag for opponent position 3.
   public let targetEnemy3: Bool
+  /// Whether the move can target its user.
   public let targetSelf: Bool
 
+  /// Copies the stored record into a move value.
   public init(result: StoredMove) {
     self.name = result.name
     self.game = result.game
@@ -57,6 +81,7 @@ public struct Move: Queryable {
     self.targetSelf = result.targetSelf
   }
 
+  /// Combines a move's battle properties, targets and reference links.
   public init(
     name: String,
     game: Game,
@@ -107,6 +132,7 @@ public struct Move: Queryable {
 extension Move: Codable {}
 
 extension Move: CustomDebugStringConvertible {
+  /// Additional details for debugging.
   public var debugDescription: String {
     [name, game.rawValue, "\(index)", type.rawValue, category.rawValue].joined(separator: ", ")
   }

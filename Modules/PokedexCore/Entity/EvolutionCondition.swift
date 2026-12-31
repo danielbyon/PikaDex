@@ -8,6 +8,7 @@
 
 import Foundation
 
+/// Additional requirement for a Pokémon to evolve.
 public enum EvolutionCondition {
   case deviceHeldUpsideDown
   case gender(Gender)

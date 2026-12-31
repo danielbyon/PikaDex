@@ -8,6 +8,7 @@
 
 import Foundation
 
+/// Trigger for an evolution, including any required resources.
 public enum EvolutionMethod {
   case completeBattlePerformingAction(String)
   case friendship
@@ -26,6 +27,7 @@ public enum EvolutionMethod {
 }
 
 extension EvolutionMethod {
+  /// Values used to store the evolution method in the catalog.
   public var stringsForPersistence: (name: String, data: String) {
     switch self {
     case .completeBattlePerformingAction(let string): return ("completeBattlePerformingAction", string)
@@ -45,6 +47,7 @@ extension EvolutionMethod {
     }
   }
 
+  /// Item associated with this record.
   public var item: StoredItem? {
     switch self {
     case .levelUpHoldingItem(let item), .tradeHoldingItem(let item), .useItem(let item): return item
@@ -54,6 +57,7 @@ extension EvolutionMethod {
     }
   }
 
+  /// Move associated with this entry.
   public var move: StoredMove? {
     switch self {
     case .levelUpKnowingMove(let move): return move
@@ -64,6 +68,7 @@ extension EvolutionMethod {
     }
   }
 
+  /// Pokémon associated with this record.
   public var pokemon: StoredPokemon? {
     switch self {
     case .levelUpWithPartyMember(let pokemon), .tradeForPokemon(let pokemon): return pokemon

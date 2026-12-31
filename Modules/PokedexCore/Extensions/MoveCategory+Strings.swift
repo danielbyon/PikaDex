@@ -9,6 +9,7 @@
 import Foundation
 
 extension MoveCategory {
+  /// Display title for this move category.
   public var title: String {
     switch self {
     case .physical: return "Physical"

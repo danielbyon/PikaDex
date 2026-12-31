@@ -9,6 +9,7 @@
 import Foundation
 
 extension LevelingRate {
+  /// Display title for this leveling rate.
   public var title: String {
     switch self {
     case .erratic: return "Erratic"

@@ -7,6 +7,7 @@
 
 import SwiftUI
 
+/// A browsable list of searchable entries.
 public struct SearchableList<Data, ID, Content>: View where Data: RandomAccessCollection, ID: Hashable, Content: View {
   let items: Data
   @Binding
@@ -23,12 +24,14 @@ public struct SearchableList<Data, ID, Content>: View where Data: RandomAccessCo
     Color(self.colorScheme == .dark ? UIColor.tertiarySystemBackground : UIColor.systemGray5)
   }
 
+  /// A plain list with a search field bound to the query.
   public var body: some View {
     List { ForEach(items, id: id) { item in content(item) } }.listStyle(.plain)
       .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: searchPrompt)
       .autocorrectionDisabled(true)
   }
 
+  /// Binds search text to a list whose rows use the supplied identity key.
   public init(
     items: Data,
     query: Binding<String>,
@@ -43,6 +46,7 @@ public struct SearchableList<Data, ID, Content>: View where Data: RandomAccessCo
     self.content = content
   }
 
+  /// Binds search text to a list of identifiable items.
   public init(
     items: Data,
     query: Binding<String>,

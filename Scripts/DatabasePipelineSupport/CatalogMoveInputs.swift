@@ -2,12 +2,17 @@ import Foundation
 import PokedexCore
 import SQLiteData
 
-/// Move details and machine assignments from the reviewed exports. Both catalog writers
-/// use these values so that a missing description or a reused TM number resolves alike.
+/// Move details and machine assignments from the reviewed exports.
+///
+/// Both catalog writers use these values so that a missing description or a reused TM number resolves
+/// alike.
 public struct CatalogMoveInputs {
+  /// Move records used to resolve references.
   public let moves: [NativeMove]
+  /// Machine records used to resolve references.
   public let machines: [NativeMachine]
 
+  /// Loads the reviewed move and machine tables.
   public init(loader: Helper) throws {
     let source = try JSONDecoder()
       .decode([String: [String: String]].self, from: loader.loadJSONData(from: "Data/Moves.json"))
@@ -54,8 +59,9 @@ public struct CatalogMoveInputs {
     machines = assignments
   }
 
-  /// A released game inherits the most recent available text. National takes the
-  /// first available game in the latest generation containing the move.
+  /// A released game inherits the most recent available text.
+  ///
+  /// National takes the first available game in the latest generation containing the move.
   static func descriptions(_ fields: [String: String], introduced: Generation) -> [Game: String] {
     var descriptions: [Game: String] = [:]
     for generation in Generation.releasedCases where generation >= introduced {
@@ -78,8 +84,9 @@ public struct CatalogMoveInputs {
     return descriptions
   }
 
-  /// Each released game uses its published table. National uses the last published
-  /// source for each machine kind, which differs for TMs, HMs and TRs.
+  /// Each released game uses its published table.
+  ///
+  /// National uses the last published source for each machine kind, which differs for TMs, HMs and TRs.
   private static var machineSources: [(MachineType, String, [Game])] {
     [
       (.tm, "Research/TMs/Gen 1-Table 1.tsv", [.red, .blue, .yellow]),

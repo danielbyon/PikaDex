@@ -8,4 +8,7 @@
 
 import SwiftUI
 
-extension View { public func centered() -> some View { frame(minWidth: 0, maxWidth: .infinity, alignment: .center) } }
+extension View {
+  /// Centers the view horizontally across the available width.
+  public func centered() -> some View { frame(minWidth: 0, maxWidth: .infinity, alignment: .center) }
+}

@@ -8,6 +8,12 @@
 
 import Foundation
 
-extension Int32 { public func toInt() -> Int { Int(self) } }
+extension Int32 {
+  /// Converts the stored integer to the platform integer type.
+  public func toInt() -> Int { Int(self) }
+}
 
-extension Int { public func toInt32() -> Int32 { Int32(self) } }
+extension Int {
+  /// Converts the value to a signed 32-bit database field.
+  public func toInt32() -> Int32 { Int32(self) }
+}

@@ -7,21 +7,36 @@
 
 import Foundation
 
+/// An evolution linking two Pokémon forms.
 public struct Evolution {
+  /// Name shared by members of the evolutionary family.
   public let familyName: String
+  /// Game or aggregate dataset this entry belongs to.
   public let game: Game
+  /// How the evolution or acquisition occurs.
   public let method: Method
+  /// First requirement for this evolution.
   public let condition: Condition?
+  /// Additional requirement for this evolution.
   public let condition2: Condition?
+  /// Form before evolution.
   public let from: PokemonForm
+  /// Form after evolution.
   public let to: PokemonForm
 
+  /// Form information used at either end of an evolution.
   public struct PokemonForm {
+    /// Name of the species this form belongs to.
     public let name: String
+    /// Name of the specific Pokémon form.
     public let formName: String
+    /// Catalog index of this form within its species.
     public let formIndex: Int
+    /// Pokédex color classification.
     public let color: PokemonColor
+    /// Asset name of the menu sprite.
     public let spriteName: String
+    /// Game or aggregate dataset this entry belongs to.
     public let game: Game
 
     init(pokemonForm: StoredPokemonForm) {
@@ -34,6 +49,7 @@ public struct Evolution {
     }
   }
 
+  /// Trigger for an evolution.
   public enum Method {
     case completeBattlePerformingAction(String)
     case friendship
@@ -70,6 +86,7 @@ public struct Evolution {
     }
   }
 
+  /// Additional requirement for an evolution.
   public enum Condition {
     case deviceHeldUpsideDown
     case gender(Gender)
@@ -111,6 +128,7 @@ extension Evolution: Codable {}
 extension Evolution: Hashable {}
 
 extension Evolution: Identifiable {
+  /// Identity used to distinguish evolution entries.
   public var id: String {
     [
       familyName, game.rawValue, method.id, condition?.id ?? "", condition2?.id ?? "", from.name, from.formName,
@@ -125,6 +143,7 @@ extension Evolution.Condition: Codable {}
 extension Evolution.Condition: Hashable {}
 
 extension Evolution.Condition: Identifiable {
+  /// Identity used to distinguish evolution entries.
   public var id: String {
     switch self {
     case .deviceHeldUpsideDown: return "deviceHeldUpsideDown"
@@ -144,6 +163,7 @@ extension Evolution.Method: Codable {}
 extension Evolution.Method: Hashable {}
 
 extension Evolution.Method: Identifiable {
+  /// Identity used to distinguish evolution entries.
   public var id: String {
     switch self {
     case .completeBattlePerformingAction(let value): return value

@@ -8,35 +8,60 @@
 
 import Foundation
 
+/// A Pokémon's configuration on a saved team.
 public struct TeamMember: Codable {
+  /// Pokémon associated with this record.
   public var pokemon: String
+  /// Name of the specific Pokémon form.
   public var formName: String
+  /// User-assigned name for this team member.
   public var nickname: String
+  /// Level used to calculate battle stats.
   public var level: Int
 
+  /// Hit points.
   public var hp: Stat
+  /// Physical attack stat.
   public var attack: Stat
+  /// Physical defense stat.
   public var defense: Stat
+  /// Special attack stat.
   public var specialAttack: Stat
+  /// Special defense stat.
   public var specialDefense: Stat
+  /// Speed stat used in turn ordering.
   public var speed: Stat
 
+  /// Move assigned to slot 1.
   public var move1: String?
+  /// Move assigned to slot 2.
   public var move2: String?
+  /// Move assigned to slot 3.
   public var move3: String?
+  /// Move assigned to slot 4.
   public var move4: String?
+  /// Nature applied when calculating stats.
   public var nature: String?
+  /// Ability selected for this Pokémon.
   public var ability: String?
+  /// Item carried into battle.
   public var heldItem: String?
+  /// Friendship value for this team member.
   public var happiness: Int
+  /// Whether to display the shiny appearance.
   public var isShiny: Bool
+  /// Gender selected for this team member.
   public var gender: Gender
 
+  /// Game or aggregate dataset this entry belongs to.
   public let game: Game
+  /// Persistent identifier retained when the user edits the record.
   public let internalID: UUID
 
+  /// The member's six battle stats.
   public var allStats: [Stat] { [hp, attack, defense, specialAttack, specialDefense, speed].compactMap { $0 } }
 
+  /// Battle value for HP after applying the member’s settings.
   public var calculatedHP: Int {
     hp.isCalculated
       ? StatCalculator.calculateStat(
@@ -49,6 +74,7 @@ public struct TeamMember: Codable {
         game: game,
       ) : hp.value
   }
+  /// Battle value for attack after applying the member’s settings.
   public var calculatedAttack: Int {
     attack.isCalculated
       ? StatCalculator.calculateStat(
@@ -61,6 +87,7 @@ public struct TeamMember: Codable {
         game: game,
       ) : attack.value
   }
+  /// Battle value for defense after applying the member’s settings.
   public var calculatedDefense: Int {
     defense.isCalculated
       ? StatCalculator.calculateStat(
@@ -73,6 +100,7 @@ public struct TeamMember: Codable {
         game: game,
       ) : defense.value
   }
+  /// Battle value for special attack after applying the member’s settings.
   public var calculatedSpecialAttack: Int {
     specialAttack.isCalculated
       ? StatCalculator.calculateStat(
@@ -85,6 +113,7 @@ public struct TeamMember: Codable {
         game: game,
       ) : specialAttack.value
   }
+  /// Battle value for special defense after applying the member’s settings.
   public var calculatedSpecialDefense: Int {
     specialDefense.isCalculated
       ? StatCalculator.calculateStat(
@@ -97,6 +126,7 @@ public struct TeamMember: Codable {
         game: game,
       ) : specialDefense.value
   }
+  /// Battle value for speed after applying the member’s settings.
   public var calculatedSpeed: Int {
     speed.isCalculated
       ? StatCalculator.calculateStat(
@@ -115,11 +145,17 @@ public struct TeamMember: Codable {
     return Nature[nature] ?? .hardy
   }
 
+  /// Inputs and optional override for one battle stat.
   public struct Stat: Codable {
+    /// Stat before applying individual and effort values.
     public let baseValue: Int
+    /// Effort value from training.
     public var ev: Int
+    /// Individual value for this stat.
     public var iv: Int
+    /// Whether to derive the stat from the member's configuration.
     public var isCalculated: Bool
+    /// Explicit stat value when automatic calculation is off.
     public var value: Int
 
     //        private enum CodingKeys: String, CodingKey {
@@ -130,6 +166,7 @@ public struct TeamMember: Codable {
     //            case value
     //        }
 
+    /// Sets the inputs for a calculated stat or a manual override.
     public init(baseValue: Int, ev: Int, iv: Int, isCalculated: Bool = true, value: Int = 0) {
       self.baseValue = baseValue
       self.ev = ev
@@ -148,6 +185,7 @@ public struct TeamMember: Codable {
     //        }
   }
 
+  /// Restores a member with its moves, stats and saved identity.
   public init(
     pokemon: String,
     formName: String,
@@ -196,6 +234,7 @@ public struct TeamMember: Codable {
     self.internalID = internalID
   }
 
+  /// Starts a new team member from the selected form.
   public init(pokemonForm: PokemonDetailForm) {
     self.init(
       pokemon: pokemonForm.pokemonName,
@@ -229,6 +268,9 @@ public struct TeamMember: Codable {
 
 extension TeamMember: Hashable {}
 
-extension TeamMember: Identifiable { public var id: String { internalID.uuidString } }
+extension TeamMember: Identifiable {
+  /// Uses `internalID.uuidString` to identify this value.
+  public var id: String { internalID.uuidString }
+}
 
 extension TeamMember.Stat: Hashable {}

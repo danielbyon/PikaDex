@@ -7,7 +7,10 @@
 
 @_exported import Foundation
 
-extension Bundle { public static var pokedexCore: Bundle { Bundle(for: PokedexCoreMarker.self) } }
+extension Bundle {
+  /// Bundle containing the core module.
+  public static var pokedexCore: Bundle { Bundle(for: PokedexCoreMarker.self) }
+}
 
 /// Setup guidance for failures caused by a missing generated catalog resource.
 extension PersistenceBootstrapError {

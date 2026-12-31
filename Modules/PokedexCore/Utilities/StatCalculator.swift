@@ -14,7 +14,9 @@ import Foundation
 // stats
 //Stat = floor(floor((2 * B + I + E) * L / 100 + 5) * N)
 
+/// Calculates battle stats under the selected game's rules.
 public enum StatCalculator {
+  /// Applies level, genetics, training and nature to a base stat.
   public static func calculateStat(
     statType: StatType,
     baseValue: Int,
@@ -25,19 +27,20 @@ public enum StatCalculator {
     game: Game,
   ) -> Int {
     if case .hp = statType {
-      var value = Double(((2 * baseValue) + iv + EValue(forEV: ev)) * level) / 100.0
+      var value = Double(((2 * baseValue) + iv + effortContribution(forEV: ev)) * level) / 100.0
       value += Double(level) + 10.0
       return Int(value.rounded(.down))
     } else {
       return Int(
         floor(
-          floor(Double((2 * baseValue + iv + EValue(forEV: ev)) * level) / 100.0 + 5.0)
+          floor(Double((2 * baseValue + iv + effortContribution(forEV: ev)) * level) / 100.0 + 5.0)
             * nature.factor(forStatType: statType)
         )
       )
     }
   }
 
+  /// Derives the HP value from the other individual values in early games.
   public static func calculatePreAdvanceHPIV(attackIV: Int, defenseIV: Int, speedIV: Int, specialIV: Int) -> Int {
     var value = 0
     if attackIV.isOdd { value += 8 }
@@ -47,7 +50,7 @@ public enum StatCalculator {
     return value
   }
 
-  private static func EValue(forEV ev: Int) -> Int { Int((Double(ev) / 4.0).rounded(.down)) }
+  private static func effortContribution(forEV ev: Int) -> Int { Int((Double(ev) / 4.0).rounded(.down)) }
 }
 
 extension Nature {

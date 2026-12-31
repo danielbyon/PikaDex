@@ -10,6 +10,9 @@ import PokedexCore
 import SwiftUI
 
 extension Flavor {
+  // Keep the compiler’s color-literal precision for this palette.
+  // swift-format-ignore: NoPlaygroundLiterals
+  /// UIKit color used to display this value.
   public var uiColor: UIColor {
     switch self {
     case .bitter: return #colorLiteral(red: 0.594, green: 0.869, blue: 0.516, alpha: 1.0)

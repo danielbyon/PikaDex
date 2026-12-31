@@ -8,14 +8,17 @@
 
 import Foundation
 
+/// A destination in the app's navigation hierarchy.
 public enum Route: Hashable {
   case battleAssistant(BattleAssistant)
   case content(Content)
   case tab(Tab)
   case url(URL)
 
+  /// Tools for checking battle matchups.
   public enum BattleAssistant { case selectPokemon(Game, onSelect: (PokemonDetailForm) -> Void) }
 
+  /// Content associated with the selected route.
   public enum Content {
     case ability(_ ability: Ability, game: Game, pokedex: Pokedex)
     case abilityPokemonForm(_ pokemonForm: AbilityPokemonForm, pokedex: Pokedex)
@@ -44,6 +47,7 @@ public enum Route: Hashable {
 }
 
 extension Route.BattleAssistant: Equatable {
+  /// Compares route values for equality.
   public static func == (lhs: Route.BattleAssistant, rhs: Route.BattleAssistant) -> Bool {
     switch (lhs, rhs) {
     case (.selectPokemon(let lGame, _), .selectPokemon(let rGame, _)): return lGame == rGame
@@ -52,6 +56,7 @@ extension Route.BattleAssistant: Equatable {
 }
 
 extension Route.BattleAssistant: Hashable {
+  /// Hashes the fields used to compare route values.
   public func hash(into hasher: inout Hasher) {
     switch self {
     case .selectPokemon(let game, _): hasher.combine(game)
@@ -60,6 +65,7 @@ extension Route.BattleAssistant: Hashable {
 }
 
 extension Route.Content: Equatable {
+  /// Compares route values for equality.
   public static func == (lhs: Route.Content, rhs: Route.Content) -> Bool {
     switch (lhs, rhs) {
     case (.ability(let lAbility, let lGame, let lPokedex), .ability(let rAbility, let rGame, let rPokedex)):
@@ -98,6 +104,7 @@ extension Route.Content: Equatable {
 }
 
 extension Route.Content: Hashable {
+  /// Hashes the fields used to compare route values.
   public func hash(into hasher: inout Hasher) {
     switch self {
     case .ability(let ability, let game, let pokedex):

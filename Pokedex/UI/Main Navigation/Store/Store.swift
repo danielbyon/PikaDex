@@ -49,7 +49,7 @@ struct Store: View {
     .alert(item: $storeViewModel.alertInfo) { alertInfo in
       Alert(
         title: Text(alertInfo.title),
-        message: alertInfo.message != nil ? Text(alertInfo.message!) : nil,
+        message: alertInfo.message.map { Text($0) },
         dismissButton: .default(Text(alertInfo.dismissTitle)),
       )
     }

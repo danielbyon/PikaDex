@@ -19,8 +19,9 @@ final class CatalogMoveInputTests: XCTestCase {
     XCTAssertEqual(firstGeneration[.red], "This move has no description in \(Game.red.title).")
   }
 
-  /// The aliases used by older games may resolve a reference. Two competing
-  /// definitions for the same alias must fail before the machine tables are read.
+  /// The aliases used by older games may resolve a reference.
+  ///
+  /// Two competing definitions for the same alias must fail before the machine tables are read.
   func testCompetingMoveDefinitionsFailWithTheirLookupName() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

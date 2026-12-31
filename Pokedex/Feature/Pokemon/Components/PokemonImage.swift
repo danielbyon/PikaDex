@@ -9,12 +9,14 @@
 import PokedexUI
 import SwiftUI
 
+/// Artwork for a Pokémon form on a colored background.
 public struct PokemonImage: View {
   let imageName: String
   let bundle: Bundle?
   let backgroundColor: Color
   let padding: CGFloat
 
+  /// The form artwork against a circular background.
   public var body: some View {
     ZStack {
       Circle().fill(backgroundColor.opacity(0.85))
@@ -24,6 +26,7 @@ public struct PokemonImage: View {
     }
   }
 
+  /// Loads artwork from a bundle with an explicit background and padding.
   public init(imageName: String, bundle: Bundle? = nil, backgroundColor: Color, padding: CGFloat = 30.0) {
     self.imageName = imageName
     self.bundle = bundle
@@ -31,6 +34,7 @@ public struct PokemonImage: View {
     self.padding = padding
   }
 
+  /// Uses the form to choose the artwork and background.
   public init(form: PokemonDetailForm) {
     self.init(imageName: form.imageName, bundle: .resources, backgroundColor: Color(form.color.uiColor))
   }

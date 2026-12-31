@@ -7,6 +7,7 @@
 
 import Foundation
 
+/// Ways a Pokémon can learn a move.
 public enum LearnsetType: String {
   case level = "Level"
   case machine = "Machine"
@@ -20,4 +21,7 @@ extension LearnsetType: Codable {}
 
 extension LearnsetType: Hashable {}
 
-extension LearnsetType: Identifiable { public var id: String { rawValue } }
+extension LearnsetType: Identifiable {
+  /// Uses `rawValue` to identify this value.
+  public var id: String { rawValue }
+}

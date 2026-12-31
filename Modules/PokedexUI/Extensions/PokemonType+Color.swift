@@ -10,6 +10,7 @@
   import UIKit
 
   extension PokemonType {
+    /// SwiftUI color used to represent the Pokémon type.
     public var color: UIColor {
       switch self {
       case .bug: return UIColor(red: 168.0 / 255.0, green: 184.0 / 255.0, blue: 32.0 / 255.0, alpha: 1.0)

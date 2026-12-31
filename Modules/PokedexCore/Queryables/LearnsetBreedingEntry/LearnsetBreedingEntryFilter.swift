@@ -8,9 +8,12 @@
 import CoreData
 import Foundation
 
+/// Fetch criteria for learnset breeding entry records.
 public struct LearnsetBreedingEntryFilter: QueryFilter {
+  /// Managed object type returned by this fetch.
   public typealias ResultType = StoredLearnsetEntry
 
+  /// Initial filter used when the caller supplies none.
   public static var `default`: LearnsetBreedingEntryFilter {
     .init(
       predicate: NSPredicate.init(value: false),
@@ -21,6 +24,7 @@ public struct LearnsetBreedingEntryFilter: QueryFilter {
   private let predicate: NSPredicate
   private let sortDescriptors: [NSSortDescriptor]
 
+  /// Finds moves this form can inherit.
   public init(pokemonForm: PokemonDetailForm) {
     self.init(
       predicate: NSPredicate(
@@ -33,6 +37,7 @@ public struct LearnsetBreedingEntryFilter: QueryFilter {
     )
   }
 
+  /// Finds forms that can inherit this move.
   public init(move: Move) {
     self.init(
       predicate: NSPredicate(
@@ -53,6 +58,7 @@ public struct LearnsetBreedingEntryFilter: QueryFilter {
     self.sortDescriptors = sortDescriptors
   }
 
+  /// Builds the Core Data request for this filter.
   public func makeFetchRequest() -> NSFetchRequest<StoredLearnsetEntry> {
     let fetchRequest: NSFetchRequest<StoredLearnsetEntry> = StoredLearnsetEntry.fetchRequest()
     fetchRequest.predicate = predicate

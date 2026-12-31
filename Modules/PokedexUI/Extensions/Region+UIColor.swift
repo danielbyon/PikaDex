@@ -10,6 +10,9 @@
   import UIKit
 
   extension Region {
+    // Keep the compiler’s color-literal precision for this palette.
+    // swift-format-ignore: NoPlaygroundLiterals
+    /// SwiftUI color used to represent the region.
     public var color: UIColor {
       switch self {
       case .kanto: return #colorLiteral(red: 0.423, green: 0.745, blue: 0.0, alpha: 1.0)
@@ -26,6 +29,8 @@
       }
     }
 
+    // swift-format-ignore: NoPlaygroundLiterals
+    /// Lighter shade used to represent the region.
     public var lightColor: UIColor {
       switch self {
       case .kanto: return #colorLiteral(red: 0.631, green: 0.837, blue: 0.357, alpha: 1.0)

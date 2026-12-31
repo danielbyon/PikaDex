@@ -90,6 +90,7 @@ public final class TeamViewModel: ObservableObject {
 }
 
 extension TeamViewModel: @MainActor Equatable {
+  /// Compares the displayed name, team, members and game.
   public static func == (lhs: TeamViewModel, rhs: TeamViewModel) -> Bool {
     lhs.name.wrappedValue == rhs.name.wrappedValue && lhs.team == rhs.team && lhs.members == rhs.members
       && lhs.game == rhs.game
@@ -97,6 +98,7 @@ extension TeamViewModel: @MainActor Equatable {
 }
 
 extension TeamViewModel: @MainActor Hashable {
+  /// Hashes the fields used to compare team view model values.
   public func hash(into hasher: inout Hasher) {
     hasher.combine(name.wrappedValue)
     hasher.combine(team)

@@ -8,6 +8,9 @@
 import Foundation
 
 extension Move {
+  // The sample data uses fixed literals. An invalid fixture should fail at its declaration.
+  // swift-format-ignore: NeverForceUnwrap
+  /// Sample move for previews and tests.
   public static var defenseCurl: Move {
     .init(
       name: "Defense Curl",
@@ -34,6 +37,8 @@ extension Move {
     )
   }
 
+  // swift-format-ignore: NeverForceUnwrap
+  /// Sample move for previews and tests.
   public static var psybeam: Move {
     .init(
       name: "Psybeam",
@@ -60,6 +65,8 @@ extension Move {
     )
   }
 
+  // swift-format-ignore: NeverForceUnwrap
+  /// Sample move for previews and tests.
   public static var seismicToss: Move {
     .init(
       name: "Seismic Toss",

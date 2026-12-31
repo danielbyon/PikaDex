@@ -11,7 +11,9 @@ import SwiftUI
 struct ItemPriceCell: View {
   let title: String
   let price: Int
-  /// Currency artwork is release-specific. Aggregate datasets omit it.
+  /// Currency artwork is release-specific.
+  ///
+  /// Aggregate datasets omit it.
   let generation: Generation?
 
   @Environment(\.sizeCategory)

@@ -11,6 +11,7 @@ import Dependencies
 import SwiftUI
 
 struct Settings: View {
+  /// Color scheme requested by the user.
   @AppStorage("preferredColorScheme")
   public var preferredColorScheme = 0
   @Environment(\.presentationMode)
@@ -47,12 +48,15 @@ struct Settings: View {
     if let version = AppConstants.appVersion { subject += ": v\(version)" }
     return subject
   }
+  // This link is a constant. A malformed URL is a programming error.
+  // swift-format-ignore: NeverForceUnwrap
   private var reviewURL: URL {
     URL(
       string:
         "itms-apps://itunes.apple.com/WebObjects/MZStore.woa/wa/viewContentsUserReviews?id=1509561856&onlyLatestVersion=true&pageNumber=0&sortOrdering=1&action=write-review"
     )!
   }
+  // swift-format-ignore: NeverForceUnwrap
   private var seeMoreAppsURL: URL { URL(string: "itms-apps://itunes.apple.com/us/artist/daniel-byon/id309681721")! }
 
   var body: some View {

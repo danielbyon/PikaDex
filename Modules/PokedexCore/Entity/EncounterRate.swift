@@ -8,11 +8,13 @@
 
 import Foundation
 
+/// Frequency of a wild encounter and how to interpret it.
 public enum EncounterRate {
   case percent(Int)
   case rarity(EncounterRateRarity)
   case unknown
 
+  /// Interprets the stored rate according to its representation.
   public init(rateType: EncounterRateType, rate: String) {
     switch rateType {
     case .percent: self = .percent(Int(rate) ?? 0)
@@ -25,6 +27,7 @@ public enum EncounterRate {
 extension EncounterRate: Codable {}
 
 extension EncounterRate: Comparable {
+  /// Compares rates using the existing rules for percentages, rarity and unknown values.
   public static func < (lhs: EncounterRate, rhs: EncounterRate) -> Bool {
     switch (lhs, rhs) {
     case (.percent(let lPercent), .percent(let rPercent)): return lPercent < rPercent
@@ -41,12 +44,14 @@ extension EncounterRate: Equatable {}
 
 extension EncounterRate: Hashable {}
 
+/// Representation used for an encounter rate.
 public enum EncounterRateType: String {
   case percent
   case rarity
   case unknown
 }
 
+/// Relative frequency of a wild encounter.
 public enum EncounterRateRarity: String, CaseIterable {
   case common
   case uncommon
@@ -66,6 +71,7 @@ public enum EncounterRateRarity: String, CaseIterable {
 extension EncounterRateRarity: Codable {}
 
 extension EncounterRateRarity: Comparable {
+  /// The current comparison returns false for every pair of rarities.
   public static func < (lhs: EncounterRateRarity, rhs: EncounterRateRarity) -> Bool { rhs.percent < rhs.percent }
 }
 

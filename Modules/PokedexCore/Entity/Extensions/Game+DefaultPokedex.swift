@@ -9,6 +9,7 @@
 import Foundation
 
 extension Game {
+  /// Pokédex initially selected for this game.
   public var defaultPokedex: Pokedex {
     switch self {
     case .red, .blue, .yellow, .fireRed, .leafGreen: return .kanto

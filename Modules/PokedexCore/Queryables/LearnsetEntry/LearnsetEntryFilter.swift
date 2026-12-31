@@ -8,9 +8,12 @@
 import CoreData
 import Foundation
 
+/// Fetch criteria for learnset entry records.
 public struct LearnsetEntryFilter: SearchableFilter {
+  /// Managed object type returned by this fetch.
   public typealias ResultType = StoredLearnsetEntry
 
+  /// Initial filter used when the caller supplies none.
   public static var `default`: LearnsetEntryFilter {
     self.init(
       predicate: NSPredicate(value: false),
@@ -20,6 +23,7 @@ public struct LearnsetEntryFilter: SearchableFilter {
 
   private let predicate: NSPredicate
   private let sortDescriptors: [NSSortDescriptor]
+  /// Search constraint applied to the fetch.
   public var query: SearchQuery
 
   init(predicate: NSPredicate, sortDescriptors: [NSSortDescriptor], query: SearchQuery = .empty) {
@@ -28,6 +32,7 @@ public struct LearnsetEntryFilter: SearchableFilter {
     self.query = query
   }
 
+  /// Builds the Core Data request for this filter.
   public func makeFetchRequest() -> NSFetchRequest<StoredLearnsetEntry> {
     let fetchRequest: NSFetchRequest<StoredLearnsetEntry> = StoredLearnsetEntry.fetchRequest()
     var predicates = [predicate]
@@ -61,6 +66,7 @@ public struct LearnsetEntryFilter: SearchableFilter {
 
 // MARK: Level
 extension LearnsetEntryFilter {
+  /// Filters moves for a form.
   public static func level(pokemonForm: PokemonDetailForm, maxLevel: Int? = nil) -> LearnsetEntryFilter {
     var subpredicates: [NSPredicate] = [
       NSPredicate(format: "\(#keyPath(StoredLearnsetEntry.z_learnsetType)) == %@", LearnsetType.level.rawValue),
@@ -78,6 +84,7 @@ extension LearnsetEntryFilter {
     )
   }
 
+  /// Filters forms that can learn the move.
   public static func level(move: Move) -> LearnsetEntryFilter {
     return .init(
       predicate: NSCompoundPredicate(andPredicateWithSubpredicates: [
@@ -97,6 +104,7 @@ extension LearnsetEntryFilter {
 
 // MARK: Machine
 extension LearnsetEntryFilter {
+  /// Filters moves for a form.
   public static func machine(pokemonForm: PokemonDetailForm) -> LearnsetEntryFilter {
     return .init(
       predicate: NSCompoundPredicate(andPredicateWithSubpredicates: [
@@ -112,6 +120,7 @@ extension LearnsetEntryFilter {
     )
   }
 
+  /// Filters forms that can learn the move.
   public static func machine(move: Move) -> LearnsetEntryFilter {
     return .init(
       predicate: NSCompoundPredicate(andPredicateWithSubpredicates: [
@@ -131,6 +140,7 @@ extension LearnsetEntryFilter {
 
 // MARK: Breeding
 extension LearnsetEntryFilter {
+  /// Filters moves for a form.
   public static func breeding(pokemonForm: PokemonDetailForm) -> LearnsetEntryFilter {
     return .init(
       predicate: NSCompoundPredicate(andPredicateWithSubpredicates: [
@@ -143,6 +153,7 @@ extension LearnsetEntryFilter {
     )
   }
 
+  /// Filters forms that can learn the move.
   public static func breeding(move: Move) -> LearnsetEntryFilter {
     return .init(
       predicate: NSCompoundPredicate(andPredicateWithSubpredicates: [
@@ -161,6 +172,7 @@ extension LearnsetEntryFilter {
 
 // MARK: Tutoring
 extension LearnsetEntryFilter {
+  /// Filters moves for a form.
   public static func tutoring(pokemonForm: PokemonDetailForm) -> LearnsetEntryFilter {
     return .init(
       predicate: NSCompoundPredicate(andPredicateWithSubpredicates: [
@@ -173,6 +185,7 @@ extension LearnsetEntryFilter {
     )
   }
 
+  /// Filters forms that can learn the move.
   public static func tutoring(move: Move) -> LearnsetEntryFilter {
     return .init(
       predicate: NSCompoundPredicate(andPredicateWithSubpredicates: [

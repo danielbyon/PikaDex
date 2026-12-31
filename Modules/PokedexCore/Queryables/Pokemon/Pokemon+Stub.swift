@@ -8,6 +8,7 @@
 import Foundation
 
 extension Pokemon {
+  /// Sample Pokémon for previews and tests.
   public static var charizard: Pokemon {
     .init(
       game: .sword,

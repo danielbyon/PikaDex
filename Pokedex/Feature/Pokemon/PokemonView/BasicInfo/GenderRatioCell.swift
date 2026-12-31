@@ -12,7 +12,7 @@ import SwiftUI
 struct GenderRatioCell: View {
   let maleRatio: Double?
 
-  var femaleRatio: Double? { maleRatio != nil ? 100.0 - maleRatio! : nil }
+  var femaleRatio: Double? { maleRatio.map { 100.0 - $0 } }
 
   private var genderRatioString: String? {
     guard let maleRatio = maleRatio, let femaleRatio = femaleRatio else { return nil }
@@ -21,6 +21,8 @@ struct GenderRatioCell: View {
     return "\(maleString) M, \(femaleString) F"
   }
 
+  // Keep the compiler’s color-literal precision for this palette.
+  // swift-format-ignore: NoPlaygroundLiterals
   var body: some View {
     HStack(spacing: 0) {
       Text("Gender Ratio").monospacedBody().multilineTextAlignment(.leading)

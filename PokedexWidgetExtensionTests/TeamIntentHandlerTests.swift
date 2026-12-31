@@ -134,7 +134,9 @@ private struct HandlerCompletionSnapshot {
 }
 
 /// Stores the completion's collection and error references under a lock.
-/// Tests read the retained Intents objects after the handler call or detached task returns; the recorder never mutates them.
+///
+/// Tests read the retained Intents objects after the handler call or detached task returns; the
+/// recorder never mutates them.
 private final class HandlerCompletionRecorder: @unchecked Sendable {
   private let lock = NSLock()
   private var callCount = 0
@@ -164,6 +166,7 @@ private final class HandlerCompletionRecorder: @unchecked Sendable {
 }
 
 /// A `TeamStorage` fixture whose shared state is protected by a lock.
+///
 /// After initialization, every dictionary and read-history access takes the lock. Stored `Team` structs are copied in and out.
 private final class RecordingTeamStorage: TeamStorage, @unchecked Sendable {
   private let lock = NSLock()

@@ -4,10 +4,14 @@ import PokedexCore
 
 /// Explicit loader paths parsed by the `DatabaseLoader` command-line tool.
 public struct DatabaseLoaderOptions: Equatable, Sendable {
+  /// Base directory for paths within the checkout.
   public let repositoryRoot: URL
+  /// Directory containing source data for the loader.
   public let inputRoot: URL
+  /// Destination of the generated database.
   public let outputDatabase: URL
 
+  /// Validates the paths used to read inputs and write the database.
   public init(repositoryRoot: URL, inputRoot: URL, outputDatabase: URL) throws {
     self.repositoryRoot = repositoryRoot.standardizedFileURL
     self.inputRoot = inputRoot.standardizedFileURL
@@ -15,6 +19,7 @@ public struct DatabaseLoaderOptions: Equatable, Sendable {
     try PipelinePath.validateCandidateOutput(outputDatabase, repositoryRoot: repositoryRoot)
   }
 
+  /// Parses command-line arguments into pipeline options.
   public static func parse(_ arguments: [String]) throws -> Self {
     var values = [String: String]()
     var index = 0
@@ -46,14 +51,17 @@ public struct DatabaseLoaderOptions: Equatable, Sendable {
 
 private let validNameCharacters = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "♂♀"))
 
+/// Normalizes a name for lookup in the input data.
 public func sanitizedName(_ name: String) -> String {
   String(
     name.lowercased(with: Locale(identifier: "en_US_POSIX")).unicodeScalars.filter { validNameCharacters.contains($0) }
   )
 }
 
+/// Normalizes an item name for reference matching.
 public func sanitizedItemName(_ name: String) -> String { sanitizedName(name) }
 
+/// Normalizes a move name for reference matching.
 public func sanitizedMoveName(_ moveName: String) -> String {
   switch sanitizedName(moveName) {
   case "faintattack": return "feintattack"
@@ -65,12 +73,15 @@ public func sanitizedMoveName(_ moveName: String) -> String {
 }
 
 /// Provides the database-generation loader with file and Core Data helpers.
+///
 /// Each instance retains the immutable input and output paths from its options.
 public struct Helper: Sendable {
   private let options: DatabaseLoaderOptions
 
+  /// Configures the loader with the chosen input and output paths.
   public init(options: DatabaseLoaderOptions) { self.options = options }
 
+  /// Opens the Core Data container for the catalog build.
   public func loadContainer(removeExistingContainer: Bool = true) -> NSPersistentContainer {
     guard let modelURL = Bundle.pokedexCore.url(forResource: "Pokedex", withExtension: "momd"),
       let model = NSManagedObjectModel(contentsOf: modelURL)
@@ -99,6 +110,7 @@ public struct Helper: Sendable {
     return container
   }
 
+  /// Closes the loader's persistent store.
   public static func close(_ container: NSPersistentContainer) throws {
     try container.viewContext.performAndWait {
       if container.viewContext.hasChanges { try container.viewContext.save() }
@@ -108,6 +120,7 @@ public struct Helper: Sendable {
     }
   }
 
+  /// Reads the bytes of a JSON input file.
   public func loadJSONData(from filename: String) -> Data {
     let url = inputURL(for: filename)
     do { return try Data(contentsOf: url) } catch {
@@ -115,12 +128,14 @@ public struct Helper: Sendable {
     }
   }
 
+  /// Decodes a JSON source file.
   public func loadJSON(from filename: String) -> Any {
     do {
       return try JSONSerialization.jsonObject(with: loadJSONData(from: filename), options: .fragmentsAllowed)
     } catch { preconditionFailure("Could not parse JSON input \(filename): \(error.localizedDescription)") }
   }
 
+  /// Reads tab-separated records from an input file.
   public func loadTSV(from filename: String) -> [[String: String]] {
     let url = inputURL(for: filename)
     let contents: String
@@ -146,6 +161,7 @@ public struct Helper: Sendable {
       }
   }
 
+  /// Reads the table of links to external references.
   public func loadExternalLinksTSV(from filename: String) -> [String: [String: String]] {
     var result = [String: [String: String]]()
     for row in loadTSV(from: filename) {
@@ -159,6 +175,7 @@ public struct Helper: Sendable {
     return result
   }
 
+  /// Converts a source link into a URL.
   public static func sanitizedURL(from string: String) -> URL? {
     URLComponents(string: string.replacingOccurrences(of: "\"", with: ""))?.url
   }
@@ -188,10 +205,13 @@ public struct Helper: Sendable {
 }
 
 extension String {
+  /// Returns a copy with quotation marks removed.
   public func removingQuotes() -> String { replacingOccurrences(of: "\"", with: "") }
 
+  /// Removes quotation marks in place.
   public mutating func removeQuotes() { self = removingQuotes() }
 
+  /// Returns a copy with diacritics removed.
   public func removingDiacritics() -> String {
     folding(options: .diacriticInsensitive, locale: Locale(identifier: "en_US_POSIX"))
   }

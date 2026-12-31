@@ -9,6 +9,9 @@ import DesignSystem
 import SwiftUI
 
 extension Badge {
+  // Keep the compiler’s color-literal precision for this palette.
+  // swift-format-ignore: NoPlaygroundLiterals
+  /// Chooses a label and color for the encounter frequency.
   public init(encounterRate: EncounterRate) {
     let title: String
     let fillColor: UIColor

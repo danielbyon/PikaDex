@@ -8,6 +8,7 @@
 import PokedexUI
 import SwiftUI
 
+/// Display values for a nature's effects and preferences.
 public struct NatureCellViewModel {
   let title: String
   let isNeutral: Bool
@@ -20,6 +21,7 @@ public struct NatureCellViewModel {
   let dislikedFlavorTitle: String
   let dislikedFlavorColor: UIColor
 
+  /// Derives the row's labels from a nature.
   public init(nature: Nature) {
     assert(
       (nature.increasedStat != nil && nature.decreasedStat != nil && nature.likedFlavor != nil
@@ -40,4 +42,7 @@ public struct NatureCellViewModel {
   }
 }
 
-extension NatureCellViewModel: Identifiable { public var id: String { title } }
+extension NatureCellViewModel: Identifiable {
+  /// Uses `title` to identify this value.
+  public var id: String { title }
+}

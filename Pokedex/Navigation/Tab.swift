@@ -8,6 +8,7 @@
 
 import Foundation
 
+/// Top-level destination in the app.
 public enum Tab: String, Codable, Hashable {
   case abilities
   case battleAssistant
@@ -22,4 +23,7 @@ public enum Tab: String, Codable, Hashable {
   case types
 }
 
-extension Tab: Identifiable { public var id: String { rawValue } }
+extension Tab: Identifiable {
+  /// Uses `rawValue` to identify this value.
+  public var id: String { rawValue }
+}

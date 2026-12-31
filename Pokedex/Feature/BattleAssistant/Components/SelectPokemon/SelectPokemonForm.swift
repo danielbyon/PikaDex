@@ -8,6 +8,7 @@
 import PokedexUI
 import SwiftUI
 
+/// Lets the user pick a form from the selected game.
 public struct SelectPokemonForm: View {
   let game: Game
 
@@ -18,6 +19,7 @@ public struct SelectPokemonForm: View {
   @Query
   private var pokemonForms: QueryResults<PokemonDetailForm>
 
+  /// A searchable list of forms to choose from.
   public var body: some View {
     SearchableList(
       items: pokemonForms,
@@ -34,6 +36,7 @@ public struct SelectPokemonForm: View {
     .navigationTitle("Select Pokémon").onAppear { $pokemonForms.wrappedValue = .init(game: game) }
   }
 
+  /// Presents the forms available in this game.
   public init(game: Game) { self.game = game }
 }
 

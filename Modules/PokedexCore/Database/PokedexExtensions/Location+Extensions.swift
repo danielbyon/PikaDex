@@ -11,6 +11,7 @@ import Foundation
 
 // MARK: - Fetch Requests
 extension StoredLocation {
+  /// Requests all locations for the selected game.
   public static func allFetchRequest(for game: Game) -> NSFetchRequest<StoredLocation> {
     let request: NSFetchRequest<StoredLocation> = StoredLocation.fetchRequest()
     request.predicate = NSPredicate(format: "z_game == %@", game.rawValue)
@@ -18,6 +19,7 @@ extension StoredLocation {
     return request
   }
 
+  /// Finds a location by name and region in the selected game.
   public static func fetchRequest(forName name: String, region: Region, game: Game) -> NSFetchRequest<StoredLocation> {
     let request: NSFetchRequest<StoredLocation> = StoredLocation.fetchRequest()
     request.fetchLimit = 1
@@ -32,6 +34,7 @@ extension StoredLocation {
     return request
   }
 
+  /// Finds locations where the Pokémon appears in the selected game.
   public static func fetchRequest(for pokemon: StoredPokemon, game: Game) -> NSFetchRequest<StoredLocation> {
     let request: NSFetchRequest<StoredLocation> = StoredLocation.fetchRequest()
     request.fetchBatchSize = DatabaseConstants.fetchBatchSize
@@ -48,7 +51,10 @@ extension StoredLocation {
 }
 
 // MARK: - CanonicallyNamed
-extension StoredLocation: CanonicallyNamed { public var canonicalName: String { z_canonicalName ?? _missingString } }
+extension StoredLocation: CanonicallyNamed {
+  /// Normalized name used for catalog searches.
+  public var canonicalName: String { z_canonicalName ?? _missingString }
+}
 
 //// MARK: - Identifiable
 //extension StoredLocation: Identifiable {
@@ -59,19 +65,25 @@ extension StoredLocation: CanonicallyNamed { public var canonicalName: String { 
 
 // MARK: - Values
 extension StoredLocation {
+  /// Link to the corresponding Bulbapedia article.
   public var bulbapediaURL: URL? {
     get {
-      guard let z_bulbapediaURL else { return nil }
-      return URL(string: z_bulbapediaURL)
+      guard let storedBulbapediaURL = z_bulbapediaURL else { return nil }
+      return URL(string: storedBulbapediaURL)
     }
     set { z_bulbapediaURL = newValue?.absoluteString }
   }
 
+  // These accessors expect populated records and trap on missing or invalid data.
+  // swift-format-ignore: NeverForceUnwrap
+  /// Game or aggregate dataset this entry belongs to.
   public var game: Game {
     get { Game(rawValue: z_game!)! }
     set { z_game = newValue.rawValue }
   }
 
+  // swift-format-ignore: NeverForceUnwrap
+  /// Name used to identify this location.
   public var name: String {
     get { z_name! }
     set {
@@ -80,19 +92,23 @@ extension StoredLocation {
     }
   }
 
+  /// Map images for this location.
   public var maps: [StoredLocationMap] {
     get { (z_maps?.allObjects as? [StoredLocationMap])?.sorted { $0.areaName < $1.areaName } ?? [] }
     set { z_maps = NSSet(array: newValue) }
   }
 
+  /// Link to the corresponding Pokémon Database entry.
   public var pokemonDBURL: URL? {
     get {
-      guard let z_pokemonDBURL else { return nil }
-      return URL(string: z_pokemonDBURL)
+      guard let storedPokemonDBURL = z_pokemonDBURL else { return nil }
+      return URL(string: storedPokemonDBURL)
     }
     set { z_pokemonDBURL = newValue?.absoluteString }
   }
 
+  // swift-format-ignore: NeverForceUnwrap
+  /// Region containing the location.
   public var region: Region {
     get { Region(rawValue: z_region!)! }
     set { z_region = newValue.rawValue }

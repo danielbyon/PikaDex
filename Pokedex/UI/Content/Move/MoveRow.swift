@@ -19,6 +19,8 @@ struct MoveCell: View {
       VStack(spacing: 2.0) {
         Badge(pokemonType: move.type, equalWidths: true)
         if move.info(forGame: game) != nil {
+          // The row requires move data for this game.
+          // swift-format-ignore: NeverForceUnwrap
           Badge(moveCategory: move.info(forGame: game)!.category, equalWidths: true)
         }
       }

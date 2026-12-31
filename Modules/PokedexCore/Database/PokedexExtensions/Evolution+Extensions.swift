@@ -11,19 +11,26 @@ import Foundation
 
 // MARK: - Values
 extension StoredEvolution {
+  // These accessors expect populated records and trap on missing or invalid data.
+  // swift-format-ignore: NeverForceUnwrap
+  /// Name shared by members of the evolutionary family.
   public var familyName: String {
     get { z_familyName! }
     set { z_familyName = newValue }
   }
 
+  // swift-format-ignore: NeverForceUnwrap
+  /// Game or aggregate dataset this entry belongs to.
   public var game: Game {
     get { Game(rawValue: z_game!)! }
     set { z_game = newValue.rawValue }
   }
 
+  /// How the evolution or acquisition occurs.
   public var method: EvolutionMethod {
     get {
       guard let methodName = z_methodName, let methodData = z_methodData else { fatalError() }
+      // swift-format-ignore: NeverForceUnwrap
       switch methodName {
       case "completeBattlePerformingAction": return .completeBattlePerformingAction(methodData)
       case "friendship": return .friendship
@@ -52,6 +59,7 @@ extension StoredEvolution {
     }
   }
 
+  /// First requirement for this evolution.
   public var condition: EvolutionCondition? {
     get {
       guard let name = z_conditionName, let data = z_conditionData else { return nil }
@@ -69,6 +77,7 @@ extension StoredEvolution {
     }
   }
 
+  /// Additional requirement for this evolution.
   public var condition2: EvolutionCondition? {
     get {
       guard let name = z_conditionName2, let data = z_conditionData2 else { return nil }
@@ -86,16 +95,21 @@ extension StoredEvolution {
     }
   }
 
+  // swift-format-ignore: NeverForceUnwrap
+  /// Form before evolution.
   public var from: StoredPokemonForm {
     get { z_from! }
     set { z_from = newValue }
   }
+  // swift-format-ignore: NeverForceUnwrap
+  /// Form after evolution.
   public var to: StoredPokemonForm {
     get { z_to! }
     set { z_to = newValue }
   }
 
   private func makeCondition(name: String, data: String) -> EvolutionCondition {
+    // swift-format-ignore: NeverForceUnwrap
     switch name {
     case "deviceHeldUpsideDown": return .deviceHeldUpsideDown
     case "gender": return .gender(Gender(rawValue: data)!)

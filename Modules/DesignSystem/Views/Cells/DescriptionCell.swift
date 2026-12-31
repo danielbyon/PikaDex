@@ -8,9 +8,11 @@
 
 import SwiftUI
 
+/// A list row for description details.
 public struct DescriptionCell: View {
   let text: String
 
+  /// Leading-aligned description text in the app’s monospaced font.
   public var body: some View {
     HStack {
       Text(text).monospacedBody().multilineTextAlignment(.leading).padding(.vertical, 4.0)
@@ -19,6 +21,7 @@ public struct DescriptionCell: View {
     }
   }
 
+  /// Displays the supplied description in a row.
   public init(text: String) { self.text = text }
 }
 

@@ -8,6 +8,7 @@
 import PokedexCore
 import SwiftUI
 
+/// A list row for Pokémon details.
 public struct PokemonCell: View {
   let name: String
   let formName: String?
@@ -16,6 +17,7 @@ public struct PokemonCell: View {
   let secondaryType: PokemonType?
   let spriteName: String
 
+  /// A row that adapts to the space available for the form name.
   public var body: some View {
     Group {
       if formName != nil {
@@ -62,6 +64,7 @@ public struct PokemonCell: View {
     .accessibilityLabel([primaryType.rawValue, secondaryType?.rawValue].compactMap { $0 }.joined(separator: ", "))
   }
 
+  /// Uses the selected Pokédex to number the species.
   public init(pokemon: Pokemon, pokedex: Pokedex) {
     self.name = pokemon.name
     self.formName = nil
@@ -71,6 +74,7 @@ public struct PokemonCell: View {
     self.spriteName = pokemon.spriteName
   }
 
+  /// Shows a matching form from the type checker.
   public init(match: PokemonReferenceQueries.TypeMatch) {
     name = match.pokemonName
     formName = match.formName
@@ -80,6 +84,7 @@ public struct PokemonCell: View {
     spriteName = match.sprite
   }
 
+  /// Displays the details of a specific form.
   public init(pokemonForm: PokemonDetailForm) {
     self.name = pokemonForm.pokemonName
     self.formName = pokemonForm.name
@@ -89,6 +94,7 @@ public struct PokemonCell: View {
     self.spriteName = pokemonForm.spriteName
   }
 
+  /// Shows a form that can learn the selected move.
   public init(learnsetPokemonForm: LearnsetPokemonForm) {
     self.name = learnsetPokemonForm.name
     self.formName = learnsetPokemonForm.formName
@@ -98,6 +104,7 @@ public struct PokemonCell: View {
     self.spriteName = learnsetPokemonForm.spriteName
   }
 
+  /// Shows a form associated with the selected ability.
   public init(abilityPokemonForm: AbilityPokemonForm) {
     self.name = abilityPokemonForm.pokemonName
     self.formName = abilityPokemonForm.name

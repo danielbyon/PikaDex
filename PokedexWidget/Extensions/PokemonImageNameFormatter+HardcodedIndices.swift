@@ -11,6 +11,8 @@ import PokedexUI
 
 extension PokemonImageNameFormatter {
   static func menuSpriteName(forPokemonName pokemonName: String, formName: String) -> String {
+    // The widget lookup requires a known species name.
+    // swift-format-ignore: NeverForceUnwrap
     let index = nameToIndexMap[pokemonName]!
     return menuSpriteName(forPokemonName: pokemonName, formName: formName, index: index)
   }

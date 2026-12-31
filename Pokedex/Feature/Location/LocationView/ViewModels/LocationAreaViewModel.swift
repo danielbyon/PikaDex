@@ -35,7 +35,7 @@ final class LocationAreaViewModel: ObservableObject {
 
   init(location: Location, locationPokemons: QueryResults<LocationPokemon>) {
     var transforms: [String: [Pokemon: [LocationPokemon]]] = [:]
-    locationPokemons.forEach { locationPokemon in
+    for locationPokemon in locationPokemons {
       let area = locationPokemon.area
       let pokemon = locationPokemon.pokemon
       if var existingArea = transforms[area] {

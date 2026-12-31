@@ -7,16 +7,25 @@
 
 import Foundation
 
+/// A Pokémon ability and its descriptions across games.
 public struct Ability: Queryable {
+  /// Filter used when fetching ability records.
   public typealias Filter = AbilityFilter
 
+  /// First generation in which this entry appears.
   public let generationIntroduced: Generation
+  /// Numeric catalog index for this ability.
   public let index: Int
+  /// Name used to identify this ability.
   public let name: String
+  /// Ability text keyed by game.
   public let descriptions: [Game: String]
+  /// Link to the corresponding Bulbapedia article.
   public let bulbapediaURL: URL
+  /// Link to the corresponding Pokémon Database entry.
   public let pokemonDBURL: URL
 
+  /// Copies the stored record into an ability value.
   public init(result: StoredAbility) {
     generationIntroduced = result.generationIntroduced
     index = result.index
@@ -28,6 +37,7 @@ public struct Ability: Queryable {
     pokemonDBURL = result.pokemonDBURL
   }
 
+  /// Combines ability metadata with the descriptions for each game.
   public init(
     generationIntroduced: Generation,
     index: Int,
@@ -44,6 +54,7 @@ public struct Ability: Queryable {
     self.pokemonDBURL = pokemonDBURL
   }
 
+  /// Ability text for the specified game.
   public subscript(game: Game) -> String? { descriptions[game] }
 }
 

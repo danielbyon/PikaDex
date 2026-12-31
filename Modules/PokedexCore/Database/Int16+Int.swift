@@ -8,6 +8,12 @@
 
 import Foundation
 
-extension Int16 { public func toInt() -> Int { Int(self) } }
+extension Int16 {
+  /// Converts the stored integer to the platform integer type.
+  public func toInt() -> Int { Int(self) }
+}
 
-extension Int { public func toInt16() -> Int16 { Int16(self) } }
+extension Int {
+  /// Converts the value to a signed 16-bit database field.
+  public func toInt16() -> Int16 { Int16(self) }
+}

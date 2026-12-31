@@ -11,6 +11,7 @@ import Foundation
 
 // MARK: - Properties
 extension StoredPokedexNumbers {
+  /// Lists the available Pokédex numbers and their labels.
   public func all() -> [(String, Int)] {
     var retVal: [(String, Int)] = []
     retVal.append(("National", national))
@@ -85,127 +86,161 @@ extension StoredPokedexNumbers {
 
 // MARK: - Values
 extension StoredPokedexNumbers {
+  /// Species number in the Akala Pokédex.
   public var akala: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_akala)) as? Int16)?.toInt() }
     set { z_akala = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Alola Pokédex.
   public var alola: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_alola)) as? Int16)?.toInt() }
     set { z_alola = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Blueberry Pokédex.
   public var blueberry: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_blueberry)) as? Int16)?.toInt() }
     set { z_blueberry = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Central Kalos Pokédex.
   public var centralKalos: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_centralKalos)) as? Int16)?.toInt() }
     set { z_centralKalos = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Coastal Kalos Pokédex.
   public var coastalKalos: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_coastalKalos)) as? Int16)?.toInt() }
     set { z_coastalKalos = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Crown Tundra Pokédex.
   public var crownTundra: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_crownTundra)) as? Int16)?.toInt() }
     set { z_crownTundra = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Galar Pokédex.
   public var galar: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_galar)) as? Int16)?.toInt() }
     set { z_galar = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Hisui Pokédex.
   public var hisui: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_hisui)) as? Int16)?.toInt() }
     set { z_hisui = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Hoenn Pokédex.
   public var hoenn: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_hoenn)) as? Int16)?.toInt() }
     set { z_hoenn = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Isle of Armor Pokédex.
   public var isleOfArmor: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_isleOfArmor)) as? Int16)?.toInt() }
     set { z_isleOfArmor = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Johto Pokédex.
   public var johto: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_johto)) as? Int16)?.toInt() }
     set { z_johto = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Kanto Pokédex.
   public var kanto: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_kanto)) as? Int16)?.toInt() }
     set { z_kanto = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Kitakami Pokédex.
   public var kitakami: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_kitakami)) as? Int16)?.toInt() }
     set { z_kitakami = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Let’s Go Kanto Pokédex.
   public var letsGoKanto: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_letsGoKanto)) as? Int16)?.toInt() }
     set { z_letsGoKanto = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Melemele Pokédex.
   public var melemele: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_melemele)) as? Int16)?.toInt() }
     set { z_melemele = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Mountain Kalos Pokédex.
   public var mountainKalos: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_mountainKalos)) as? Int16)?.toInt() }
     set { z_mountainKalos = newValue?.toInt16() ?? 0 }
   }
+  // These accessors expect populated records and trap on missing or invalid data.
+  // swift-format-ignore: NeverForceUnwrap
+  /// Species number in the National Pokédex.
   public var national: Int {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_national)) as? Int16)!.toInt() }
     set { z_national = newValue.toInt16() }
   }
+  /// Species number in the New Hoenn Pokédex.
   public var newHoenn: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_newHoenn)) as? Int16)?.toInt() }
     set { z_newHoenn = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the New Johto Pokédex.
   public var newJohto: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_newJohto)) as? Int16)?.toInt() }
     set { z_newJohto = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the New Unova Pokédex.
   public var newUnova: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_newUnova)) as? Int16)?.toInt() }
     set { z_newUnova = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Ultra Akala Pokédex.
   public var ultraAkala: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_ultraAkala)) as? Int16)?.toInt() }
     set { z_ultraAkala = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Paldea Pokédex.
   public var paldea: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_paldea)) as? Int16)?.toInt() }
     set { z_paldea = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Poni Pokédex.
   public var poni: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_poni)) as? Int16)?.toInt() }
     set { z_poni = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Sinnoh Pokédex.
   public var sinnoh: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_sinnoh)) as? Int16)?.toInt() }
     set { z_sinnoh = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Ulaula Pokédex.
   public var ulaula: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_ulaula)) as? Int16)?.toInt() }
     set { z_ulaula = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Ultra Alola Pokédex.
   public var ultraAlola: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_ultraAlola)) as? Int16)?.toInt() }
     set { z_ultraAlola = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Ultra Melemele Pokédex.
   public var ultraMelemele: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_ultraMelemele)) as? Int16)?.toInt() }
     set { z_ultraMelemele = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Ultra Poni Pokédex.
   public var ultraPoni: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_ultraPoni)) as? Int16)?.toInt() }
     set { z_ultraPoni = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Ultra Ulaula Pokédex.
   public var ultraUlaula: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_ultraUlaula)) as? Int16)?.toInt() }
     set { z_ultraUlaula = newValue?.toInt16() ?? 0 }
   }
+  /// Species number in the Unova Pokédex.
   public var unova: Int? {
     get { (value(forKeyPath: #keyPath(StoredPokedexNumbers.z_unova)) as? Int16)?.toInt() }
     set { z_unova = newValue?.toInt16() ?? 0 }
   }
 
+  // swift-format-ignore: NeverForceUnwrap
+  /// Species to which these Pokédex numbers belong.
   public var pokemon: StoredPokemon {
     get { z_pokemon! }
     set { z_pokemon = newValue }

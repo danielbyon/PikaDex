@@ -10,16 +10,24 @@ import Foundation
 extension Game {
   /// Release-only facts for a real game.
   public struct Metadata: Hashable, Sendable {
+    /// Game or aggregate dataset this entry belongs to.
     public let game: Game
+    /// Display title for this game.
     public let title: String
+    /// Game generation for this entry.
     public let generation: Generation
 
-    /// Ordinal release recency. Games released as a pair share a group.
+    /// Ordinal release recency.
+    ///
+    /// Games released as a pair share a group.
     public let releaseGroup: Int
 
-    /// Stable selector priority. Lower values appear first.
+    /// Stable selector priority.
+    ///
+    /// Lower values appear first.
     public let selectorOrder: Int
 
+    /// Gameplay features available in this release.
     public let mechanics: Mechanics
   }
 
@@ -27,14 +35,22 @@ extension Game {
   ///
   /// Dataset visibility is modeled separately by ``DatasetFeatures``.
   public struct Mechanics: Hashable, Sendable {
+    /// Whether this game supports breeding.
     public let hasBreeding: Bool
+    /// Whether this game supports tutoring.
     public let hasTutoring: Bool
+    /// Whether this game supports transfer.
     public let hasTransfer: Bool
+    /// Whether this game supports abilities.
     public let hasAbilities: Bool
+    /// Whether this game supports TMs.
     public let hasTMs: Bool
+    /// Whether this game supports HMs.
     public let hasHMs: Bool
+    /// Whether this game supports TRs.
     public let hasTRs: Bool
 
+    /// Whether this game supports machines.
     public var hasMachines: Bool { hasTMs || hasHMs || hasTRs }
   }
 
@@ -43,13 +59,20 @@ extension Game {
   /// These flags are independent product policy. In particular, National's
   /// flags expose aggregate rows and do not describe game mechanics.
   public struct DatasetFeatures: Hashable, Sendable {
+    /// Whether the dataset displays breeding learnsets.
     public let showsBreedingLearnsets: Bool
+    /// Whether the dataset displays tutoring learnsets.
     public let showsTutoringLearnsets: Bool
+    /// Whether the dataset displays abilities.
     public let showsAbilities: Bool
+    /// Whether the dataset displays TMs.
     public let showsTMs: Bool
+    /// Whether the dataset displays HMs.
     public let showsHMs: Bool
+    /// Whether the dataset displays TRs.
     public let showsTRs: Bool
 
+    /// Whether the dataset displays machines.
     public var showsMachines: Bool { showsTMs || showsHMs || showsTRs }
   }
 
@@ -322,7 +345,9 @@ extension Game {
   /// Metadata for a released game, or `nil` for National.
   public var metadata: Metadata? { Self.metadataByGame[self] }
 
+  /// Whether the dataset represents a released title.
   public var isReleasedGame: Bool { metadata != nil }
+  /// Whether the dataset combines entries for the National Pokédex.
   public var isNational: Bool { self == .national }
 
   /// Dataset-level section availability independent of released mechanics.
@@ -341,17 +366,20 @@ extension Game {
     }
   }
 
+  /// Selector order, with National first.
   @available(*, deprecated, renamed: "selectableGames")
   public static var allGamesNewestFirst: [Game] { selectableGames }
 
+  /// Released games in selector order, excluding National.
   @available(*, deprecated, renamed: "releasedGames")
   public static var allGamesNewestFirstExceptNational: [Game] { releasedGames }
 
   private static let metadataByGame = Dictionary(uniqueKeysWithValues: releasedGameMetadata.map { ($0.game, $0) })
 }
 
-/// Explicit rule-generation choices required by algorithms operating on the
-/// aggregate National dataset. These policies do not affect database queries.
+/// Explicit rule-generation choices required by algorithms operating on the aggregate National dataset.
+///
+/// These policies do not affect database queries.
 public enum NationalDatasetRules {
   /// National type availability and effectiveness use Generation IX rules.
   public static let typeEffectivenessGeneration = Generation.ix

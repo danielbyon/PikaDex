@@ -37,6 +37,8 @@ final class AppGroupTeamStorage: TeamStorage, @unchecked Sendable {
         )
       }
     #endif
+    // Never redirect shared teams to a different defaults suite.
+    // swift-format-ignore: NeverForceUnwrap
     defaults = UserDefaults(suiteName: suiteName)!
   }
 

@@ -18,7 +18,7 @@ import SwiftUI
   }
 
   struct IconManifest: Encodable {
-    /// The Icon instances to use when generating metadata
+    /// The Icon instances to use when generating metadata.
     let images: [GeneratedIcon]
 
     private enum CodingKeys: CodingKey { case images }
@@ -76,17 +76,19 @@ import SwiftUI
     }
   }
 
-  /// An IconSet based around a View for a given set of idioms
+  /// An IconSet based around a View for a given set of idioms.
   struct IconSet<Content: View>: Encodable {
-    /// The View to use when generating the IconSet
+    /// The View to use when generating the IconSet.
     let content: Content
 
-    /// The Icon instances to use when generating metadata
+    /// The Icon instances to use when generating metadata.
     let images: [GeneratedIcon]
 
-    /// Creates an IconSet for the given idioms based on the passed in View
-    /// - Parameter idioms: A Set of idioms to use when generating the IconSet
-    /// - Parameter view: The View to base the generated icon off of
+    /// Plans the image sizes needed to render an icon for each device family.
+    ///
+    /// - Parameters:
+    ///   - idioms: Device families to include.
+    ///   - view: Artwork to render at each size.
     init(idioms: Set<Idiom>, view: Content) {
       var images: [GeneratedIcon] = []
 
@@ -298,9 +300,10 @@ import SwiftUI
 
     private enum CodingKeys: CodingKey { case images }
 
-    /// Writes the AppIcon.appiconset to the given URL for the xcassets folder. This will overwrite any existing AppIcon.appiconset that exists and will fail if any
-    /// of the icons can't be generated or written to the proper locations.
-    /// - Parameter url: The file URL that points to the `Assets.xcassets` folder in the project directory
+    /// Writes each non-placeholder icon, replacing existing images with the same name.
+    ///
+    /// - Parameter url: Destination directory for the icon set.
+    /// - Throws: A rendering or file write error if an image cannot be saved.
     func write(to url: URL) throws {
       for image in images {
         if !image.placeholder, let filename = image.filename {
@@ -324,9 +327,12 @@ import SwiftUI
       return String(format: format, width, height)
     }
 
-    /// Scales a size by the right-hand-side value
-    /// - Parameter lhs: The size to scale
-    /// - Parameter rhs: The factor to use when scaling the size
+    /// Scales a size by the right-hand-side value.
+    ///
+    /// - Parameters:
+    ///   - lhs: Original dimensions.
+    ///   - rhs: Scale factor.
+    /// - Returns: The scaled width and height.
     static func * (lhs: CGSize, rhs: CGFloat) -> CGSize {
       return CGSize(width: lhs.width * rhs, height: lhs.height * rhs)
     }
@@ -338,8 +344,11 @@ import SwiftUI
   }
 
   extension View {
-    /// Generates an image from the current View
-    /// - Parameter size: The size of the image to generate
+    /// Generates an image from the current View.
+    ///
+    /// - Parameter size: Dimensions of the image to render.
+    /// - Returns: PNG data for the rendered view.
+    /// - Throws: A generation error if bitmap creation or PNG encoding fails.
     func generateImageData(size: CGSize) throws -> Data {
       let wrapper = NSHostingView(rootView: self)
       wrapper.frame = CGRect(origin: .zero, size: size)

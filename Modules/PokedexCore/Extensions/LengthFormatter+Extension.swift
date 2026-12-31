@@ -9,8 +9,10 @@
 import Foundation
 
 extension LengthFormatter {
-  /// Shared UI formatter. All access is confined to the main actor because
-  /// `LengthFormatter` and its nested `NumberFormatter` are mutable classes.
+  /// Shared UI formatter.
+  ///
+  /// All access is confined to the main actor because `LengthFormatter` and its nested
+  /// `NumberFormatter` are mutable classes.
   @MainActor
   public static let height: LengthFormatter = {
     let lengthFormatter = LengthFormatter()

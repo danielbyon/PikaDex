@@ -1,11 +1,16 @@
 import CryptoKit
 import Foundation
 
+/// Findings from checking the reviewed input files.
 public struct ReviewedInputPreflightReport: Codable, Equatable, Sendable {
+  /// Version of the input manifest used for validation.
   public let manifestSchemaVersion: Int
+  /// Whether the validation succeeded.
   public let passed: Bool
+  /// Input problems found during preflight.
   public let findings: [ValidationIssue]
 
+  /// Summarizes findings from the input checks.
   public init(findings: [ValidationIssue]) {
     manifestSchemaVersion = PipelineManifest.supportedSchemaVersion
     let sortedFindings = findings.sorted()
@@ -14,7 +19,9 @@ public struct ReviewedInputPreflightReport: Codable, Equatable, Sendable {
   }
 }
 
+/// Reads, checks and writes pipeline artifacts.
 public enum PipelineIO {
+  /// SHA-256 digest of the file contents.
   public static func sha256(of url: URL) throws -> String {
     let data: Data
     do { data = try Data(contentsOf: url, options: .mappedIfSafe) } catch {
@@ -23,6 +30,7 @@ public enum PipelineIO {
     return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
   }
 
+  /// Checks the supplied files against the manifest.
   public static func verify(artifacts: [PipelineManifest.Artifact], repositoryRoot: URL) throws {
     for artifact in artifacts.sorted(by: { $0.path < $1.path }) {
       let url = try PipelinePath.resolve(artifact.path, under: repositoryRoot)
@@ -38,6 +46,7 @@ public enum PipelineIO {
     }
   }
 
+  /// Checks the supplied files against the manifest.
   public static func verify(inputs: [PipelineManifest.SourceInput], repositoryRoot: URL, crawlersRoot: URL) throws {
     for input in inputs.sorted(by: { $0.path < $1.path }) {
       let url = try PipelinePath.resolveSourceInput(
@@ -237,6 +246,7 @@ public enum PipelineIO {
     return findings.sorted()
   }
 
+  /// Writes an encodable value to a JSON file.
   public static func writeJSON<T: Encodable>(_ value: T, to url: URL) throws {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -245,6 +255,7 @@ public enum PipelineIO {
     try data.write(to: url, options: .atomic)
   }
 
+  /// Writes a summary of the input checks.
   public static func writePreflightSummary(_ report: ReviewedInputPreflightReport, to url: URL) throws {
     let counts = Dictionary(grouping: report.findings, by: \.severity).mapValues(\.count)
     var lines = [
@@ -266,6 +277,8 @@ public enum PipelineIO {
       "status: \(report.passed ? "passed" : "failed")", "snapshot-schema: \(report.snapshotSchemaVersion)",
       "semantic-digest: \(report.semanticDigest)", "issues: \(report.issues.count)",
     ]
+    // Each key comes from the same immutable row counts.
+    // swift-format-ignore: NeverForceUnwrap
     lines.append(contentsOf: report.rowCounts.keys.sorted().map { "rows.\($0): \(report.rowCounts[$0]!)" })
     lines.append(
       contentsOf: report.issues.sorted()
@@ -316,14 +329,18 @@ public enum PipelineIO {
   }
 }
 
+/// Contract for running a catalog tool in a child process.
 public protocol PipelineProcessRunning {
   @discardableResult
   func run(executable: URL, arguments: [String], workingDirectory: URL?, environment: [String: String]) throws -> Int32
 }
 
+/// Launches command-line tools for the catalog pipeline.
 public struct PipelineProcessRunner: PipelineProcessRunning {
+  /// Creates a runner for local pipeline tools.
   public init() {}
 
+  /// Runs the specified executable in the supplied working directory.
   @discardableResult
   public func run(
     executable: URL,

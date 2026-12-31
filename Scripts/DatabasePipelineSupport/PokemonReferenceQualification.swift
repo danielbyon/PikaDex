@@ -5,35 +5,60 @@ import SQLiteData
 
 /// Values written to `typed-reads.json` by the offline catalog qualification.
 public struct NativeCatalogReadback: Codable, Equatable, Sendable {
+  /// Species summary returned by the reference query.
   public typealias PokemonRow = PokemonReferenceQueries.PokemonRow
+  /// The six stats of a Pokémon.
   public typealias Stats = PokemonReferenceQueries.Stats
+  /// A species form with stats and ability slots.
   public typealias Form = PokemonReferenceQueries.Form
+  /// A form selected by ability.
   public typealias Member = PokemonReferenceQueries.Member
 
+  /// Species rows returned by the Doduo search.
   public let doduo: [PokemonRow]
+  /// Forms returned by the Rotom lookup.
   public let rotom: [Form]
+  /// Forms with Neutralizing Gas.
   public let neutralizingGas: [Member]
+  /// Forms returned by the Doduo lookup.
   public let doduoForms: [Form]
+  /// Scarlet ability matches grouped by role.
   public let scarletRoleMembers: [String: [Member]]
+  /// Forms with Forecast in Sword.
   public let swordForecast: [Member]
 }
 
 /// Ordered query results and related IDs checked against the generated Core Data catalog.
 public struct NativeCatalogCoexistenceReadback: Codable, Equatable, Sendable {
+  /// Game or aggregate dataset this entry belongs to.
   public let game: String
+  /// Locations returned by the catalog query.
   public let locations: [NativeLocation]
+  /// Location used to check map associations.
   public let mapLocation: NativeLocation
+  /// Map images for this location.
   public let maps: [NativeLocationMap]
+  /// Location used to check wild encounters.
   public let encounterLocation: NativeLocation
+  /// Encounters found by location.
   public let encountersAtLocation: [NativeLocationPokemon]
+  /// Name used to select the species for the encounter lookup.
   public let encountersForPokemonName: String
+  /// Encounters found by species.
   public let encountersForPokemon: [NativeLocationPokemon]
+  /// Items returned by the catalog query.
   public let items: [NativeCatalogItem]
+  /// Bag item used to check the detail query.
   public let bagItem: NativeCatalogItem
+  /// Bag information returned for the selected item.
   public let bagDetails: NativeBagItemInfo
+  /// Negative control for a bag lookup on a berry.
   public let bagDetailsForBerryItem: NativeBagItemInfo?
+  /// Berry used to check the detail query.
   public let berryItem: NativeCatalogItem
+  /// Berry information returned for the selected item.
   public let berryDetails: NativeBerryItemInfo
+  /// Negative control for a berry lookup on a bag item.
   public let berryDetailsForBagItem: NativeBerryItemInfo?
 
   private enum CodingKeys: String, CodingKey {
@@ -54,6 +79,7 @@ public struct NativeCatalogCoexistenceReadback: Codable, Equatable, Sendable {
     case berryDetailsForBagItem
   }
 
+  /// Encodes the Pokémon reference row.
   public func encode(to encoder: Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
     try container.encode(game, forKey: .game)
@@ -78,6 +104,7 @@ public struct NativeCatalogCoexistenceReadback: Codable, Equatable, Sendable {
 public enum NativeCatalogQualification {
   private static let doduoRoles = ["primary": "Run Away", "secondary": "Early Bird", "hidden": "Tangled Feet"]
 
+  /// Reads representative records for comparison with the legacy catalog.
   public static func qualify(reader: any DatabaseReader, legacyURL: URL) throws -> NativeCatalogReadback {
     let actual = try readback(reader: reader)
     guard let url = Bundle.pokedexCore.url(forResource: "Pokedex", withExtension: "momd"),

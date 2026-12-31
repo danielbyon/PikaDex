@@ -9,6 +9,7 @@
 import Foundation
 
 extension String {
+  /// Normalized text used to match catalog names.
   public var normalizedForSearch: String {
     applyingTransform(StringTransform("Any-Latin; Latin-ASCII; Lower"), reverse: false) ?? self
   }

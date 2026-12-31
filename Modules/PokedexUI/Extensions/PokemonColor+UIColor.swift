@@ -10,6 +10,9 @@
   import UIKit
 
   extension PokemonColor {
+    // Keep the compiler’s color-literal precision for this palette.
+    // swift-format-ignore: NoPlaygroundLiterals
+    /// UIKit color used to display this value.
     public var uiColor: UIColor {
       switch self {
       case .black: return #colorLiteral(red: 0.173, green: 0.173, blue: 0.173, alpha: 1.0)
@@ -26,6 +29,7 @@
     }
 
     // TODO: Cleanup once testing is done
+    /// Whether the background needs light foreground content.
     public var isDark: Bool {
       switch self {
       case .black: return true

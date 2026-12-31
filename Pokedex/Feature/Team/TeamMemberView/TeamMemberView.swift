@@ -8,6 +8,7 @@
 import PokedexUI
 import SwiftUI
 
+/// Detail screen for the selected team member.
 public struct TeamMemberView: View {
   @Environment(\.horizontalSizeClass)
   private var horizontalSizeClass
@@ -17,6 +18,7 @@ public struct TeamMemberView: View {
   private var isShowingEditMode = false
   var continuity: ContentViewContinuityProbe? = nil
 
+  /// Team member details with a link to the Pokémon form.
   public var body: some View {
     List {
       Section {

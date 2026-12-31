@@ -8,11 +8,14 @@
 
 import Foundation
 
+/// Resolves Pokémon artwork and sprite asset names.
 public enum PokemonImageNameFormatter {
+  /// Asset name for the full image.
   public static func imageName(forPokemonName pokemonName: String, formName: String, index: Int) -> String {
     resolvedName(forPokemonName: pokemonName, formName: formName, index: index, suffix: "-image")
   }
 
+  /// Returns the menu sprite asset name for a species and form.
   public static func menuSpriteName(forPokemonName pokemonName: String, formName: String, index: Int) -> String {
     resolvedName(forPokemonName: pokemonName, formName: formName, index: index, suffix: "-menusprite")
   }

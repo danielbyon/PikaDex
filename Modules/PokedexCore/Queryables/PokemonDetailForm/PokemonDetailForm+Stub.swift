@@ -8,6 +8,7 @@
 import Foundation
 
 extension PokemonDetailForm {
+  /// Sample Pokémon detail form for previews and tests.
   public static var charizard: PokemonDetailForm {
     .init(
       name: "Charizard",

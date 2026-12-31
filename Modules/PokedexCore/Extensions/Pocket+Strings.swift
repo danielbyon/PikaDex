@@ -9,6 +9,7 @@
 import Foundation
 
 extension Pocket {
+  /// Display title for this pocket.
   public func title(forGame game: Game) -> String {
     switch game {
     case .red, .blue, .yellow:

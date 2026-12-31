@@ -2,16 +2,21 @@ import Foundation
 
 /// Repository-root-safe path resolution for offline pipeline tools.
 public enum PipelinePath {
+  /// Directory containing the app's catalog resources.
   public static let databaseResourceDirectory = "Modules/PokedexCore/Resources/Database"
+  /// Repository path of the pipeline manifest.
   public static let manifest = "Scripts/DataPipeline/pipeline-manifest.json"
+  /// Prefix identifying inputs from the crawler checkout.
   public static let crawlerSourcePrefix = "Crawlers/"
 
+  /// Checks whether a path is relative to the repository.
   public static func isRepositoryRelative(_ path: String) -> Bool {
     guard !path.isEmpty, !path.hasPrefix("/"), !path.hasPrefix("~") else { return false }
     let components = NSString(string: path).pathComponents
     return !components.contains("..") && !components.contains(".")
   }
 
+  /// Resolves a relative path under the specified root.
   public static func resolve(_ path: String, under root: URL) throws -> URL {
     guard isRepositoryRelative(path) else {
       throw PipelineError.unsafePath("Expected a repository-relative path, received: \(path)")
@@ -25,9 +30,9 @@ public enum PipelinePath {
   }
 
   /// Resolves a reviewed manifest path from the repository that owns its source.
-  /// Paths under the legacy `Crawlers/` namespace map to the root of the
-  /// separately checked out `PikaDexCrawlers` repository; other paths remain
-  /// relative to PikaDex.
+  ///
+  /// Paths under the legacy `Crawlers/` namespace map to the root of the separately checked out
+  /// `PikaDexCrawlers` repository; other paths remain relative to PikaDex.
   public static func resolveSourceInput(_ path: String, repositoryRoot: URL, crawlersRoot: URL) throws -> URL {
     guard isRepositoryRelative(path) else {
       throw PipelineError.unsafePath("Expected a repository-relative source path, received: \(path)")
@@ -83,6 +88,7 @@ public enum PipelinePath {
     lhs == rhs || lhs.hasPrefix(rhs + "/") || rhs.hasPrefix(lhs + "/")
   }
 
+  /// Checks that the candidate destination is safe to write.
   public static func validateCandidateOutput(_ output: URL, repositoryRoot: URL) throws {
     let canonicalOutput = output.standardizedFileURL.resolvingSymlinksInPath()
     let databaseDirectory = try resolve(databaseResourceDirectory, under: repositoryRoot)
@@ -97,6 +103,7 @@ public enum PipelinePath {
     }
   }
 
+  /// Checks the requested directory for derived outputs.
   public static func validateDerivedOutputRoot(_ output: URL, repositoryRoot: URL) throws {
     try validateCandidateOutput(output, repositoryRoot: repositoryRoot)
     let canonicalOutput = output.standardizedFileURL.resolvingSymlinksInPath()
@@ -111,6 +118,7 @@ public enum PipelinePath {
     }
   }
 
+  /// Base directory for paths within the checkout.
   public static func repositoryRoot(startingAt start: URL) throws -> URL {
     var current = start.standardizedFileURL
     while current.path != "/" {
@@ -126,6 +134,7 @@ public enum PipelinePath {
   }
 }
 
+/// A failure reported by the database pipeline.
 public enum PipelineError: Error, CustomStringConvertible, Equatable {
   case usage(String)
   case missingPrerequisite(String)
@@ -139,6 +148,7 @@ public enum PipelineError: Error, CustomStringConvertible, Equatable {
   case semanticDrift(String)
   case acquisitionBlocked(String)
 
+  /// Human-readable description of the failure.
   public var description: String {
     switch self {
     case .usage(let message), .missingPrerequisite(let message), .invalidManifest(let message),
@@ -149,6 +159,7 @@ public enum PipelineError: Error, CustomStringConvertible, Equatable {
     }
   }
 
+  /// Process status associated with this failure.
   public var exitCode: Int32 {
     switch self {
     case .usage, .missingPrerequisite, .invalidManifest, .unsafePath, .inputDrift, .acquisitionBlocked: return 2

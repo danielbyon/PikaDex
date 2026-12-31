@@ -8,12 +8,18 @@
 
 import SwiftUI
 
+/// A colored label for a short value or category.
 public struct Badge: View {
+  /// Display title for this badge.
   public let title: String
+  /// Background color behind the badge title.
   public let fillColor: UIColor
+  /// Whether to reserve a common width for adjacent badges.
   public let equalWidths: Bool
+  /// Whether to use the compact badge layout.
   public let isSmall: Bool
 
+  /// The label with padding that keeps badge widths consistent when requested.
   public var body: some View {
     Group {
       if equalWidths {
@@ -30,6 +36,7 @@ public struct Badge: View {
       .shadow(color: .black, radius: 0.5, x: 0.5, y: 0.5)
   }
 
+  /// Creates a badge with the chosen background and sizing options.
   public init(title: String, fillColor: UIColor, equalWidths: Bool = false, isSmall: Bool = false) {
     self.title = title
     self.fillColor = fillColor
@@ -40,6 +47,7 @@ public struct Badge: View {
 
 extension Badge: Equatable {
   // Equality reads immutable stored values and remains usable outside the UI actor.
+  /// Compares badge values for equality.
   nonisolated public static func == (lhs: Badge, rhs: Badge) -> Bool {
     lhs.title == rhs.title && lhs.fillColor == rhs.fillColor && lhs.equalWidths == rhs.equalWidths
       && lhs.isSmall == rhs.isSmall
@@ -48,6 +56,7 @@ extension Badge: Equatable {
 
 extension Badge: Hashable {
   // Hashing uses the same immutable values as equality.
+  /// Hashes the fields used to compare badge values.
   nonisolated public func hash(into hasher: inout Hasher) {
     hasher.combine(title)
     hasher.combine(fillColor)

@@ -7,11 +7,13 @@
 
 import SwiftUI
 
+/// Action passed through the environment to handle a form selection.
 public struct SelectPokemonFormAction {
   private let action: (PokemonDetailForm) -> Void
 
   init(action: @escaping (PokemonDetailForm) -> Void) { self.action = action }
 
+  /// Forwards the selected form to its handler.
   public func callAsFunction(_ pokemonForm: PokemonDetailForm) { action(pokemonForm) }
 }
 
@@ -20,6 +22,7 @@ struct SelectPokemonFormActionKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+  /// Handler for form selections in this view hierarchy.
   public var selectPokemonForm: SelectPokemonFormAction {
     get { self[SelectPokemonFormActionKey.self] }
     set { self[SelectPokemonFormActionKey.self] = newValue }
@@ -27,6 +30,7 @@ extension EnvironmentValues {
 }
 
 extension View {
+  /// Supplies a form selection handler to descendant views.
   public func onSelectPokemonForm(action: @escaping (PokemonDetailForm) -> Void) -> some View {
     environment(\.selectPokemonForm, .init(action: action))
   }

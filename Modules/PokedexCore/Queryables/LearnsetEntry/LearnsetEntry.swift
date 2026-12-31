@@ -7,17 +7,27 @@
 
 import SwiftUI
 
+/// Presentation details for a move a form can learn.
 public struct LearnsetEntry: Queryable {
+  /// Filter used when fetching learnset entry records.
   public typealias Filter = LearnsetEntryFilter
 
+  /// Primary text shown in the row.
   public let text: String
+  /// Secondary label for an alternate form.
   public let subtext: String?
+  /// Level, machine or breeding information for the move.
   public let detailText: String?
+  /// Asset name for the full image.
   public let imageName: String?
+  /// Form that can learn the move.
   public let pokemonForm: LearnsetPokemonForm
+  /// Move associated with this entry.
   public let move: Move
+  /// Game or aggregate dataset this entry belongs to.
   public let game: Game
 
+  /// Copies the stored record into a learnset entry value.
   public init(result: StoredLearnsetEntry) {
     switch result.learnsetType {
     case .level:
@@ -37,6 +47,8 @@ public struct LearnsetEntry: Queryable {
       )
     case .machine:
       let form = LearnsetPokemonForm(result: result.form)
+      // A machine learnset entry must reference a machine.
+      // swift-format-ignore: NeverForceUnwrap
       let machine = result.machine!
       let number = machine.number
       let type = machine.type
@@ -82,6 +94,7 @@ public struct LearnsetEntry: Queryable {
     }
   }
 
+  /// Creates a learnset row with display text and its underlying form and move.
   public init(
     text: String,
     subtext: String?,
@@ -102,6 +115,7 @@ public struct LearnsetEntry: Queryable {
 }
 
 extension LearnsetEntry: Identifiable {
+  /// Identity used to distinguish learnset entry entries.
   public var id: String {
     "\(text) \(pokemonForm.name) \(pokemonForm.formName) \(subtext ?? "") \(detailText ?? "") \(move.name) \(game.rawValue)"
   }

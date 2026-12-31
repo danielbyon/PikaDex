@@ -3264,7 +3264,7 @@ private final class AdaptiveContinuityRecorder {
     routeIdentitiesByGeneration[generation, default: []].insert(identity)
     let fulfilled = routeIdentityWaiters.filter { $0.generation == generation && $0.identity == identity }
     routeIdentityWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
-    fulfilled.forEach { $0.expectation.fulfill() }
+    for pending in fulfilled { pending.expectation.fulfill() }
   }
 
   func expectRouteIdentity(generation: Int, identity: ContentViewRouteIdentity) -> XCTestExpectation {
@@ -3285,7 +3285,7 @@ private final class AdaptiveContinuityRecorder {
         && ($0.selectedGame == nil || $0.selectedGame == snapshot.selectedGame)
     }
     rootWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
-    fulfilled.forEach { $0.expectation.fulfill() }
+    for pending in fulfilled { pending.expectation.fulfill() }
   }
 
   func record(_ snapshot: PokemonListContinuitySnapshot) {
@@ -3301,7 +3301,7 @@ private final class AdaptiveContinuityRecorder {
         && ($0.isFilterPresented == nil || $0.isFilterPresented == snapshot.isFilterPresented)
     }
     pokemonListWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
-    fulfilled.forEach { $0.expectation.fulfill() }
+    for pending in fulfilled { pending.expectation.fulfill() }
   }
 
   func record(_ snapshot: ContentViewGeometrySnapshot) {
@@ -3311,7 +3311,7 @@ private final class AdaptiveContinuityRecorder {
         && abs($0.size.width - snapshot.size.width) < 2 && abs($0.size.height - snapshot.size.height) < 2
     }
     geometryWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
-    fulfilled.forEach { $0.expectation.fulfill() }
+    for pending in fulfilled { pending.expectation.fulfill() }
   }
 
   func record(_ snapshot: PokemonFilterGeometrySnapshot) {
@@ -3320,7 +3320,7 @@ private final class AdaptiveContinuityRecorder {
       $0.generation == snapshot.generation && $0.sizeClass == snapshot.horizontalSizeClass
     }
     pokemonFilterGeometryWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
-    fulfilled.forEach { $0.expectation.fulfill() }
+    for pending in fulfilled { pending.expectation.fulfill() }
   }
 
   func record(_ snapshot: TeamListContinuitySnapshot) {
@@ -3330,7 +3330,7 @@ private final class AdaptiveContinuityRecorder {
         && snapshot.teamIDs.contains($0.teamID)
     }
     teamListWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
-    fulfilled.forEach { $0.expectation.fulfill() }
+    for pending in fulfilled { pending.expectation.fulfill() }
   }
 
   func record(_ snapshot: TeamViewContinuitySnapshot) {
@@ -3340,7 +3340,7 @@ private final class AdaptiveContinuityRecorder {
         && $0.teamID == snapshot.teamID && snapshot.memberIDs.contains($0.memberID)
     }
     teamViewWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
-    fulfilled.forEach { $0.expectation.fulfill() }
+    for pending in fulfilled { pending.expectation.fulfill() }
   }
 
   func record(_ snapshot: TeamMemberEditorContinuitySnapshot) {
@@ -3351,7 +3351,7 @@ private final class AdaptiveContinuityRecorder {
         && $0.level == snapshot.level
     }
     teamMemberEditorWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
-    fulfilled.forEach { $0.expectation.fulfill() }
+    for pending in fulfilled { pending.expectation.fulfill() }
   }
 
   func record(_ snapshot: TeamListCellGeometrySnapshot) {
@@ -3361,7 +3361,7 @@ private final class AdaptiveContinuityRecorder {
         && $0.teamID == snapshot.teamID && snapshot.size.width > 0 && snapshot.size.height > 0
     }
     teamListCellGeometryWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
-    fulfilled.forEach { $0.expectation.fulfill() }
+    for pending in fulfilled { pending.expectation.fulfill() }
   }
 
   func record(_ snapshot: TeamViewCellGeometrySnapshot) {
@@ -3371,7 +3371,7 @@ private final class AdaptiveContinuityRecorder {
         && $0.memberID == snapshot.memberID && snapshot.size.width > 0 && snapshot.size.height > 0
     }
     teamViewCellGeometryWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
-    fulfilled.forEach { $0.expectation.fulfill() }
+    for pending in fulfilled { pending.expectation.fulfill() }
   }
 
   func record(_ snapshot: TeamMemberContinuitySnapshot) {
@@ -3382,7 +3382,7 @@ private final class AdaptiveContinuityRecorder {
         && $0.level == snapshot.level && $0.isEditorPresented == snapshot.isEditorPresented
     }
     teamMemberWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
-    fulfilled.forEach { $0.expectation.fulfill() }
+    for pending in fulfilled { pending.expectation.fulfill() }
   }
 
   func record(_ snapshot: BattleAssistantContinuitySnapshot) {
@@ -3393,7 +3393,7 @@ private final class AdaptiveContinuityRecorder {
         && $0.level == snapshot.level && $0.pokemonName == pokemonName && $0.formIndex == snapshot.formIndex
     }
     battleAssistantWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
-    fulfilled.forEach { $0.expectation.fulfill() }
+    for pending in fulfilled { pending.expectation.fulfill() }
   }
 
   func record(_ snapshot: BattleAssistantLearnsetSnapshot) {
@@ -3403,7 +3403,7 @@ private final class AdaptiveContinuityRecorder {
         && ($0.afterGeneration.map { snapshot.generation > $0 } ?? true)
     }
     battleAssistantLearnsetWaiters.removeAll { waiter in fulfilled.contains { $0.expectation === waiter.expectation } }
-    fulfilled.forEach { $0.expectation.fulfill() }
+    for pending in fulfilled { pending.expectation.fulfill() }
   }
 
   func expectBattleAssistantLearnsetSnapshot(
@@ -3450,21 +3450,21 @@ private final class AdaptiveContinuityRecorder {
     isRootSheetVisible = isVisible
     let fulfilled = sheetVisibilityWaiters.filter { $0.0 == isVisible }
     sheetVisibilityWaiters.removeAll { waiter in fulfilled.contains { $0.1 === waiter.1 } }
-    fulfilled.forEach { $0.1.fulfill() }
+    for pending in fulfilled { pending.1.fulfill() }
   }
 
   func recordPokemonFilterVisibility(_ isVisible: Bool) {
     isPokemonFilterVisible = isVisible
     let fulfilled = pokemonFilterVisibilityWaiters.filter { $0.0 == isVisible }
     pokemonFilterVisibilityWaiters.removeAll { waiter in fulfilled.contains { $0.1 === waiter.1 } }
-    fulfilled.forEach { $0.1.fulfill() }
+    for pending in fulfilled { pending.1.fulfill() }
   }
 
   func recordTeamMemberEditorVisibility(_ isVisible: Bool) {
     isTeamMemberEditorVisible = isVisible
     let fulfilled = teamMemberEditorVisibilityWaiters.filter { $0.0 == isVisible }
     teamMemberEditorVisibilityWaiters.removeAll { waiter in fulfilled.contains { $0.1 === waiter.1 } }
-    fulfilled.forEach { $0.1.fulfill() }
+    for pending in fulfilled { pending.1.fulfill() }
   }
 
   func expectRootSnapshot(

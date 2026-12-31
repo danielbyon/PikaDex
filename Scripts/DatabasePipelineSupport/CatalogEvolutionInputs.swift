@@ -2,11 +2,16 @@ import Foundation
 import PokedexCore
 import SQLiteData
 
-/// Evolution records and the family lists that display them. Some stored records have no list membership.
+/// Evolution records and the family lists that display them.
+///
+/// Some stored records have no list membership.
 public struct CatalogEvolutionInputs {
+  /// All evolution records, including those absent from family lists.
   public let evolutions: [NativeEvolution]
+  /// Links between Pokémon forms and evolutions.
   public let memberships: [NativeFormEvolution]
 
+  /// Resolves evolution rules against the species and move inputs.
   public init(loader: Helper, reference: CatalogReferenceInputs, moves: [NativeMove]) throws {
     let rules = try loader.loadTSV(from: "Research/Evolutions.tsv").map(EvolutionRule.init)
     let lookup = try EvolutionLookup(loader: loader, reference: reference, moves: moves, rules: rules)
@@ -268,11 +273,13 @@ struct EvolutionItem: Decodable {
 public struct CatalogItemDescriptions {
   private let pokemonDB: [String: [String: String]]
 
+  /// Loads item descriptions from the Pokémon Database export.
   public init(loader: Helper) throws {
     pokemonDB = try JSONDecoder()
       .decode([String: [String: String]].self, from: loader.loadJSONData(from: "Data/PokemonDBItems.json"))
   }
 
+  /// Looks up the item description for a game, falling back to Bulbapedia when PokémonDB has no match.
   public func description(
     for name: String,
     game: Game,

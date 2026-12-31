@@ -2,7 +2,9 @@ import PokedexFeatures
 import PokedexUI
 import SwiftUI
 
-/// Each view starts with its own store. Static examples have no catalog reader.
+/// Each view starts with its own store.
+///
+/// Static examples have no catalog reader.
 @MainActor
 public enum CheckerFixture {
   case fireFlying, waterGround, earlierGeneration, modernGeneration, equalTypes
@@ -67,6 +69,7 @@ public enum CheckerFixture {
     ) { _ in false }
   }
 
+  /// Example screen content for previews.
   public var screen: some View {
     checker.navigationStore(NavigationStore()).transaction { $0.disablesAnimations = true }
   }

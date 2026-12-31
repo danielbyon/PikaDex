@@ -7,38 +7,70 @@
 
 import Foundation
 
+/// National and regional numbers assigned to one species.
 public struct PokedexNumbers {
+  /// Species number in the National Pokédex.
   public let national: Int
+  /// Species number in the Kanto Pokédex.
   public let kanto: Int?
+  /// Species number in the Johto Pokédex.
   public let johto: Int?
+  /// Species number in the Hoenn Pokédex.
   public let hoenn: Int?
+  /// Species number in the Sinnoh Pokédex.
   public let sinnoh: Int?
+  /// Species number in the New Johto Pokédex.
   public let newJohto: Int?
+  /// Species number in the Unova Pokédex.
   public let unova: Int?
+  /// Species number in the New Unova Pokédex.
   public let newUnova: Int?
+  /// Species number in the Central Kalos Pokédex.
   public let centralKalos: Int?
+  /// Species number in the Coastal Kalos Pokédex.
   public let coastalKalos: Int?
+  /// Species number in the Mountain Kalos Pokédex.
   public let mountainKalos: Int?
+  /// Species number in the New Hoenn Pokédex.
   public let newHoenn: Int?
+  /// Species number in the Alola Pokédex.
   public let alola: Int?
+  /// Species number in the Melemele Pokédex.
   public let melemele: Int?
+  /// Species number in the Akala Pokédex.
   public let akala: Int?
+  /// Species number in the Ulaula Pokédex.
   public let ulaula: Int?
+  /// Species number in the Poni Pokédex.
   public let poni: Int?
+  /// Species number in the Ultra Alola Pokédex.
   public let ultraAlola: Int?
+  /// Species number in the Ultra Melemele Pokédex.
   public let ultraMelemele: Int?
+  /// Species number in the Ultra Akala Pokédex.
   public let ultraAkala: Int?
+  /// Species number in the Ultra Ulaula Pokédex.
   public let ultraUlaula: Int?
+  /// Species number in the Ultra Poni Pokédex.
   public let ultraPoni: Int?
+  /// Species number in the Let’s Go Kanto Pokédex.
   public let letsGoKanto: Int?
+  /// Species number in the Galar Pokédex.
   public let galar: Int?
+  /// Species number in the Isle of Armor Pokédex.
   public let isleOfArmor: Int?
+  /// Species number in the Crown Tundra Pokédex.
   public let crownTundra: Int?
+  /// Species number in the Hisui Pokédex.
   public let hisui: Int?
+  /// Species number in the Paldea Pokédex.
   public let paldea: Int?
+  /// Species number in the Kitakami Pokédex.
   public let kitakami: Int?
+  /// Species number in the Blueberry Pokédex.
   public let blueberry: Int?
 
+  /// Associates a National number with any regional numbers.
   public init(
     national: Int,
     kanto: Int? = nil,
@@ -103,6 +135,7 @@ public struct PokedexNumbers {
     self.blueberry = blueberry
   }
 
+  /// Reads National and regional numbers from the stored record.
   public init(pokedexNumbers: StoredPokedexNumbers) {
     self.national = pokedexNumbers.national
     self.kanto = pokedexNumbers.kanto
@@ -144,6 +177,7 @@ extension PokedexNumbers: Hashable {}
 extension PokedexNumbers {
   subscript(pokedex: Pokedex) -> Int { number(for: pokedex) }
 
+  /// Returns the number assigned by the requested Pokédex.
   public func number(for pokedex: Pokedex) -> Int {
     switch pokedex {
     case .national: return national
@@ -179,6 +213,7 @@ extension PokedexNumbers {
     }
   }
 
+  /// Formats the species number for the selected Pokédex.
   public func formattedNumber(for pokedex: Pokedex) -> String {
     PokedexNumberFormat.pokemonIndex.format(number(for: pokedex))
   }

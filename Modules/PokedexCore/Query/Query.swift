@@ -22,13 +22,16 @@ public struct Query<T: Queryable>: @preconcurrency DynamicProperty {
   @Dependency(\.pokedexDataStore)
   private var dependencyDataStore
 
+  /// Results visible to the view for the active query.
   @MainActor
   public var wrappedValue: QueryResults<T> { core.results }
 
+  /// A binding to the filter that drives the query.
   @MainActor
   public var projectedValue: Binding<T.Filter> { $baseFilter }
 
   /// Captures the applied filter, query generation, controller identity, and current rows for integration diagnostics.
+  ///
   /// Reading the snapshot does not trigger a fetch or change observable query state.
   @_spi(QueryEvaluationTesting)
   @MainActor
@@ -44,12 +47,14 @@ public struct Query<T: Queryable>: @preconcurrency DynamicProperty {
 
   private let explicitDataStore: DataStore?
 
+  /// Starts with the given filter and uses the dependency store unless a store is provided.
   @MainActor
   public init(_ filter: T.Filter = .default, dataStore: DataStore? = nil) {
     self._baseFilter = .init(initialValue: filter)
     self.explicitDataStore = dataStore
   }
 
+  /// Refreshes the query for the current view inputs.
   @MainActor
   public func update() {
     core.update(filter: baseFilter, dataStore: explicitDataStore ?? dependencyDataStore, sendObjectWillChange: false)
@@ -59,9 +64,13 @@ public struct Query<T: Queryable>: @preconcurrency DynamicProperty {
 /// A read-only view of the state currently held by one query observer.
 @_spi(QueryEvaluationTesting)
 public struct QueryEvaluationSnapshot<T: Queryable> {
+  /// Identifies the observer attached to this query.
   public let observerIdentifier: ObjectIdentifier
+  /// Revision of the active query.
   public let generation: Int
+  /// Filter used for the current results.
   public let appliedFilter: T.Filter?
+  /// Identifies the controller serving the current results.
   public let controllerIdentifier: ObjectIdentifier?
   /// Identifies the DataStore instance used by this evaluation.
   ///
@@ -69,8 +78,10 @@ public struct QueryEvaluationSnapshot<T: Queryable> {
   public let dataStoreIdentifier: ObjectIdentifier?
   /// Describes the underlying error when the current evaluation failed.
   public let underlyingErrorDescription: String?
+  /// Values returned by the query.
   public let results: QueryResults<T>
 
+  /// Current state of the query.
   public var state: QueryState { results.state }
 
   fileprivate init(

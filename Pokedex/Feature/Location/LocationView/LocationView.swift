@@ -8,6 +8,7 @@
 import PokedexUI
 import SwiftUI
 
+/// Detail screen for the selected location.
 public struct LocationView: View {
   private let location: Location
 
@@ -25,6 +26,7 @@ public struct LocationView: View {
     var id: String { rawValue }
   }
 
+  /// Location details and any available maps.
   public var body: some View {
     List {
       LocationInfoSection(location: location)
@@ -47,6 +49,7 @@ public struct LocationView: View {
     .onAppear { $locationPokemons.wrappedValue = .init(location: location) }
   }
 
+  /// Shows map and encounter information for the location.
   public init(location: Location) { self.location = location }
 }
 

@@ -8,6 +8,7 @@
 
 import Foundation
 
+/// Texture categories used in berry descriptions.
 public enum BerryFirmness: String {
   case verySoft
   case soft

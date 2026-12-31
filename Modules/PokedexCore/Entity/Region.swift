@@ -8,6 +8,7 @@
 
 import Foundation
 
+/// Geographic region of the Pokémon world.
 public enum Region: String, CaseIterable {
   case kanto
   case johto
@@ -23,6 +24,7 @@ public enum Region: String, CaseIterable {
 }
 
 extension Region {
+  /// Position in the region sort order.
   public var index: Int {
     switch self {
     case .kanto: return 0
@@ -42,6 +44,12 @@ extension Region {
 
 extension Region: Codable {}
 
-extension Region: Comparable { public static func < (lhs: Region, rhs: Region) -> Bool { lhs.index < rhs.index } }
+extension Region: Comparable {
+  /// Orders regions by their display index.
+  public static func < (lhs: Region, rhs: Region) -> Bool { lhs.index < rhs.index }
+}
 
-extension Region: Equatable { public static func == (lhs: Region, rhs: Region) -> Bool { lhs.index == rhs.index } }
+extension Region: Equatable {
+  /// Regions with the same display index compare equal.
+  public static func == (lhs: Region, rhs: Region) -> Bool { lhs.index == rhs.index }
+}

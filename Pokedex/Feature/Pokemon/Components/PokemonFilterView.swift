@@ -9,6 +9,7 @@ import PokedexCore
 import PokedexUI
 import SwiftUI
 
+/// Edits the Pokédex and sorting options for the Pokémon list.
 public struct PokemonFilterView: View {
   @Binding
   var filter: PokemonFilter
@@ -20,6 +21,7 @@ public struct PokemonFilterView: View {
 
   var pokedexes: [(title: String, pokedex: Pokedex)] { game.pokedexes.map { (title: $0.filterTitle, pokedex: $0) } }
 
+  /// Controls for choosing a Pokédex and filtering the list.
   public var body: some View {
     NavigationStack {
       Form {
@@ -61,6 +63,7 @@ public struct PokemonFilterView: View {
     }
   }
 
+  /// Binds the filter controls to the current game's list settings.
   public init(game: Game, filter: Binding<PokemonFilter>) {
     self.game = game
     self._filter = filter

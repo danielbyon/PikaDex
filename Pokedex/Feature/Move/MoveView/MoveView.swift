@@ -9,6 +9,7 @@ import PokedexCore
 import PokedexUI
 import SwiftUI
 
+/// Detail screen for the selected move.
 public struct MoveView: View {
   @Query
   private var learnsetEntries: QueryResults<PokedexCore.LearnsetEntry>
@@ -37,6 +38,7 @@ public struct MoveView: View {
   private let targetSpacing: CGFloat = 2.0
   private let verticalPadding: CGFloat = 4.0
 
+  /// The move description and related battle information.
   public var body: some View {
     List {
       Section { DescriptionCell(text: move.moveDescription) }

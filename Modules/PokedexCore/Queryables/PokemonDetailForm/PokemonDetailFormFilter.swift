@@ -8,19 +8,25 @@
 import CoreData
 import Foundation
 
+/// Fetch criteria for Pokémon detail form records.
 public struct PokemonDetailFormFilter: SearchableFilter {
+  /// Managed object type returned by this fetch.
   public typealias ResultType = StoredPokemonForm
 
+  /// Initial filter used when the caller supplies none.
   public static var `default`: PokemonDetailFormFilter { return .init(predicate: .init(value: false)) }
 
   private let predicate: NSPredicate
+  /// Search constraint applied to the fetch.
   public var query: SearchQuery
 
+  /// Applies a custom predicate and an optional search.
   public init(predicate: NSPredicate, query: SearchQuery = .empty) {
     self.predicate = predicate
     self.query = query
   }
 
+  /// Builds the Core Data request for this filter.
   public func makeFetchRequest() -> NSFetchRequest<StoredPokemonForm> {
     let fetchRequest: NSFetchRequest<StoredPokemonForm> = StoredPokemonForm.fetchRequest()
     fetchRequest.fetchBatchSize = DatabaseConstants.fetchBatchSize
@@ -54,10 +60,12 @@ public struct PokemonDetailFormFilter: SearchableFilter {
 }
 
 extension PokemonDetailFormFilter {
+  /// Selects all forms in the requested game.
   public init(game: Game) {
     self.init(predicate: NSPredicate(format: "\(#keyPath(StoredPokemonForm.i_gameIndex)) == %d", game.databaseIndex))
   }
 
+  /// Finds forms with the selected ability.
   public init(ability: Ability, game: Game) {
     let abilityIndex = Int16(ability.index)
     self.init(
@@ -72,6 +80,7 @@ extension PokemonDetailFormFilter {
     )
   }
 
+  /// Finds forms matching the selected type.
   public init(type: PokemonType, game: Game) {
     self.init(
       predicate: NSCompoundPredicate(andPredicateWithSubpredicates: [
@@ -84,6 +93,7 @@ extension PokemonDetailFormFilter {
     )
   }
 
+  /// Finds forms matching the selected pair of types.
   public init(firstType: PokemonType, secondType: PokemonType, game: Game) {
     self.init(
       predicate: NSCompoundPredicate(andPredicateWithSubpredicates: [
@@ -94,6 +104,7 @@ extension PokemonDetailFormFilter {
     )
   }
 
+  /// Identifies a form by species and form index.
   public init(pokemonName: String, formIndex: Int, game: Game) {
     self.init(
       predicate: NSCompoundPredicate(andPredicateWithSubpredicates: [
@@ -104,6 +115,7 @@ extension PokemonDetailFormFilter {
     )
   }
 
+  /// Identifies a form by species and form name.
   public init(pokemonName: String, formName: String, game: Game) {
     self.init(
       predicate: NSCompoundPredicate(andPredicateWithSubpredicates: [

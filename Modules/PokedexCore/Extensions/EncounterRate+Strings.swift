@@ -9,6 +9,7 @@
 import Foundation
 
 extension EncounterRate {
+  /// Text representation of the encounter rate.
   public var string: String {
     switch self {
     case .percent(let percent): return "\(percent)%"

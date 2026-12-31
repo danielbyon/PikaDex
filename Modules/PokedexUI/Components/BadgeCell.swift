@@ -8,12 +8,14 @@
 
 import SwiftUI
 
+/// A list row for badge details.
 public struct BadgeCell: View {
   let title: String
   var subtitle: String? = nil
   var image: UIImage? = nil
   var badge: Badge
 
+  /// A badge row with an optional leading image.
   public var body: some View {
     HStack {
       if let image = image { Image(uiImage: image).resizable().scaledToFit().frame(width: 40.0, height: 40.0) }
@@ -26,6 +28,7 @@ public struct BadgeCell: View {
     }
   }
 
+  /// Pairs a badge with its label and optional subtitle and image.
   public init(title: String, subtitle: String? = nil, image: UIImage? = nil, badge: Badge) {
     self.title = title
     self.subtitle = subtitle

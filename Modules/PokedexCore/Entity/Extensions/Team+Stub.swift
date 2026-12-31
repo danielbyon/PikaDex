@@ -8,6 +8,9 @@
 import Foundation
 
 extension Team {
+  // The sample data uses fixed literals. An invalid fixture should fail at its declaration.
+  // swift-format-ignore: NeverForceUnwrap
+  /// Sample team for previews and tests.
   public static var stub1: Team {
     .init(
       name: "Test Team",

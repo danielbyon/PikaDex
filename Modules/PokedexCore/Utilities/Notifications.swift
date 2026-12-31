@@ -7,4 +7,7 @@
 
 import Foundation
 
-extension Notification.Name { public static let teamsUpdated = Notification.Name("teamsUpdated") }
+extension Notification.Name {
+  /// Notification sent when the saved teams change.
+  public static let teamsUpdated = Notification.Name("teamsUpdated")
+}

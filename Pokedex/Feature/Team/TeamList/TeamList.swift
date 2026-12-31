@@ -8,6 +8,7 @@
 import PokedexUI
 import SwiftUI
 
+/// A browsable list of team entries.
 public struct TeamList: View {
   @Environment(\.horizontalSizeClass)
   private var horizontalSizeClass
@@ -36,6 +37,7 @@ public struct TeamList: View {
 
   private var teamGridColumns: [GridItem] { [GridItem(.adaptive(minimum: 288, maximum: 480))] }
 
+  /// The team sections with a placeholder when there are no teams.
   public var body: some View {
     content().background { emptyState().opacity(viewModel.sections.isEmpty ? 1.0 : 0.0) }.navigationTitle("Teams")
       // Keep the compact title clear of the first padded team card.

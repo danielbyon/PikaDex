@@ -8,9 +8,12 @@
 import CoreData
 import Foundation
 
+/// Fetch criteria for learnset level entry records.
 public struct LearnsetLevelEntryFilter: QueryFilter {
+  /// Managed object type returned by this fetch.
   public typealias ResultType = StoredLearnsetEntry
 
+  /// Initial filter used when the caller supplies none.
   public static var `default`: LearnsetLevelEntryFilter {
     .init(
       predicate: NSPredicate.init(value: false),
@@ -21,6 +24,7 @@ public struct LearnsetLevelEntryFilter: QueryFilter {
   private let predicate: NSPredicate
   private let sortDescriptors: [NSSortDescriptor]
 
+  /// Finds moves this form learns up to the optional level limit.
   public init(pokemonForm: PokemonDetailForm, maxLevel: Int? = nil) {
     let predicate: NSPredicate
     if let maxLevel {
@@ -48,6 +52,7 @@ public struct LearnsetLevelEntryFilter: QueryFilter {
     )
   }
 
+  /// Finds forms that learn this move by leveling up.
   public init(move: Move) {
     self.init(
       predicate: NSPredicate(
@@ -69,6 +74,7 @@ public struct LearnsetLevelEntryFilter: QueryFilter {
     self.sortDescriptors = sortDescriptors
   }
 
+  /// Builds the Core Data request for this filter.
   public func makeFetchRequest() -> NSFetchRequest<StoredLearnsetEntry> {
     let fetchRequest: NSFetchRequest<StoredLearnsetEntry> = StoredLearnsetEntry.fetchRequest()
     fetchRequest.predicate = predicate

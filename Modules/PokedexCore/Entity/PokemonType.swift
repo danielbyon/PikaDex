@@ -8,6 +8,7 @@
 import Foundation
 
 // MARK: - Type
+/// Elemental type used in battle matchups.
 public enum PokemonType: String, CaseIterable, Sendable {
   case bug = "Bug"
   case dark = "Dark"
@@ -29,11 +30,13 @@ public enum PokemonType: String, CaseIterable, Sendable {
   case water = "Water"
 
   // The tables only contain non-1x values, if it's missing it's assumed to be 1x
+  /// Placeholder for a missing type.
   public static let missingValue = 1.0
 
   /// Types available under the released game's rules or the explicit National type policy.
   public static func allTypes(for game: Game) -> [PokemonType] { allTypes(for: game.typeEffectivenessRulesGeneration) }
 
+  /// Elemental types available in the specified generation.
   public static func allTypes(for generation: Generation) -> [PokemonType] {
     switch generation {
     case .i:
@@ -54,6 +57,7 @@ public enum PokemonType: String, CaseIterable, Sendable {
     }
   }
 
+  /// Types in their preferred display order.
   public static var allTypesByOrder: [PokemonType] {
     [
       .normal, .fighting, .flying, .poison, .ground, .rock, .bug, .ghost, .steel, .fire, .water, .grass, .electric,
@@ -61,18 +65,22 @@ public enum PokemonType: String, CaseIterable, Sendable {
     ]
   }
 
+  /// Damage multiplier for the offensive matchup in this generation.
   public subscript(offense opposing: PokemonType, generation: Generation) -> Double {
     offense(for: opposing, generation: generation)
   }
 
+  /// Damage multiplier for the defensive matchup in this generation.
   public subscript(defense opposing: PokemonType, generation: Generation) -> Double {
     defense(for: opposing, generation: generation)
   }
 
+  /// Returns the offensive matchup for the given generation.
   public func offense(for opposing: PokemonType, generation: Generation) -> Double {
     offenseTable(for: generation)[self]?[opposing] ?? Self.missingValue
   }
 
+  /// Returns the defensive matchup for the given generation.
   public func defense(for opposing: PokemonType, generation: Generation) -> Double {
     defenseTable(for: generation)[self]?[opposing] ?? Self.missingValue
   }
@@ -83,6 +91,7 @@ extension PokemonType: Codable {}
 
 // MARK: - Comparable
 extension PokemonType: Comparable {
+  /// Compares the raw type names.
   public static func < (lhs: PokemonType, rhs: PokemonType) -> Bool { lhs.rawValue < rhs.rawValue }
 }
 
@@ -90,12 +99,17 @@ extension PokemonType: Comparable {
 extension PokemonType: Hashable {}
 
 // MARK: - Identifiable
-extension PokemonType: Identifiable { public var id: String { rawValue } }
+extension PokemonType: Identifiable {
+  /// Uses `rawValue` to identify this value.
+  public var id: String { rawValue }
+}
 
 // MARK: - Tables
 
 private typealias TypeTable = [PokemonType: [PokemonType: Double]]
 
+// Every supported generation must have a type chart.
+// swift-format-ignore: NeverForceUnwrap
 private func offenseTable(for generation: Generation) -> TypeTable { offenseTables[generation]! }
 
 private let offenseTables: [Generation: TypeTable] = [
@@ -356,6 +370,7 @@ private let _gen9Off: TypeTable = [
 
 // MARK: - Defense Tables
 
+// swift-format-ignore: NeverForceUnwrap
 private func defenseTable(for generation: Generation) -> TypeTable { defenseTables[generation]! }
 
 private let defenseTables: [Generation: TypeTable] = [

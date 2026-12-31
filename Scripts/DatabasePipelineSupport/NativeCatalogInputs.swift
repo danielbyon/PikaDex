@@ -3,30 +3,47 @@ import PokedexCore
 import SQLiteData
 
 /// Both writers use these values before legacy-only families attach their relationships.
+///
 /// Species without a form stay available to the legacy loader until its cleanup pass.
 public struct CatalogReferenceInputs {
+  /// Ability record paired with its descriptions.
   public struct AbilityInput {
+    /// The ability shared by the game-specific descriptions.
     public let ability: NativeAbility
+    /// Ability text keyed by game.
     public let descriptions: [Game: String]
   }
 
+  /// Form record with its stats and ability slots.
   public struct FormInput {
+    /// The form these stats and abilities describe.
     public let form: NativePokemonForm
+    /// Stats before level, training and nature adjustments.
     public let baseStats: NativeFormStats
+    /// Effort values awarded for defeating this form.
     public let evYield: NativeFormStats
+    /// Assignments to this form’s ability slots.
     public let slots: [NativeFormAbility]
   }
 
+  /// Species record and its forms.
   public struct PokemonInput {
+    /// Species row for this dataset.
     public let pokemon: NativePokemon
+    /// Game or aggregate dataset this entry belongs to.
     public let game: Game
+    /// Forms associated with this species.
     public let forms: [FormInput]
   }
 
+  /// Ability records to insert into the catalog.
   public let abilities: [AbilityInput]
+  /// Species and form data to load into the catalog.
   public let pokemon: [PokemonInput]
+  /// Pokédex numbers grouped by species.
   public let numbersBySpecies: [Int: [String: Int]]
 
+  /// Loads species, forms and abilities from the reviewed inputs.
   public init(loader: Helper) throws {
     let abilities = try Self.readAbilities(loader)
     self.abilities = abilities
@@ -237,13 +254,20 @@ public struct CatalogReferenceInputs {
 
 /// Direct, reviewed inputs for locations, encounters and item details.
 public struct CatalogCoexistenceInputs {
+  /// Location rows across the input datasets.
   public let locations: [NativeLocation]
+  /// Map records linked to their locations.
   public let maps: [NativeLocationMap]
+  /// Wild encounters to include in the catalog.
   public let encounters: [NativeLocationPokemon]
+  /// Item rows referenced by the bag and berry details.
   public let items: [NativeCatalogItem]
+  /// Bag-specific details keyed to catalog items.
   public let bagItemInfo: [NativeBagItemInfo]
+  /// Berry-specific details keyed to catalog items.
   public let berryItemInfo: [NativeBerryItemInfo]
 
+  /// Resolves catalog references for location and item data.
   public init(loader: Helper, reference: CatalogReferenceInputs) throws {
     var locationRows: [NativeLocation] = []
     var maps: [NativeLocationMap] = []
@@ -378,10 +402,8 @@ public struct CatalogCoexistenceInputs {
       throw PipelineError.generation("Invalid PokemonLocations.json")
     }
     for (region, entries) in standardRegions.sorted(by: { $0.key < $1.key }) {
-      for (name, value) in entries.sorted(by: { $0.key < $1.key }) {
-        guard !(name == "Fortree City" && region == "hoenn") else { continue }
-        try addLocationEntries(value, sourceName: name, sourceRegion: region)
-      }
+      for (name, value) in entries.sorted(by: { $0.key < $1.key }) where !(name == "Fortree City" && region == "hoenn")
+      { try addLocationEntries(value, sourceName: name, sourceRegion: region) }
     }
     let manual = try JSONSerialization.jsonObject(
       with: loader.loadJSONData(from: "Research/ManualPokemonLocations.json")
@@ -753,6 +775,8 @@ public struct CatalogCoexistenceInputs {
 
   /// Orders equal location names by the legacy `Region` enum order.
   static func locationComesBefore(_ lhs: NativeLocation, _ rhs: NativeLocation) -> Bool {
+    // The catalog sort requires a valid region for every location.
+    // swift-format-ignore: NeverForceUnwrap
     if lhs.name == rhs.name { return Region(rawValue: lhs.region)! < Region(rawValue: rhs.region)! }
     return lhs.name < rhs.name
   }

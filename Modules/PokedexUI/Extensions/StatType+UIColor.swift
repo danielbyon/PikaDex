@@ -10,6 +10,9 @@ import PokedexCore
 import SwiftUI
 
 extension StatType {
+  // Keep the compiler’s color-literal precision for this palette.
+  // swift-format-ignore: NoPlaygroundLiterals
+  /// UIKit color used to display this value.
   public var uiColor: UIColor {
     switch self {
     case .hp: return .black

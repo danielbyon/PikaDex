@@ -8,6 +8,9 @@
 import Foundation
 
 extension Machine {
+  // The sample data uses fixed literals. An invalid fixture should fail at its declaration.
+  // swift-format-ignore: NeverForceUnwrap
+  /// Sample machine for previews and tests.
   public static var tm01: Machine {
     .init(
       number: 1,

@@ -12,6 +12,7 @@ import XCTest
 @testable import PokedexCore
 
 /// Records concurrent cache calls while protecting its mutable results with a lock.
+///
 /// The cache serializes loading internally, and this probe never exposes its stores.
 private final class ConcurrentCacheProbe: @unchecked Sendable {
   private let cache: PersistenceBootstrap.Cache

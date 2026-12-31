@@ -9,6 +9,7 @@
 import PokedexResources
 import SwiftUI
 
+/// Named colors in the shared asset catalog.
 public enum AppColor: String {
   case brown
   case green
@@ -21,7 +22,11 @@ public enum AppColor: String {
   case pink
   case red
 
+  // Each case must have a matching asset in the shared bundle.
+  // swift-format-ignore: NeverForceUnwrap
+  /// UIKit color used to display this value.
   public var uiColor: UIColor { UIColor(named: "App/\(rawValue)", in: .resources, compatibleWith: nil)! }
 
+  /// SwiftUI color used to represent the app color.
   public var color: Color { Color(uiColor) }
 }

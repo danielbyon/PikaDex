@@ -7,6 +7,7 @@
 
 import Foundation
 
+/// Game generation used to select the applicable mechanics.
 public enum Generation: Int, CaseIterable, Sendable {
   case i = 1
   case ii
@@ -30,6 +31,7 @@ public enum Generation: Int, CaseIterable, Sendable {
 }
 
 extension Generation {
+  /// Most recent supported generation.
   public static var latest: Generation {
     guard let latest = Game.releasedGameMetadata.map(\.generation).max() else {
       preconditionFailure("Released-game metadata catalog must not be empty")
@@ -37,18 +39,24 @@ extension Generation {
     return latest
   }
 
+  /// Released generations without the aggregate choice.
   public static var releasedCases: [Generation] { allCases.filter { $0 != .all } }
 
+  /// Released generations starting with the newest.
   public static var releasedCasesLatestFirst: [Generation] { Array(releasedCases.reversed()) }
 
+  /// Generation choices excluding the aggregate option.
   @available(*, deprecated, renamed: "releasedCases")
   public static var allCasesWithoutAll: [Generation] { releasedCases }
 
+  /// Generation choices in reverse order.
   @available(*, deprecated, renamed: "releasedCasesLatestFirst")
   public static var allCasesLatestFirst: [Generation] { releasedCasesLatestFirst }
 
+  /// Display title for this generation.
   public var title: String { self == .all ? "All Generations" : "Generation \(rawValue)" }
 
+  /// Compact label for space-constrained views.
   public var shortTitle: String { self == .all ? "All" : "Gen. \(rawValue)" }
 
   /// Released games in the generation, in the selector's existing order.
@@ -74,22 +82,29 @@ extension Generation {
     }
   }
 
+  /// Whether abilities are available for this entry.
   public var hasAbilities: Bool { self >= .iii }
 }
 
 extension Generation: Codable {}
 
 extension Generation: Comparable {
+  /// Compares the raw generation numbers.
   public static func < (lhs: Generation, rhs: Generation) -> Bool { lhs.rawValue < rhs.rawValue }
 }
 
 extension Generation: Hashable {}
 
-extension Generation: Identifiable { public var id: Int { rawValue } }
+extension Generation: Identifiable {
+  /// Uses `rawValue` to identify this value.
+  public var id: Int { rawValue }
+}
 
 extension Generation: ExpressibleByIntegerLiteral {
+  /// Integer representation of a generation number.
   public typealias IntegerLiteralType = RawValue
 
+  /// Interprets an integer literal as a generation number.
   public init(integerLiteral value: Int) {
     switch value {
     case 1: self = .i

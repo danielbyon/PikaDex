@@ -8,6 +8,7 @@
 
 import Foundation
 
+/// A section the user can arrange on the Pokémon detail screen.
 public enum PokemonDetailSection: String, CaseIterable, Codable, Hashable {
   case forms = "Forms"
   case pokedexEntry = "Pokedex Entry"

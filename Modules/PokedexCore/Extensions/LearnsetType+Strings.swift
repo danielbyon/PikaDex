@@ -9,6 +9,7 @@
 import Foundation
 
 extension LearnsetType {
+  /// Learnset methods available in the specified game.
   public static func allCases(for game: Game) -> [LearnsetType] {
     var types: [LearnsetType] = [.level, .machine]
     if game.datasetFeatures.showsBreedingLearnsets { types.append(.breeding) }
@@ -16,8 +17,10 @@ extension LearnsetType {
     return types
   }
 
+  /// Display names of the available learnset methods.
   public static func allTitles(for game: Game) -> [String] { allCases(for: game).map { $0.title } }
 
+  /// Display title for this learnset type.
   public var title: String {
     switch self {
     case .level: return "Level"

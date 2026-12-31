@@ -3,8 +3,11 @@ import GRDB
 import PokedexCore
 import SQLiteData
 
-/// Expands one species at a time. Entry and father IDs belong to the supplied catalog inputs.
+/// Expands one species at a time.
+///
+/// Entry and father IDs belong to the supplied catalog inputs.
 public enum CatalogLearnsets {
+  /// Emits learnset records from the catalog inputs.
   public static func generate(
     loader: Helper,
     reference: CatalogReferenceInputs,

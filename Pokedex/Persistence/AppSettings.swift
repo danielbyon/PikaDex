@@ -15,12 +15,15 @@ import SwiftUI
 /// App-owned main-actor settings published to the SwiftUI hierarchy.
 @MainActor
 public final class AppSettings: ObservableObject {
+  /// Game selected for browsing the catalog.
   @AppGroupStorage
   public var currentGame: Game { willSet { objectWillChange.send() } }
 
+  /// Whether to show height in meters.
   @AppGroupStorage
   public var shouldUseMetersForHeight: Bool { willSet { objectWillChange.send() } }
 
+  /// Whether to show weight in kilograms.
   @AppGroupStorage
   public var shouldUseKilogramsForWeight: Bool { willSet { objectWillChange.send() } }
 

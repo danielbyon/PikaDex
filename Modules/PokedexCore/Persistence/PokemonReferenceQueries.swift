@@ -1,20 +1,31 @@
 import Foundation
 import SQLiteData
 
-/// Reads from the caller's catalog connection. Each operation materializes its
-/// values inside one read transaction, including optional roles and dex numbers.
+/// Reads from the caller's catalog connection.
+///
+/// Each operation materializes its values inside one read transaction, including optional roles and
+/// dex numbers.
 public struct PokemonReferenceQueries: Sendable {
   /// A Pokémon row returned by a typed catalog query.
   public struct PokemonRow: Codable, Equatable, Sendable {
+    /// Game or aggregate dataset this entry belongs to.
     public let game: String
+    /// Species number shared by its forms.
     public let speciesIndex: Int
+    /// Name of the Pokémon entry.
     public let name: String
+    /// Game generation for this entry.
     public let generation: Int
+    /// First elemental type.
     public let primaryType: String
+    /// Additional elemental type for a dual-type Pokémon.
     public let secondaryType: String?
+    /// Asset name of the menu sprite.
     public let sprite: String
+    /// Species numbers across the available Pokédexes.
     public let numbers: [String: Int]
 
+    /// Combines a species summary with its sprite and Pokédex numbers.
     public init(
       game: String,
       speciesIndex: Int,
@@ -40,6 +51,7 @@ public struct PokemonReferenceQueries: Sendable {
   public struct Stats: Codable, Equatable, Sendable {
     public let hp, attack, defense, specialAttack, specialDefense, speed: Int
 
+    /// Groups all six stat values in one result.
     public init(hp: Int, attack: Int, defense: Int, specialAttack: Int, specialDefense: Int, speed: Int) {
       self.hp = hp
       self.attack = attack
@@ -52,12 +64,18 @@ public struct PokemonReferenceQueries: Sendable {
 
   /// A Pokémon form with its stats and ability slots.
   public struct Form: Codable, Equatable, Sendable {
+    /// Position of the form within its species.
     public let ordinal: Int
+    /// Name of the form within this species.
     public let name: String
+    /// Stats before level, training and nature adjustments.
     public let base: Stats
+    /// Effort values awarded for this form.
     public let ev: Stats
+    /// Ability names keyed by slot.
     public let slots: [String: String]
 
+    /// Combines form stats, effort yields and ability assignments.
     public init(ordinal: Int, name: String, base: Stats, ev: Stats, slots: [String: String]) {
       self.ordinal = ordinal
       self.name = name
@@ -69,13 +87,18 @@ public struct PokemonReferenceQueries: Sendable {
 
   /// A form returned by an ability-membership query.
   public struct Member: Codable, Equatable, Sendable {
+    /// Game or aggregate dataset this entry belongs to.
     public let game: String
     public let speciesIndex, ordinal: Int
     public let pokemonName, formName, primaryType: String
+    /// Additional elemental type for a dual-type Pokémon.
     public let secondaryType: String?
+    /// Asset name of the menu sprite.
     public let sprite: String
+    /// Species numbers across the available Pokédexes.
     public let numbers: [String: Int]
 
+    /// Identifies a form that has the queried ability.
     public init(
       game: String,
       speciesIndex: Int,
@@ -101,8 +124,10 @@ public struct PokemonReferenceQueries: Sendable {
 
   private let reader: any DatabaseReader
 
+  /// Runs reference queries against the supplied catalog reader.
   public init(reader: any DatabaseReader) { self.reader = reader }
 
+  /// Fetches Pokémon matching a game, Pokédex and search term.
   public func list(game: String, dex: String, search: String) throws -> [PokemonRow] {
     let canonical = search.normalizedForSearch
     return try reader.read { db in
@@ -124,6 +149,7 @@ public struct PokemonReferenceQueries: Sendable {
     }
   }
 
+  /// Lists the forms of the named species in a game.
   public func forms(game: String, name: String) throws -> [Form] {
     try reader.read { db in
       let rows = try NativePokemonForm.join(NativePokemon.all) { $0.pokemonID.eq($1.id) }
@@ -156,6 +182,7 @@ public struct PokemonReferenceQueries: Sendable {
     }
   }
 
+  /// Looks up the named ability in the catalog.
   public func ability(named name: String) throws -> String {
     try reader.read { db in
       guard let ability = try NativeAbility.where({ $0.name.eq(name) }).fetchOne(db) else {
@@ -165,6 +192,7 @@ public struct PokemonReferenceQueries: Sendable {
     }
   }
 
+  /// Finds forms with the requested ability.
   public func members(game: String, ability: String) throws -> [Member] {
     try reader.read { db in
       let matching = NativeFormAbility.where { $0.abilityName.eq(ability) }.select(\.formID)
@@ -191,17 +219,22 @@ public struct PokemonReferenceQueries: Sendable {
     }
   }
 
-  /// A single form in a particular game. The National number can legitimately be zero.
+  /// A single form in a particular game.
+  ///
+  /// The National number can legitimately be zero.
   public struct TypeMatch: Hashable, Sendable {
+    /// Game or aggregate dataset this entry belongs to.
     public let game: Game
     public let speciesIndex, ordinal, number: Int
     public let pokemonName, formName: String
     public let primary, secondary: PokemonType
 
+    /// Asset name of the menu sprite.
     public var sprite: String {
       PokemonImageNameFormatter.menuSpriteName(forPokemonName: pokemonName, formName: formName, index: speciesIndex)
     }
 
+    /// Creates a matching form with its display number and type pair.
     public init(
       game: Game,
       speciesIndex: Int,
@@ -272,8 +305,10 @@ public struct PokemonReferenceQueries: Sendable {
 public struct NativeCatalogQueries {
   private let reader: any DatabaseReader
 
+  /// Runs reference queries against the supplied catalog reader.
   public init(reader: any DatabaseReader) { self.reader = reader }
 
+  /// Looks up locations for the selected dataset.
   public func locations(for game: Game) throws -> [NativeLocation] {
     try reader.read { db in
       try NativeLocation.where { $0.dataset.eq(game.rawValue) }.order(by: \.nameIndex).fetchAll(db)
@@ -323,6 +358,7 @@ public struct NativeCatalogQueries {
     }
   }
 
+  /// Looks up items for the selected dataset.
   public func items(for game: Game) throws -> [NativeCatalogItem] {
     try reader.read { db in
       try NativeCatalogItem.where { $0.dataset.eq(game.rawValue) }.order { ($0.nameIndex, $0.generationIntroduced) }
@@ -330,16 +366,19 @@ public struct NativeCatalogQueries {
     }
   }
 
+  /// Finds an item by name within a dataset.
   public func item(named name: String, in game: Game) throws -> NativeCatalogItem? {
     try reader.read { db in
       try NativeCatalogItem.where { $0.dataset.eq(game.rawValue) && $0.name.eq(name) }.fetchOne(db)
     }
   }
 
+  /// Fetches bag information for an item.
   public func bagDetails(for itemID: Int) throws -> NativeBagItemInfo? {
     try reader.read { db in try NativeBagItemInfo.where { $0.itemID.eq(itemID) }.fetchOne(db) }
   }
 
+  /// Fetches berry information for an item.
   public func berryDetails(for itemID: Int) throws -> NativeBerryItemInfo? {
     try reader.read { db in try NativeBerryItemInfo.where { $0.itemID.eq(itemID) }.fetchOne(db) }
   }

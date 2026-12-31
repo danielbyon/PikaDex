@@ -8,6 +8,9 @@
 import Foundation
 
 extension PokemonDetail {
+  // The sample data uses fixed literals. An invalid fixture should fail at its declaration.
+  // swift-format-ignore: NeverForceUnwrap
+  /// Sample Pokémon detail for previews and tests.
   public static var charizard: PokemonDetail {
     .init(
       name: "Charizard",

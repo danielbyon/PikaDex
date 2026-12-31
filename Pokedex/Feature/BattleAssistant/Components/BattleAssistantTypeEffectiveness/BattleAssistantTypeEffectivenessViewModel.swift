@@ -24,17 +24,16 @@ final class BattleAssistantTypeEffectivenessViewModel {
     var recommended: [CellViewModel] = []
     var notRecommended: [CellViewModel] = []
     var doNotUse: [CellViewModel] = []
-    PokemonType.allCases.sorted()
-      .forEach { type in
-        let effectiveness = typeEffectiveness.defense(for: type, generation: game.typeEffectivenessRulesGeneration)
-        if effectiveness > 1 {
-          recommended.append(.init(type: type, value: effectiveness))
-        } else if effectiveness == 0 {
-          doNotUse.append(.init(type: type, value: effectiveness))
-        } else if effectiveness < 1 {
-          notRecommended.append(.init(type: type, value: effectiveness))
-        }
+    for type in PokemonType.allCases.sorted() {
+      let effectiveness = typeEffectiveness.defense(for: type, generation: game.typeEffectivenessRulesGeneration)
+      if effectiveness > 1 {
+        recommended.append(.init(type: type, value: effectiveness))
+      } else if effectiveness == 0 {
+        doNotUse.append(.init(type: type, value: effectiveness))
+      } else if effectiveness < 1 {
+        notRecommended.append(.init(type: type, value: effectiveness))
       }
+    }
 
     self.recommended = recommended
     self.notRecommended = notRecommended

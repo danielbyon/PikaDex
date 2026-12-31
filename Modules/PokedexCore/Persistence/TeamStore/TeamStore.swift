@@ -8,6 +8,7 @@
 import Combine
 import Foundation
 
+/// Manages saved teams by game.
 public protocol TeamStore: AnyObject {
   typealias Teams = [Game: [Team]]
 
@@ -34,6 +35,7 @@ public protocol TeamStore: AnyObject {
 /// Cache state never leaves the main actor. Each mutation submits an immutable
 /// value snapshot to `TeamPersistenceWriter`, which owns all background work.
 public final class DefaultTeamStore: TeamStore {
+  /// Teams grouped by game.
   @MainActor
   public var teams: AnyPublisher<Teams, Never> { cacheSubject.eraseToAnyPublisher() }
 
@@ -48,12 +50,14 @@ public final class DefaultTeamStore: TeamStore {
   public func closeMutationAdmission() { persistenceWriter.closeAdmission() }
 
   /// Completion reports whether a pending snapshot reached the storage adapter.
+  ///
   /// A returned call does not establish that the data reached disk.
   @MainActor
   public func settleAfterAcknowledgment(_ completion: @escaping @Sendable (Bool) -> Void) {
     persistenceWriter.settle(completion)
   }
 
+  /// Loads teams from storage and schedules subsequent writes after the debounce interval.
   @MainActor
   public init(
     storage: TeamStorage,
@@ -70,15 +74,18 @@ public final class DefaultTeamStore: TeamStore {
 
   deinit { persistenceWriter.shutdown() }
 
+  /// Teams saved for the specified game.
   @MainActor
   public subscript(game: Game) -> [Team] {
     get { getTeams(forGame: game) }
     set { setTeams(newValue, forGame: game) }
   }
 
+  /// Returns the teams for the selected game.
   @MainActor
   public func getTeams(forGame game: Game) -> [Team] { cache[game] ?? [] }
 
+  /// Replaces the set of teams for one game.
   @MainActor
   public func setTeams(_ teams: [Team], forGame game: Game) {
     var snapshot = cache
@@ -86,6 +93,7 @@ public final class DefaultTeamStore: TeamStore {
     publishAndPersist(snapshot)
   }
 
+  /// Saves a team for the specified game.
   @MainActor
   public func saveTeam(_ team: Team, forGame game: Game) {
     var snapshot = cache
@@ -99,6 +107,7 @@ public final class DefaultTeamStore: TeamStore {
     publishAndPersist(snapshot)
   }
 
+  /// Removes a saved team from the specified game.
   @MainActor
   public func removeTeam(_ team: Team, forGame game: Game) {
     var snapshot = cache

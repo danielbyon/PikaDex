@@ -9,6 +9,7 @@
 import Foundation
 
 extension StatType {
+  /// Display title for this stat type.
   public var title: String {
     switch self {
     case .hp: return "HP"

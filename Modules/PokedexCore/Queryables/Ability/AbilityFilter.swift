@@ -8,19 +8,26 @@
 import CoreData
 import Foundation
 
+/// Fetch criteria for ability records.
 public struct AbilityFilter: SearchableFilter {
+  /// Managed object type returned by this fetch.
   public typealias ResultType = StoredAbility
 
+  /// Initial filter used when the caller supplies none.
   public static var `default`: AbilityFilter { .init(game: .national) }
 
+  /// Game or aggregate dataset this entry belongs to.
   public let game: Game
+  /// Search constraint applied to the fetch.
   public var query: SearchQuery
 
+  /// Restricts results to a game and an optional name query.
   public init(game: Game, query: SearchQuery = .empty) {
     self.game = game
     self.query = query
   }
 
+  /// Builds the Core Data request for this filter.
   public func makeFetchRequest() -> NSFetchRequest<StoredAbility> {
     let request: NSFetchRequest<StoredAbility> = StoredAbility.fetchRequest()
     var predicates: [NSPredicate] = []

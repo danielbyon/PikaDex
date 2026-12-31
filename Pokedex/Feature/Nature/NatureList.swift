@@ -9,6 +9,7 @@
 import PokedexUI
 import SwiftUI
 
+/// A browsable list of nature entries.
 public struct NatureList: View {
   @Environment(\.dynamicTypeSize)
   private var dynamicTypeSize
@@ -16,6 +17,7 @@ public struct NatureList: View {
   private var natures: [NatureCellViewModel] { Nature.all.map { .init(nature: $0) } }
   private var minimumColumnWidth: CGFloat { dynamicTypeSize.isAccessibilitySize ? 220 : 160 }
 
+  /// An adaptive grid of nature cards.
   public var body: some View {
     ScrollView {
       LazyVGrid(
@@ -27,6 +29,7 @@ public struct NatureList: View {
     .navigationTitle("Natures").toolbar { ToolbarItemGroup(placement: .navigationBarLeading) { HomeButton() } }
   }
 
+  /// Lists the available natures.
   public init() {}
 }
 

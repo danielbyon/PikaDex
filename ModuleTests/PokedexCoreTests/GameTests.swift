@@ -69,9 +69,9 @@ final class GameTests: XCTestCase {
     for (generation, games, defaultGame) in expected {
       XCTAssertEqual(generation.games, games)
       XCTAssertEqual(generation.defaultGame, defaultGame)
-      games.forEach {
-        XCTAssertEqual($0.metadata?.generation, generation)
-        XCTAssertEqual(Generation(game: $0), generation)
+      for game in games {
+        XCTAssertEqual(game.metadata?.generation, generation)
+        XCTAssertEqual(Generation(game: game), generation)
       }
     }
 

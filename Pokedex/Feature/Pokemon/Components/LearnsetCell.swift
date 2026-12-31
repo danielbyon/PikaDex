@@ -8,11 +8,13 @@
 import PokedexUI
 import SwiftUI
 
+/// A list row for learnset details.
 public struct LearnsetCell: View {
   let move: Move
   let detailText: String?
   let game: Game
 
+  /// The move name and available learnset details.
   public var body: some View {
     HStack {
       VStack(alignment: .leading) {
@@ -29,6 +31,7 @@ public struct LearnsetCell: View {
     .contentShape(Rectangle())
   }
 
+  /// Pairs a move with the details of how it is learned.
   public init(move: Move, detailText: String?, game: Game) {
     self.move = move
     self.detailText = detailText

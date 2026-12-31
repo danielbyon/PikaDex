@@ -8,9 +8,14 @@
 import CoreData
 import Foundation
 
+/// Fetch criteria for ability Pokémon form records.
 public struct AbilityPokemonFormFilter: QueryFilter {
+  /// Managed object type returned by this fetch.
   public typealias ResultType = StoredPokemonForm
 
+  // The sample data uses fixed literals. An invalid fixture should fail at its declaration.
+  // swift-format-ignore: NeverForceUnwrap
+  /// Initial filter used when the caller supplies none.
   public static var `default`: AbilityPokemonFormFilter {
     self.init(
       ability: .init(
@@ -25,9 +30,12 @@ public struct AbilityPokemonFormFilter: QueryFilter {
     )
   }
 
+  /// Ability to match in either regular slot or the hidden slot.
   public var ability: Ability
+  /// Game or aggregate dataset this entry belongs to.
   public var game: Game
 
+  /// Builds the Core Data request for this filter.
   public func makeFetchRequest() -> NSFetchRequest<StoredPokemonForm> {
     let abilityIndex = Int16(ability.index)
     let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
@@ -50,6 +58,7 @@ public struct AbilityPokemonFormFilter: QueryFilter {
     return fetchRequest
   }
 
+  /// Selects forms with this ability in the specified game.
   public init(ability: Ability, game: Game) {
     self.ability = ability
     self.game = game

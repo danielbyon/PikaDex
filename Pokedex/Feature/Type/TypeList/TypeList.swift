@@ -8,9 +8,11 @@
 import PokedexUI
 import SwiftUI
 
+/// A browsable list of type entries.
 public struct TypeList: View {
   let game: Game
 
+  /// A two-column grid of Pokémon types.
   public var body: some View {
     ScrollView {
       LazyVGrid(columns: Array(repeating: .init(spacing: 16.0), count: 2), spacing: 16.0) {
@@ -25,6 +27,7 @@ public struct TypeList: View {
     .navigationTitle("Types").toolbar { ToolbarItemGroup(placement: .navigationBarLeading) { HomeButton() } }
   }
 
+  /// Lists types available in the selected game.
   public init(game: Game) { self.game = game }
 }
 

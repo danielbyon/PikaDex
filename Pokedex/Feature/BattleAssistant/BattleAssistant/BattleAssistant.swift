@@ -9,6 +9,7 @@
 import PokedexUI
 import SwiftUI
 
+/// Tools for checking battle matchups.
 public struct BattleAssistant: View {
   let game: Game
   @Environment(\.horizontalSizeClass)
@@ -33,6 +34,7 @@ public struct BattleAssistant: View {
     _learnsetEntries = Query(dataStore: dataStore)
   }
 
+  /// Links for selecting a Pokémon and checking battle matchups.
   public var body: some View {
     List {
       Section {

@@ -7,6 +7,7 @@
 
 import Foundation
 
+/// Experience growth curve for a species.
 public enum LevelingRate: String, Codable, Hashable {
   case erratic
   case fast

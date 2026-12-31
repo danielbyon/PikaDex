@@ -9,9 +9,11 @@
 import CoreData
 import Foundation
 
+/// Fetch criteria for Pokémon records.
 public struct PokemonFilter: SearchableFilter {
   // MARK: Nested Types
 
+  /// Available sort keys for Pokémon.
   public enum SortBy: String, CaseIterable, Codable, Hashable {
     case name
     case number
@@ -26,18 +28,26 @@ public struct PokemonFilter: SearchableFilter {
 
   // MARK: Properties
 
+  /// Managed object type returned by this fetch.
   public typealias ResultType = StoredPokemon
 
+  /// Initial filter used when the caller supplies none.
   public static var `default`: PokemonFilter { .default(for: .national) }
 
+  /// Game or aggregate dataset this entry belongs to.
   public var game: Game
+  /// Numbering scheme used for the displayed Pokémon.
   public var pokedex: Pokedex
+  /// Field used to order matching Pokémon.
   public var sortBy: SortBy
+  /// Direction in which to sort the results.
   public var sortOrder: SortOrder
+  /// Search constraint applied to the fetch.
   public var query: SearchQuery
 
   // MARK: Init
 
+  /// Defines the dataset, numbering scheme, search and sort order.
   public init(
     game: Game,
     pokedex: Pokedex,
@@ -52,6 +62,7 @@ public struct PokemonFilter: SearchableFilter {
     self.query = query
   }
 
+  /// Restores the saved filter from its encoded representation.
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     game = try container.decode(Game.self, forKey: .game)
@@ -61,6 +72,7 @@ public struct PokemonFilter: SearchableFilter {
     query = .empty
   }
 
+  /// Writes the Pokémon filter fields to the supplied encoder.
   public func encode(to encoder: Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
     try container.encode(game, forKey: .game)
@@ -71,8 +83,10 @@ public struct PokemonFilter: SearchableFilter {
 
   // MARK: Functions
 
+  /// Initial filter used when the caller supplies none.
   public static func `default`(for game: Game) -> PokemonFilter { .init(game: game, pokedex: game.defaultPokedex) }
 
+  /// Builds the Core Data request for this filter.
   public func makeFetchRequest() -> NSFetchRequest<StoredPokemon> {
     let fetchRequest = StoredPokemon.fetchRequest() as NSFetchRequest<StoredPokemon>
 

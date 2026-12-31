@@ -18,6 +18,8 @@ private final class UpdateMessageViewModel: ObservableObject {
 
   init() {
     do {
+      // The app must ship its update messages resource.
+      // swift-format-ignore: NeverForceUnwrap
       let fileURL = Bundle.main.url(forResource: "UpdateMessages", withExtension: "plist")!
       let data = try Data(contentsOf: fileURL)
       let updateMessages = try PropertyListDecoder().decode(UpdateMessages.self, from: data)

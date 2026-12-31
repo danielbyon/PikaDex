@@ -107,6 +107,7 @@ extension Game {
   @available(*, deprecated, renamed: "databaseIndex")
   public var index: Int { databaseIndex }
 
+  /// The raw game identifier used as a lookup key.
   public var key: String { rawValue }
 
   /// The user-facing dataset title.
@@ -123,13 +124,21 @@ extension Game {
   @available(*, deprecated, message: "Use metadata?.generation; National has no released-game generation")
   public var generation: Generation? { metadata?.generation }
 
+  /// Whether this game supports breeding.
   public var hasBreeding: Bool { metadata?.mechanics.hasBreeding ?? false }
+  /// Whether this game supports tutoring.
   public var hasTutoring: Bool { metadata?.mechanics.hasTutoring ?? false }
+  /// Whether this game supports transfer.
   public var hasTransfer: Bool { metadata?.mechanics.hasTransfer ?? false }
+  /// Whether this game supports abilities.
   public var hasAbilities: Bool { metadata?.mechanics.hasAbilities ?? false }
+  /// Whether this game supports TMs.
   public var hasTMs: Bool { metadata?.mechanics.hasTMs ?? false }
+  /// Whether this game supports HMs.
   public var hasHMs: Bool { metadata?.mechanics.hasHMs ?? false }
+  /// Whether this game supports TRs.
   public var hasTRs: Bool { metadata?.mechanics.hasTRs ?? false }
+  /// Whether this game supports machines.
   public var hasMachines: Bool { metadata?.mechanics.hasMachines ?? false }
 }
 
@@ -145,8 +154,12 @@ extension Game: Comparable {
 
 extension Game: Hashable {}
 
-extension Game: Identifiable { public var id: String { rawValue } }
+extension Game: Identifiable {
+  /// Uses `rawValue` to identify this value.
+  public var id: String { rawValue }
+}
 
 extension Notification.Name {
+  /// Notification that the selected game has changed.
   public static let currentGameChanged = Notification.Name("com.danielbyon.pokedex.currentGameChanged")
 }

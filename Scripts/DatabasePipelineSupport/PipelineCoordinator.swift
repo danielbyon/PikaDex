@@ -4,6 +4,7 @@ import Darwin
 import Foundation
 import PokedexCore
 
+/// Operation requested by the data pipeline caller.
 public enum PipelineCommand: Equatable, Sendable {
   case generate
   case verify
@@ -14,12 +15,18 @@ public enum PipelineCommand: Equatable, Sendable {
   case acquire(identifier: String, networkEnabled: Bool)
 }
 
+/// Command and filesystem locations for a pipeline run.
 public struct DatabasePipelineOptions: Equatable, Sendable {
+  /// Operation selected on the command line.
   public let command: PipelineCommand
+  /// Base directory for paths within the checkout.
   public let repositoryRoot: URL
+  /// Directory containing the crawler inputs.
   public let crawlersRoot: URL
+  /// Directory for generated artifacts.
   public let outputRoot: URL
 
+  /// Parses command-line arguments into pipeline options.
   public static func parse(
     _ arguments: [String],
     currentDirectory: URL,
@@ -116,25 +123,37 @@ public struct DatabasePipelineOptions: Equatable, Sendable {
   }
 }
 
+/// Results and next steps from a pipeline run.
 public struct PipelineSummary: Codable, Equatable, Sendable {
+  /// Outcome of the operation.
   public let status: String
+  /// Results of individual pipeline stages.
   public let phases: [Phase]
 
+  /// Outcome of one pipeline stage.
   public struct Phase: Codable, Equatable, Sendable {
+    /// Name of the pipeline phase.
     public let name: String
+    /// Outcome of the operation.
     public let status: String
+    /// Details of the pipeline phase outcome.
     public let detail: String
   }
 }
 
 /// Deterministic evidence produced by an optional crawler staging run.
 public struct AcquisitionReport: Codable, Equatable, Sendable {
+  /// Crawler state recorded by the pipeline.
   public let crawler: String
+  /// Outcome of the operation.
   public let status: String
+  /// Files prepared for the next step.
   public let stagedOutputs: [String]
+  /// Action needed to continue the pipeline.
   public let requiredNextStep: String
 }
 
+/// Runs the requested catalog stages in dependency order.
 public struct PipelineCoordinator {
   private struct CacheCandidateValidationEvidence: Codable {
     let schemaVersion: Int
@@ -180,11 +199,13 @@ public struct PipelineCoordinator {
   private let processRunner: any PipelineProcessRunning
   private let toolDirectory: URL?
 
+  /// Selects the process runner and optional tool directory.
   public init(processRunner: any PipelineProcessRunning = PipelineProcessRunner(), toolDirectory: URL? = nil) {
     self.processRunner = processRunner
     self.toolDirectory = toolDirectory
   }
 
+  /// Executes the selected pipeline operation.
   public func run(_ options: DatabasePipelineOptions) throws {
     let manifestURL = try PipelinePath.resolve(PipelinePath.manifest, under: options.repositoryRoot)
     let manifest = try PipelineManifestLoader.load(from: manifestURL)
@@ -249,6 +270,8 @@ public struct PipelineCoordinator {
     let initialIdentity = try cacheCandidateFileIdentity(database)
     try SQLiteFileAccess.requireClosed(at: database, cacheCandidate: true)
 
+    // The command locates sibling tools relative to its own executable.
+    // swift-format-ignore: NeverForceUnwrap
     let executableDirectory = toolDirectory ?? Bundle.main.executableURL!.deletingLastPathComponent()
     let validator = executableDirectory.appendingPathComponent("DatabaseValidator")
     guard FileManager.default.isExecutableFile(atPath: validator.path) else {
@@ -411,6 +434,7 @@ public struct PipelineCoordinator {
       destinationRoot: normalized,
     )
 
+    // swift-format-ignore: NeverForceUnwrap
     let executableDirectory = toolDirectory ?? Bundle.main.executableURL!.deletingLastPathComponent()
     let loader = executableDirectory.appendingPathComponent("DatabaseLoader")
     let validator = executableDirectory.appendingPathComponent("DatabaseValidator")

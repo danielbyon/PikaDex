@@ -9,13 +9,17 @@ import DesignSystem
 import PokedexUI
 import SwiftUI
 
+/// Detail screen for the selected type.
 public struct TypeView: View {
   @State
   private var selectedTypeEffectiveness: TypeEffectiveness.Kind = .offense
 
+  /// Type associated with this type view entry.
   public let type: PokemonType
+  /// Game or aggregate dataset this entry belongs to.
   public let game: Game
 
+  /// Matchups for the selected type and effectiveness category.
   public var body: some View {
     List {
       Section {

@@ -8,12 +8,14 @@
 import PokedexUI
 import SwiftUI
 
+/// A browsable list of location entries.
 public struct LocationList: View {
   @Query
   private var locations: QueryResults<Location>
 
   private let game: Game
 
+  /// Search results for the current location query.
   public var body: some View {
     SearchableList(
       items: locations,
@@ -25,6 +27,7 @@ public struct LocationList: View {
     .onAppear { $locations.wrappedValue = .init(game: game) }
   }
 
+  /// Lists locations for the selected game.
   public init(game: Game) { self.game = game }
 }
 

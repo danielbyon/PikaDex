@@ -8,6 +8,9 @@
 import Foundation
 
 extension Ability {
+  // The sample data uses fixed literals. An invalid fixture should fail at its declaration.
+  // swift-format-ignore: NeverForceUnwrap
+  /// Sample ability for previews and tests.
   public static var blaze: Ability {
     .init(
       generationIntroduced: 3,

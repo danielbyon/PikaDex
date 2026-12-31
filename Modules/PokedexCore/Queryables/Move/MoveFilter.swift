@@ -8,21 +8,29 @@
 import CoreData
 import Foundation
 
+/// Fetch criteria for move records.
 public struct MoveFilter: SearchableFilter {
+  /// Managed object type returned by this fetch.
   public typealias ResultType = StoredMove
 
+  /// Initial filter used when the caller supplies none.
   public static var `default`: MoveFilter { .init(game: .national) }
 
+  /// Game or aggregate dataset this entry belongs to.
   public let game: Game
+  /// Type associated with this move filter entry.
   public let type: PokemonType?
+  /// Search constraint applied to the fetch.
   public var query: SearchQuery
 
+  /// Searches moves by game and optional type.
   public init(game: Game, type: PokemonType? = nil, query: SearchQuery = .empty) {
     self.game = game
     self.type = type
     self.query = query
   }
 
+  /// Builds the Core Data request for this filter.
   public func makeFetchRequest() -> NSFetchRequest<StoredMove> {
     let fetchRequest: NSFetchRequest<StoredMove> = StoredMove.fetchRequest()
 

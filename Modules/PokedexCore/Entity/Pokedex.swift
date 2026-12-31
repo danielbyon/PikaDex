@@ -8,6 +8,7 @@
 
 import Foundation
 
+/// Numbering scheme for a national or regional Pokédex.
 public enum Pokedex: String, Codable, Equatable {
   case national
   case kanto
@@ -40,6 +41,7 @@ public enum Pokedex: String, Codable, Equatable {
   case kitakami
   case blueberry
 
+  /// Display title for this Pokédex.
   public var title: String {
     switch self {
     case .national: return "National"

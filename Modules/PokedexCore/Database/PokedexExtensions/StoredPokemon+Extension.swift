@@ -11,6 +11,7 @@ import Foundation
 
 // MARK: - Fetch Requests
 extension StoredPokemon {
+  /// Applies the requested filter to the selected game’s Pokémon.
   public static func allFetchRequest(for game: Game, filter: Filter) -> NSFetchRequest<StoredPokemon> {
     let request: NSFetchRequest<StoredPokemon> = StoredPokemon.fetchRequest()
     request.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
@@ -24,6 +25,7 @@ extension StoredPokemon {
     return request
   }
 
+  /// Finds a Pokémon by name in the selected game.
   public static func fetchRequest(forName name: String, game: Game) -> NSFetchRequest<StoredPokemon> {
     let request: NSFetchRequest<StoredPokemon> = StoredPokemon.fetchRequest()
     request.fetchLimit = 1
@@ -40,6 +42,7 @@ extension StoredPokemon {
     return request
   }
 
+  /// Finds Pokémon matching the requested type in this game.
   public static func fetchRequest(forType type: PokemonType, game: Game) -> NSFetchRequest<StoredPokemon> {
     let request: NSFetchRequest<StoredPokemon> = StoredPokemon.fetchRequest()
     request.predicate = NSPredicate(
@@ -57,6 +60,7 @@ extension StoredPokemon {
     return request
   }
 
+  /// Matches an existing Pokémon by object ID and game.
   public static func fetchRequest(for pokemon: StoredPokemon, game: Game) -> NSFetchRequest<StoredPokemon> {
     let request: NSFetchRequest<StoredPokemon> = StoredPokemon.fetchRequest()
     request.fetchLimit = 1
@@ -81,7 +85,10 @@ extension StoredPokemon {
 }
 
 // MARK: - CanonicallyNamed
-extension StoredPokemon: CanonicallyNamed { public var canonicalName: String { z_canonicalName ?? _missingString } }
+extension StoredPokemon: CanonicallyNamed {
+  /// Normalized name used for catalog searches.
+  public var canonicalName: String { z_canonicalName ?? _missingString }
+}
 
 //// MARK: - Identifiable
 //extension Pokemon: Identifiable {
@@ -91,22 +98,32 @@ extension StoredPokemon: CanonicallyNamed { public var canonicalName: String { z
 //}
 
 // MARK: - Computed Properties
-extension StoredPokemon { public var femaleRatio: Double? { maleRatio != nil ? 100.0 - maleRatio! : nil } }
+extension StoredPokemon {
+  /// Percentage of females, if the species has a gender ratio.
+  public var femaleRatio: Double? { maleRatio.map { 100.0 - $0 } }
+}
 
 // MARK: - Values
 extension StoredPokemon {
+  // These accessors expect populated records and trap on missing or invalid data.
+  // swift-format-ignore: NeverForceUnwrap
+  /// Link to the corresponding Bulbapedia article.
   public var bulbapediaURL: URL {
     get { URL(string: z_bulbapediaURL!)! }
     set { z_bulbapediaURL = newValue.absoluteString }
   }
+  /// Base capture rate before encounter modifiers.
   public var catchRate: Int {
     get { Int(z_catchRate) }
     set { z_catchRate = Int16(newValue) }
   }
+  /// Breeding groups for this species.
   public var eggGroups: [EggGroup] {
     get { (z_eggGroups ?? _missingString).components(separatedBy: ",").compactMap { EggGroup(rawValue: $0) } }
     set { z_eggGroups = newValue.map { $0.rawValue }.joined(separator: ",") }
   }
+  // swift-format-ignore: NeverForceUnwrap
+  /// Game or aggregate dataset this entry belongs to.
   public var game: Game {
     get { Game(rawValue: z_game!)! }
     set {
@@ -114,22 +131,30 @@ extension StoredPokemon {
       i_gameIndex = Int16(newValue.databaseIndex)
     }
   }
+  // swift-format-ignore: NeverForceUnwrap
+  /// First generation in which this entry appears.
   public var generationIntroduced: Generation {
     get { Generation(rawValue: Int(z_generationIntroduced))! }
     set { z_generationIntroduced = Int16(newValue.rawValue) }
   }
+  /// Numeric catalog index for this stored Pokémon.
   public var index: Int {
     get { Int(z_index) }
     set { z_index = Int16(newValue) }
   }
+  // swift-format-ignore: NeverForceUnwrap
+  /// Experience curve used to determine level.
   public var levelingRate: LevelingRate {
     get { LevelingRate(rawValue: z_levelingRate!)! }
     set { z_levelingRate = newValue.rawValue }
   }
+  /// Percentage of males, if the species has a gender ratio.
   public var maleRatio: Double? {
     get { z_maleRatio?.doubleValue }
-    set { z_maleRatio = newValue != nil ? NSNumber(value: newValue!) : nil }
+    set { z_maleRatio = newValue.map { NSNumber(value: $0) } }
   }
+  // swift-format-ignore: NeverForceUnwrap
+  /// Name used to identify this stored Pokémon.
   public var name: String {
     get { z_name! }
     set {
@@ -137,26 +162,35 @@ extension StoredPokemon {
       z_canonicalName = newValue.normalizedForSearch
     }
   }
+  // swift-format-ignore: NeverForceUnwrap
+  /// First elemental type.
   public var primaryType: PokemonType {
     get { PokemonType(rawValue: z_overallPrimaryType!)! }
     set { z_overallPrimaryType = newValue.rawValue }
   }
+  // swift-format-ignore: NeverForceUnwrap
+  /// Link to the corresponding Pokémon Database entry.
   public var pokemonDBURL: URL {
     get { URL(string: z_pokemonDBURL!)! }
     set { z_pokemonDBURL = newValue.absoluteString }
   }
+  /// Additional elemental type for a dual-type Pokémon.
   public var secondaryType: PokemonType? {
     get {
-      guard let z_overallSecondaryType else { return nil }
-      return PokemonType(rawValue: z_overallSecondaryType)
+      guard let storedOverallSecondaryType = z_overallSecondaryType else { return nil }
+      return PokemonType(rawValue: storedOverallSecondaryType)
     }
     set { z_overallSecondaryType = newValue?.rawValue }
   }
+  // swift-format-ignore: NeverForceUnwrap
+  /// Asset name of the menu sprite.
   public var spriteName: String {
     get { z_spriteName! }
     set { z_spriteName = newValue }
   }
 
+  // swift-format-ignore: NeverForceUnwrap
+  /// Forms associated with this species.
   public var forms: [StoredPokemonForm] {
     get { ((z_forms?.allObjects ?? []) as! [StoredPokemonForm]).sorted { $0.formIndex < $1.formIndex } }
     set {
@@ -164,6 +198,8 @@ extension StoredPokemon {
       z_formCount = Int16(newValue.count)
     }
   }
+  // swift-format-ignore: NeverForceUnwrap
+  /// Species numbers across the available Pokédexes.
   public var pokedexNumbers: StoredPokedexNumbers {
     get { z_pokedexNumbers! }
     set { z_pokedexNumbers = newValue }
@@ -171,8 +207,11 @@ extension StoredPokemon {
 }
 
 extension StoredPokemon {
+  // swift-format-ignore: NeverForceUnwrap
+  /// Form displayed before the user chooses an alternate.
   public var defaultForm: StoredPokemonForm { forms.first! }
 
+  /// Whether the species has more than one form.
   public var hasAlternateForms: Bool { z_formCount > 1 }
 }
 

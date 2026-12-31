@@ -10,6 +10,9 @@
   import UIKit
 
   extension EggGroup {
+    // Keep the compiler’s color-literal precision for this palette.
+    // swift-format-ignore: NoPlaygroundLiterals
+    /// UIKit color used to display this value.
     public var uiColor: UIColor {
       switch self {
       case .amorphous: return #colorLiteral(red: 0.5411764706, green: 0.5411764706, blue: 0.5411764706, alpha: 1)

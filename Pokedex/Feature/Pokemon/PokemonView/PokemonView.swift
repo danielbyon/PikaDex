@@ -9,7 +9,9 @@ import PokedexCore
 import PokedexUI
 import SwiftUI
 
+/// Detail screen for the selected Pokémon.
 public struct PokemonView: View {
+  /// Source of the Pokémon displayed by the detail screen.
   public typealias PokemonProvider = (Int) -> Pokemon?
 
   @Query
@@ -31,6 +33,7 @@ public struct PokemonView: View {
     return initialFormName
   }
 
+  /// Details for the selected Pokémon and its current form.
   public var body: some View {
     Group {
       if let pokemonDetail {
@@ -73,6 +76,7 @@ public struct PokemonView: View {
     .onChange(of: pokemonDetail) { _, newValue in updateCurrentFormIndexIfNecessary() }
   }
 
+  /// Opens the species page, optionally starting at a named form.
   public init(pokemon: Pokemon, pokedex: Pokedex, initialFormName: String? = nil) {
     self.pokedex = pokedex
     self.initialFormName = initialFormName
@@ -81,6 +85,7 @@ public struct PokemonView: View {
     self.nextPokemonProvider = nil
   }
 
+  /// Supplies adjacent Pokémon for navigation through a list.
   public init(
     pokemon: Pokemon,
     pokedex: Pokedex,
@@ -94,6 +99,7 @@ public struct PokemonView: View {
     self.nextPokemonProvider = nextPokemonProvider
   }
 
+  /// Opens the detail page at a specific form.
   public init(pokemonDetailForm: PokemonDetailForm, pokedex: Pokedex) {
     self.pokedex = pokedex
     self.initialFormName = pokemonDetailForm.name
@@ -102,6 +108,7 @@ public struct PokemonView: View {
     self.nextPokemonProvider = nil
   }
 
+  /// Opens a form chosen from an ability's Pokémon list.
   public init(abilityPokemonForm: AbilityPokemonForm, pokedex: Pokedex) {
     self.pokedex = pokedex
     self.initialFormName = abilityPokemonForm.name
@@ -110,6 +117,7 @@ public struct PokemonView: View {
     self.nextPokemonProvider = nil
   }
 
+  /// Opens a form chosen from an evolution family.
   public init(evolutionPokemonForm: Evolution.PokemonForm, pokedex: Pokedex) {
     self.pokedex = pokedex
     self.initialFormName = evolutionPokemonForm.formName
@@ -118,6 +126,7 @@ public struct PokemonView: View {
     self.nextPokemonProvider = nil
   }
 
+  /// Opens a form chosen from a move's learnset.
   public init(learnsetPokemonForm: LearnsetPokemonForm) {
     self.pokedex = .national
     self.initialFormName = learnsetPokemonForm.formName

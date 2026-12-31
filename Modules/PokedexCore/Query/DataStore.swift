@@ -105,6 +105,7 @@ public final class DataStore: NSObject, ObservableObject, @unchecked Sendable {
     self.observationFetch = observationFetch
   }
 
+  /// Runs a filtered query and returns the matching values.
   public func fetch<T: Queryable>(_: T.Type, filter: T.Filter) throws -> [T] {
     let viewContext = try contextResult.get()
     return try performSynchronously(on: viewContext) {
@@ -113,7 +114,9 @@ public final class DataStore: NSObject, ObservableObject, @unchecked Sendable {
     }
   }
 
-  /// Resolve the form in this store by name and game. Native IDs are local to the other catalog.
+  /// Resolve the form in this store by name and game.
+  ///
+  /// Native IDs are local to the other catalog.
   @MainActor
   public func resolveDetailForm(for row: PokemonReferenceQueries.TypeMatch) throws -> PokemonDetailForm? {
     let context = try contextResult.get()
@@ -135,6 +138,7 @@ public final class DataStore: NSObject, ObservableObject, @unchecked Sendable {
     }
   }
 
+  /// Persists the supplied value.
   public func save<T: Persistable>(_ object: T) throws {
     let viewContext = try contextResult.get()
     try performSynchronously(on: viewContext) {
@@ -143,12 +147,13 @@ public final class DataStore: NSObject, ObservableObject, @unchecked Sendable {
     }
   }
 
+  /// Removes records matching the filter.
   public func remove<T: Queryable>(_: T.Type, filter: T.Filter) throws {
     let viewContext = try contextResult.get()
     try performSynchronously(on: viewContext) {
       let request = try filter.makeFetchRequest()
       let objects = try viewContext.fetch(request)
-      objects.forEach { viewContext.delete($0) }
+      for object in objects { viewContext.delete(object) }
       try viewContext.save()
     }
   }
@@ -287,18 +292,23 @@ private enum NativeCatalogDependencyKey: DependencyKey {
 /// Supplies an isolated schema-valid reader to tests without a catalog fixture.
 private enum NativeCatalogTestDatabase {
   static let reader: any DatabaseReader = {
+    // A failed in-memory schema setup must stop the fixture before any queries run.
+    // swift-format-ignore: NeverUseForceTry
     let queue = try! DatabaseQueue()
+    // swift-format-ignore: NeverUseForceTry
     try! NativeCatalogSchema.migrator().migrate(queue)
     return queue
   }()
 }
 
 extension DependencyValues {
+  /// Store used for catalog queries.
   public var pokedexDataStore: DataStore {
     get { self[PokedexDataStoreKey.self] }
     set { self[PokedexDataStoreKey.self] = newValue }
   }
 
+  /// Store used for the user's saved records.
   public var userDataDataStore: DataStore {
     get { self[UserDataDataStoreKey.self] }
     set { self[UserDataDataStoreKey.self] = newValue }

@@ -71,19 +71,31 @@ public struct PersistenceBootstrapError: Error, LocalizedError, CustomStringConv
 
   /// A non-sensitive snapshot of the store being prepared.
   public struct StoreDescription: Sendable {
+    /// Model name passed to the persistent container.
     public let name: String
+    /// Core Data store type.
     public let type: String
+    /// Whether Core Data opens the store in read-only mode.
     public let isReadOnly: Bool
+    /// Whether Core Data attempts migration when loading the store.
     public let shouldMigrateAutomatically: Bool
+    /// Whether Core Data can infer a migration mapping.
     public let shouldInferMappingAutomatically: Bool
+    /// Whether the store loads asynchronously.
     public let shouldLoadAsynchronously: Bool
   }
 
+  /// Step of persistence setup that failed.
   public let stage: Stage
+  /// Name of the managed object model.
   public let modelName: String
+  /// Bundled resource requested during setup.
   public let resourceName: String?
+  /// Store configuration at the time of failure.
   public let storeDescription: StoreDescription?
+  /// Details needed to decide how to recover the store.
   public let recoveryContext: RecoveryContext
+  /// Original error reported by the failing operation.
   public let underlyingError: Error?
 
   internal let modelURL: URL?
@@ -101,8 +113,10 @@ public struct PersistenceBootstrapError: Error, LocalizedError, CustomStringConv
     }
   }
 
+  /// Human-readable description of the failure.
   public var description: String { errorDescription ?? "PikaDex persistence failed." }
 
+  /// Additional details for debugging.
   public var debugDescription: String { description }
 
   internal init(
@@ -126,8 +140,9 @@ public struct PersistenceBootstrapError: Error, LocalizedError, CustomStringConv
   }
 }
 
-/// Classify only structured evidence of a full volume. An I/O error alone
-/// cannot distinguish exhausted space from permissions or a damaged file.
+/// Classify only structured evidence of a full volume.
+///
+/// An I/O error alone cannot distinguish exhausted space from permissions or a damaged file.
 public func isInsufficientStorage(_ error: any Error) -> Bool {
   var pending = [error]
   var visited: [NSError] = []

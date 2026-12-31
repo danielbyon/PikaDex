@@ -7,6 +7,7 @@
 
 import Foundation
 
+/// Direction of the result ordering.
 public enum SortOrder: String, CaseIterable, Codable, Equatable {
   case ascending
   case descending

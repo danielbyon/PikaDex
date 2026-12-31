@@ -11,6 +11,7 @@ import Foundation
 
 // MARK: - Fetch Requests
 extension StoredMachine {
+  /// Builds a fetch request for machine records in the selected game.
   public static func allFetchRequest(for game: Game) -> NSFetchRequest<StoredMachine> {
     let request: NSFetchRequest<StoredMachine> = StoredMachine.fetchRequest()
     request.predicate = NSPredicate(format: "\(#keyPath(StoredMachine.i_gameIndex)) == %d", game.databaseIndex)
@@ -33,6 +34,9 @@ extension StoredMachine {
 
 // MARK: - Values
 extension StoredMachine {
+  // These accessors expect populated records and trap on missing or invalid data.
+  // swift-format-ignore: NeverForceUnwrap
+  /// Game or aggregate dataset this entry belongs to.
   public var game: Game {
     get { Game(rawValue: z_game!)! }
     set {
@@ -41,16 +45,21 @@ extension StoredMachine {
     }
   }
 
+  /// Number printed on the machine.
   public var number: Int {
     get { Int(z_number) }
     set { z_number = Int16(newValue) }
   }
 
+  // swift-format-ignore: NeverForceUnwrap
+  /// Move associated with this entry.
   public var move: StoredMove {
     get { z_move! }
     set { z_move = newValue }
   }
 
+  // swift-format-ignore: NeverForceUnwrap
+  /// Category of machine used to teach the move.
   public var type: MachineType {
     get { MachineType(intValue: Int(z_type))! }
     set { z_type = Int16(newValue.intValue) }

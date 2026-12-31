@@ -28,9 +28,13 @@ public enum QueryState: Equatable {
   case failed(QueryFailure)
 }
 
+/// Collection backed by a Core Data fetch.
 public struct QueryResults<T: Queryable>: RandomAccessCollection {
+  /// Number of elements in the collection.
   public var count: Int { results.count }
+  /// Position of the first element, or the end index if empty.
   public var startIndex: Int { 0 }
+  /// Position immediately after the last element.
   public var endIndex: Int { count }
 
   /// The state associated with this result snapshot.
@@ -53,24 +57,33 @@ public struct QueryResults<T: Queryable>: RandomAccessCollection {
     return copy
   }
 
+  /// Projects the fetched object at the requested position.
   public subscript(position: Int) -> T {
     if let cached = cache[position] as? T { return cached }
+    // The fetch request fixes the managed object type behind this untyped collection.
+    // swift-format-ignore: NeverForceUnwrap
     let object = results.object(at: position) as! T.Filter.ResultType
     let retVal = T(result: object)
     cache[position] = retVal
     return retVal
   }
 
+  /// Presents the results through a transformation.
   public func map<U>(_ transform: @escaping (T) -> U) -> MappedQueryResults<T, U> {
     return MappedQueryResults(base: results, transform: transform)
   }
 }
 
+/// A view of query results with a transformation applied.
 public struct MappedQueryResults<Base, Target>: RandomAccessCollection {
+  /// Type returned when accessing a mapped result.
   public typealias Element = Target
 
+  /// Number of elements in the collection.
   public var count: Int { base.count }
+  /// Position of the first element, or the end index if empty.
   public var startIndex: Int { 0 }
+  /// Position immediately after the last element.
   public var endIndex: Int { count }
 
   private let base: NSArray
@@ -83,8 +96,11 @@ public struct MappedQueryResults<Base, Target>: RandomAccessCollection {
     self.cache = .init(capacity: base.count)
   }
 
+  /// Projects the fetched object at the requested position.
   public subscript(position: Int) -> Target {
     if let cached = cache[position] as? Target { return cached }
+    // Preserve the existing trap if a raw row cannot be cast to the transform’s input type.
+    // swift-format-ignore: NeverForceUnwrap
     let base = base.object(at: position) as! Base
     let retVal = transform(base)
     cache[position] = retVal

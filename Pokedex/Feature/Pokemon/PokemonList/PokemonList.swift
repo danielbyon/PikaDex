@@ -10,6 +10,7 @@ import PokedexCore
 import PokedexUI
 import SwiftUI
 
+/// A browsable list of Pokémon entries.
 public struct PokemonList: View {
   @Environment(\.horizontalSizeClass)
   private var horizontalSizeClass
@@ -45,6 +46,7 @@ public struct PokemonList: View {
     case uncaught
   }
 
+  /// The Pokémon matching the current query and filters.
   public var body: some View {
     SearchableList(
       items: pokemonsToShow,
@@ -125,6 +127,7 @@ public struct PokemonList: View {
     }
   }
 
+  /// Opens the Pokémon list for the selected game.
   public init(game: Game) { self.init(game: game, userDefaults: .standard, continuity: nil) }
 
   init(game: Game, userDefaults: UserDefaults, continuity: ContentViewContinuityProbe?) {

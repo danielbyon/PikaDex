@@ -523,7 +523,9 @@ final class CanonicalSnapshotTests: XCTestCase {
     )
   }
 
-  /// A minimal catalog with every required dataset. Only Sword has an ability relationship.
+  /// A minimal catalog with every required dataset.
+  ///
+  /// Only Sword has an ability relationship.
   @MainActor
   private func makeAbilityCatalog() throws -> URL {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

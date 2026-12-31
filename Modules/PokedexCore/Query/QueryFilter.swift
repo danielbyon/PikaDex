@@ -19,6 +19,7 @@ public enum QueryError: Error, Equatable {
   case unsupportedFilter(String)
 }
 
+/// Builds a fetch request for a particular result type.
 public protocol QueryFilter: Equatable {
   associatedtype ResultType: NSManagedObject
 

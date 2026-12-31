@@ -9,11 +9,14 @@
 import SwiftUI
 import WebKit
 
+/// An image that supports panning and zooming.
 public struct PannableZoomableImageView: UIViewRepresentable {
   let image: UIImage?
 
+  /// Displays an optional image with pan and zoom controls.
   public init(image: UIImage?) { self.image = image }
 
+  /// Creates the UIKit view that handles pan and zoom gestures.
   public func makeUIView(context: Context) -> WKWebView {
     let view = WKWebView()
     if let data = image?.pngData() {
@@ -22,5 +25,6 @@ public struct PannableZoomableImageView: UIViewRepresentable {
     return view
   }
 
+  /// Leaves the initially loaded image unchanged on subsequent updates.
   public func updateUIView(_ uiView: WKWebView, context: Context) {}
 }

@@ -39,7 +39,7 @@ class IntentHandler: INExtension, TeamConfigurationIntentHandling {
   private func getTeams(forGame game: Game) -> [DynamicTeam]? {
     guard let teams = storage.loadTeams(forGame: game) else { return nil }
     let dynamicTeams = teams.map(DynamicTeam.init)
-    dynamicTeams.forEach { $0.game = game.rawValue }
+    for team in dynamicTeams { team.game = game.rawValue }
     return dynamicTeams
   }
 

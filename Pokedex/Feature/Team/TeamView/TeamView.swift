@@ -9,6 +9,7 @@ import Dependencies
 import PokedexUI
 import SwiftUI
 
+/// Detail screen for the selected team.
 public struct TeamView: View {
   // MARK: Properties
 
@@ -27,6 +28,7 @@ public struct TeamView: View {
   private var isShowingDeleteMember = false
 
   private var memberGridColumns: [GridItem] { [GridItem(.adaptive(minimum: 288, maximum: 520))] }
+  /// The selected team with its name and editing controls.
   public var body: some View {
     content(team: viewModel.team).navigationTitle(viewModel.team.name)
       .toolbar { ToolbarItemGroup(placement: .navigationBarLeading) { HomeButton() } }

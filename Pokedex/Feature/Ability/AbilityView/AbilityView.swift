@@ -8,14 +8,19 @@
 import PokedexUI
 import SwiftUI
 
+/// Detail screen for the selected ability.
 public struct AbilityView: View {
   @Query
   private var pokemonForms: QueryResults<AbilityPokemonForm>
 
+  /// Ability whose details appear on this screen.
   public let ability: Ability
+  /// Game or aggregate dataset this entry belongs to.
   public let game: Game
+  /// Numbering scheme used for the displayed Pokémon.
   public let pokedex: Pokedex
 
+  /// Details for the ability, including its game-specific description when available.
   public var body: some View {
     List {
       if let description = ability[game] { Section { DescriptionCell(text: description) } }
@@ -48,6 +53,7 @@ public struct AbilityView: View {
     .onAppear { $pokemonForms.wrappedValue = .init(ability: ability, game: game) }
   }
 
+  /// Shows the ability and its Pokémon in the selected Pokédex.
   public init(ability: Ability, game: Game, pokedex: Pokedex) {
     self.ability = ability
     self.game = game

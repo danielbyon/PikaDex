@@ -6,36 +6,59 @@ import SQLiteData
 
 /// Binds the exact legacy and native files that belong to one catalog generation.
 public struct CatalogPairManifest: Codable, Equatable, Sendable {
+  /// Files that belong to the same catalog generation.
   public struct Artifacts: Codable, Equatable, Sendable {
+    /// Core Data catalog file and its verification metadata.
     public let legacy: LegacyArtifact
+    /// SQLite catalog file and its verification metadata.
     public let native: NativeArtifact
   }
 
+  /// Core Data catalog file and its verification metadata.
   public struct LegacyArtifact: Codable, Equatable, Sendable {
+    /// Name of the file within the catalog.
     public let fileName: String
+    /// Format identifier used to interpret this file.
     public let format: String
+    /// SHA-256 digest of the file contents.
     public let sha256: String
+    /// Expected file size in bytes.
     public let bytes: Int64
+    /// Identifies the catalog build that produced this data.
     public let generationID: String
   }
 
+  /// SQLite catalog file and its verification metadata.
   public struct NativeArtifact: Codable, Equatable, Sendable {
+    /// Name of the file within the catalog.
     public let fileName: String
+    /// Format identifier used to interpret this file.
     public let format: String
+    /// Version of the schema used to interpret the data.
     public let schemaVersion: Int
+    /// Portion of the catalog covered by this schema.
     public let scope: String
+    /// SHA-256 digest of the file contents.
     public let sha256: String
+    /// Expected file size in bytes.
     public let bytes: Int64
+    /// Identifies the catalog build that produced this data.
     public let generationID: String
   }
 
+  /// Format identifier used to interpret this file.
   public let format: String
+  /// Version of the schema used to interpret the data.
   public let schemaVersion: Int
+  /// Identifies the catalog build that produced this data.
   public let generationID: String
+  /// Identifies the source inputs used to generate the catalog.
   public let inputIdentity: String
+  /// Files to verify before opening the catalog.
   public let artifacts: Artifacts
 }
 
+/// Provides read access to the generated SQLite catalog.
 public enum NativeCatalogReader {
   private static let pairFileName = "CatalogPair.json"
   private static let legacyFileName = "Pokedex.sqlite"
@@ -236,6 +259,8 @@ public enum NativeCatalogReader {
     data.reserveCapacity(Int(info.st_size))
     var buffer = [UInt8](repeating: 0, count: 16 * 1024)
     while true {
+      // The read buffer has a fixed nonzero capacity.
+      // swift-format-ignore: NeverForceUnwrap
       let count = buffer.withUnsafeMutableBytes { bytes in Darwin.read(descriptor, bytes.baseAddress!, bytes.count) }
       if count < 0 {
         let errorNumber = errno

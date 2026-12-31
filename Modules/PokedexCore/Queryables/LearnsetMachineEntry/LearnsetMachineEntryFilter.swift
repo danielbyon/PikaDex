@@ -8,9 +8,12 @@
 import CoreData
 import Foundation
 
+/// Fetch criteria for learnset machine entry records.
 public struct LearnsetMachineEntryFilter: QueryFilter {
+  /// Managed object type returned by this fetch.
   public typealias ResultType = StoredLearnsetEntry
 
+  /// Initial filter used when the caller supplies none.
   public static var `default`: LearnsetMachineEntryFilter {
     .init(
       predicate: NSPredicate.init(value: false),
@@ -24,6 +27,7 @@ public struct LearnsetMachineEntryFilter: QueryFilter {
   private let predicate: NSPredicate
   private let sortDescriptors: [NSSortDescriptor]
 
+  /// Finds machines compatible with this form.
   public init(pokemonForm: PokemonDetailForm) {
     self.init(
       predicate: NSPredicate(
@@ -39,6 +43,7 @@ public struct LearnsetMachineEntryFilter: QueryFilter {
     )
   }
 
+  /// Finds forms that can learn this move by machine.
   public init(move: Move) {
     self.init(
       predicate: NSPredicate(
@@ -60,6 +65,7 @@ public struct LearnsetMachineEntryFilter: QueryFilter {
     self.sortDescriptors = sortDescriptors
   }
 
+  /// Builds the Core Data request for this filter.
   public func makeFetchRequest() -> NSFetchRequest<StoredLearnsetEntry> {
     let fetchRequest: NSFetchRequest<StoredLearnsetEntry> = StoredLearnsetEntry.fetchRequest()
     fetchRequest.predicate = predicate
