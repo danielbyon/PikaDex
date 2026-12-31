@@ -9,30 +9,18 @@
 import SwiftUI
 
 struct RestorePurchases: View {
+  let onRestoreTriggered: () -> Void
 
-    let onRestoreTriggered: () -> Void
-
-    var body: some View {
-        VStack(spacing: 16) {
-            Text("Restore Purchases")
-                .font(.largeTitle)
-                .bold()
-                .centered()
-            Text("Purchased Premium on another device, or reinstalled the app? Use the button below.")
-                .multilineTextAlignment(.leading)
-            Button(action: onRestoreTriggered) {
-                GroupBox {
-                    Text("Restore Purchases")
-                        .foregroundColor(.white)
-                }
-            }
-        }
+  var body: some View {
+    VStack(spacing: 16) {
+      Text("Restore Purchases").font(.largeTitle).bold().centered()
+      Text("Purchased Premium on another device, or reinstalled the app? Use the button below.")
+        .multilineTextAlignment(.leading)
+      Button(action: onRestoreTriggered) { GroupBox { Text("Restore Purchases").foregroundColor(.white) } }
     }
-
+  }
 }
 
 struct RestorePurchases_Previews: PreviewProvider {
-    static var previews: some View {
-        RestorePurchases(onRestoreTriggered: {})
-    }
+  static var previews: some View { RestorePurchases(onRestoreTriggered: {}) }
 }

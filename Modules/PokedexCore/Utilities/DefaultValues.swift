@@ -9,11 +9,16 @@
 import Foundation
 
 #if DEBUG
-public let _missingString = "🤬 MISSING WTF 🤬"
+  /// Fallback string for a missing stored value.
+  public let _missingString = "🤬 MISSING WTF 🤬"
 #else
-public let _missingString = ""
+  /// Fallback string for a missing stored value.
+  public let _missingString = ""
 #endif
 
+/// Fallback int for a missing stored value.
 public let _missingInt = -1001
+/// Fallback int16 for a missing stored value.
 public let _missingInt16: Int16 = -1001
+/// Fallback double for a missing stored value.
 public let _missingDouble = -1001.0

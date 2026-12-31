@@ -9,9 +9,9 @@
 import Foundation
 
 extension Int {
+  /// Whether the integer is divisible by two.
+  public var isEven: Bool { self % 2 == 0 }
 
-    public var isEven: Bool { self % 2 == 0 }
-
-    public var isOdd: Bool { !isEven }
-
+  /// Whether the integer has a nonzero remainder when divided by two.
+  public var isOdd: Bool { !isEven }
 }

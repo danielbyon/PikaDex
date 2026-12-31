@@ -6,124 +6,113 @@
 //  Copyright © 2020 Daniel Byon. All rights reserved.
 //
 
-import SwiftUI
 import AppSupport
+import SwiftUI
 
+/// A property backed by the shared app group defaults.
 @propertyWrapper
 public struct AppGroupStorage<Value>: DynamicProperty where Value: UserDefaultPersistable {
+  @AppStorage
+  var storedValue: Data?
 
-    @AppStorage var storedValue: Data?
+  /// User defaults key for this preference.
+  public let key: String
+  /// Value to use when no preference has been saved.
+  public let defaultValue: Value
 
-    public let key: String
-    public let defaultValue: Value
-
-    public var wrappedValue: Value {
-        get {
-            guard let data = storedValue else { return defaultValue }
-            do {
-                return try JSONDecoder().decode(Value.self, from: data)
-            } catch {
-                return defaultValue
-            }
-        }
-        nonmutating set {
-            let data = try? JSONEncoder().encode(newValue)
-            storedValue = data
-        }
+  /// Current preference in the shared defaults store.
+  public var wrappedValue: Value {
+    get {
+      guard let data = storedValue else { return defaultValue }
+      do { return try JSONDecoder().decode(Value.self, from: data) } catch { return defaultValue }
     }
-
-    /// Provides a two-way binding for main-actor SwiftUI views.
-    @MainActor
-    public var projectedValue: Binding<Value> {
-        return Binding {
-            wrappedValue
-        } set: { newValue in
-            wrappedValue = newValue
-        }
+    nonmutating set {
+      let data = try? JSONEncoder().encode(newValue)
+      storedValue = data
     }
+  }
 
-    public init(key: String, defaultValue: Value) {
-        self.key = key
-        self.defaultValue = defaultValue
-        self._storedValue = .init(key, store: .appGroup)
+  /// Provides a two-way binding for main-actor SwiftUI views.
+  @MainActor
+  public var projectedValue: Binding<Value> {
+    return Binding {
+      wrappedValue
+    } set: { newValue in
+      wrappedValue = newValue
     }
+  }
 
-    init(key: String, defaultValue: Value, store: UserDefaults) {
-        self.key = key
-        self.defaultValue = defaultValue
-        self._storedValue = .init(key, store: store)
-    }
+  /// Reads the shared preference with an explicit fallback.
+  public init(key: String, defaultValue: Value) {
+    self.key = key
+    self.defaultValue = defaultValue
+    self._storedValue = .init(key, store: .appGroup)
+  }
 
-    public init(wrappedValue: Value, key: String, defaultValue: Value) {
-        self.init(key: key, defaultValue: defaultValue)
-    }
+  init(key: String, defaultValue: Value, store: UserDefaults) {
+    self.key = key
+    self.defaultValue = defaultValue
+    self._storedValue = .init(key, store: store)
+  }
 
-    public init(key: String) where Value: DefaultValueProviding {
-        self.init(key: key, defaultValue: Value.defaultValue)
-    }
+  /// Uses the explicit fallback when initializing a wrapped property.
+  public init(wrappedValue: Value, key: String, defaultValue: Value) {
+    self.init(key: key, defaultValue: defaultValue)
+  }
 
-    public init(wrappedValue: Value, key: String) where Value: DefaultValueProviding {
-        self.init(wrappedValue: wrappedValue, key: key, defaultValue: Value.defaultValue)
-    }
+  /// Uses the value type's default for an unset key.
+  public init(key: String) where Value: DefaultValueProviding { self.init(key: key, defaultValue: Value.defaultValue) }
 
+  /// Uses the type's default when initializing a wrapped property.
+  public init(wrappedValue: Value, key: String) where Value: DefaultValueProviding {
+    self.init(wrappedValue: wrappedValue, key: key, defaultValue: Value.defaultValue)
+  }
 }
 
-public protocol DefaultValueProviding {
-
-    static var defaultValue: Self { get }
-
-}
+/// Supplies the fallback for an unset preference.
+public protocol DefaultValueProviding { static var defaultValue: Self { get } }
 
 extension Bool: DefaultValueProviding {
-
-    public static var defaultValue: Bool { false }
-
+  /// Value to use when no preference has been saved.
+  public static var defaultValue: Bool { false }
 }
 
 extension CGFloat: DefaultValueProviding {
-
-    public static var defaultValue: CGFloat { 0.0 }
-
+  /// Value to use when no preference has been saved.
+  public static var defaultValue: CGFloat { 0.0 }
 }
 
 extension Double: DefaultValueProviding {
-
-    public static var defaultValue: Double { 0.0 }
-
+  /// Value to use when no preference has been saved.
+  public static var defaultValue: Double { 0.0 }
 }
 
 extension Int: DefaultValueProviding {
-
-    public static var defaultValue: Int { 0 }
-
+  /// Value to use when no preference has been saved.
+  public static var defaultValue: Int { 0 }
 }
 
 extension Int8: DefaultValueProviding {
-
-    public static var defaultValue: Int8 { 0 }
-
+  /// Value to use when no preference has been saved.
+  public static var defaultValue: Int8 { 0 }
 }
 
 extension Int16: DefaultValueProviding {
-
-    public static var defaultValue: Int16 { 0 }
-
+  /// Value to use when no preference has been saved.
+  public static var defaultValue: Int16 { 0 }
 }
 
 extension Int32: DefaultValueProviding {
-
-    public static var defaultValue: Int32 { 0 }
-
+  /// Value to use when no preference has been saved.
+  public static var defaultValue: Int32 { 0 }
 }
 
 extension Int64: DefaultValueProviding {
-
-    public static var defaultValue: Int64 { 0 }
-
+  /// Value to use when no preference has been saved.
+  public static var defaultValue: Int64 { 0 }
 }
 
 extension Optional: DefaultValueProviding {
-
-    public static var defaultValue: Optional<Wrapped> { .none }
-
+  /// Value to use when no preference has been saved.
+  public static var defaultValue: Wrapped? { .none }
 }

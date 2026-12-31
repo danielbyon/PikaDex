@@ -6,13 +6,11 @@
 //  Copyright © 2020 Daniel Byon. All rights reserved.
 //
 
-import Foundation
 import CoreData
+import Foundation
 
 // MARK: - Fetch Requests
-public extension StoredBerryItemInfo {
-
-}
+extension StoredBerryItemInfo {}
 
 //// MARK: - Identifiable
 //extension StoredBerryItemInfo: Identifiable {
@@ -22,21 +20,25 @@ public extension StoredBerryItemInfo {
 //}
 
 // MARK: - Values
-public extension StoredBerryItemInfo {
+extension StoredBerryItemInfo {
+  /// Texture of the berry.
+  public var firmness: BerryFirmness? {
+    get { z_firmness.flatMap { BerryFirmness(rawValue: $0) } }
+    set { z_firmness = newValue?.rawValue }
+  }
 
-    var firmness: BerryFirmness? {
-        get { z_firmness != nil ? BerryFirmness(rawValue: z_firmness!) : nil }
-        set { z_firmness = newValue?.rawValue }
-    }
+  // These accessors expect populated records and trap on missing or invalid data.
+  // swift-format-ignore: NeverForceUnwrap
+  /// Text shown for the item in this dataset.
+  public var itemDescription: String {
+    get { z_itemDescription! }
+    set { z_itemDescription = newValue }
+  }
 
-    var itemDescription: String {
-        get { z_itemDescription! }
-        set { z_itemDescription = newValue }
-    }
-
-    var item: StoredItem {
-        get { z_item! }
-        set { z_item = newValue }
-    }
-
+  // swift-format-ignore: NeverForceUnwrap
+  /// Item associated with this record.
+  public var item: StoredItem {
+    get { z_item! }
+    set { z_item = newValue }
+  }
 }

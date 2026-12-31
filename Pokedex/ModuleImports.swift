@@ -7,7 +7,7 @@
 //
 
 @_exported import CombineExtensions
-@_exported import SwiftUIExtensions
+@_exported import DesignSystem
 @_exported import PokedexCore
 @_exported import PokedexUI
-@_exported import DesignSystem
+@_exported import SwiftUIExtensions

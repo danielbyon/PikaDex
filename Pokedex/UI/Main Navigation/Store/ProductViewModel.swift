@@ -10,56 +10,38 @@ import Foundation
 import StoreKit
 
 struct ProductViewModel {
+  let description: String?
+  let pokepediaProduct: PokepediaProduct
+  let price: String?
+  let product: SKProduct
+  let title: String
 
-    let description: String?
-    let pokepediaProduct: PokepediaProduct
-    let price: String?
-    let product: SKProduct
-    let title: String
+  init?(product: SKProduct, discountPercent: Int?, showDescription: Bool) {
+    guard let pokepediaProduct = PokepediaProduct(rawValue: product.productIdentifier) else { return nil }
+    self.init(
+      description: showDescription ? product.localizedDescription : nil,
+      pokepediaProduct: pokepediaProduct,
+      price: product.localizedPrice,
+      product: product,
+      title: product.localizedTitle,
+    )
+  }
 
-    init?(product: SKProduct, discountPercent: Int?, showDescription: Bool) {
-        guard let pokepediaProduct = PokepediaProduct(rawValue: product.productIdentifier) else { return nil }
-        self.init(
-            description: showDescription ? product.localizedDescription : nil,
-            pokepediaProduct: pokepediaProduct,
-            price: product.localizedPrice,
-            product: product,
-            title: product.localizedTitle)
-    }
-
-    init(
-        description: String?,
-        pokepediaProduct: PokepediaProduct,
-        price: String?,
-        product: SKProduct,
-        title: String) {
-        self.description = description
-        self.pokepediaProduct = pokepediaProduct
-        self.price = price
-        self.product = product
-        self.title = title
-    }
-
+  init(description: String?, pokepediaProduct: PokepediaProduct, price: String?, product: SKProduct, title: String) {
+    self.description = description
+    self.pokepediaProduct = pokepediaProduct
+    self.price = price
+    self.product = product
+    self.title = title
+  }
 }
 
 extension ProductViewModel: Equatable {
-
-    static func == (lhs: ProductViewModel, rhs: ProductViewModel) -> Bool {
-        lhs.product == rhs.product
-    }
-
+  static func == (lhs: ProductViewModel, rhs: ProductViewModel) -> Bool { lhs.product == rhs.product }
 }
 
-extension ProductViewModel: Hashable {
-
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(product)
-    }
-
-}
+extension ProductViewModel: Hashable { func hash(into hasher: inout Hasher) { hasher.combine(product) } }
 
 extension ProductViewModel: Identifiable {
-
-    var id: String { title + String(describing: description) + String(describing: price) }
-
+  var id: String { title + String(describing: description) + String(describing: price) }
 }

@@ -6,33 +6,31 @@
 //  Copyright © 2020 Daniel Byon. All rights reserved.
 //
 
+import AppSupport
 import Foundation
 import StoreKit
-import AppSupport
 
 /// Main-actor coordinator for UIKit review-prompt lifecycle state.
 @MainActor
 struct InAppReviewManager {
+  @AppGroupStorage(key: "appLaunchCount", defaultValue: 0)
+  private static var appLaunchCount: Int
 
-    @AppGroupStorage(key: "appLaunchCount", defaultValue: 0)
-    private static var appLaunchCount: Int
+  @AppGroupStorage(key: "lastDateRequested", defaultValue: .distantPast)
+  private static var lastDateRequested: Date
 
-    @AppGroupStorage(key: "lastDateRequested", defaultValue: .distantPast)
-    private static var lastDateRequested: Date
+  private init() {}
 
-    private init() { }
+  static func recordAppLaunch() {
+    appLaunchCount += 1
+    requestAppReviewIfNecessary()
+  }
 
-    static func recordAppLaunch() {
-        appLaunchCount += 1
-        requestAppReviewIfNecessary()
-    }
-
-    private static func requestAppReviewIfNecessary() {
-        guard appLaunchCount > 5,
-            Date().timeIntervalSince(lastDateRequested) >= (30 * 86_400),
-            let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
-        lastDateRequested = Date()
-        SKStoreReviewController.requestReview(in: windowScene)
-    }
-
+  private static func requestAppReviewIfNecessary() {
+    guard appLaunchCount > 5, Date().timeIntervalSince(lastDateRequested) >= (30 * 86_400),
+      let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+    else { return }
+    lastDateRequested = Date()
+    SKStoreReviewController.requestReview(in: windowScene)
+  }
 }

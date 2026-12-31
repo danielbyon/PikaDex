@@ -1,6 +1,6 @@
 //
 //  DesignSystem.swift
-//  
+//
 //
 //  Created by Daniel Byon on 9/19/22.
 //
@@ -10,6 +10,5 @@
 
 extension Bundle {
 
-//    static var designSystem: Bundle { module }
-
+  //    static var designSystem: Bundle { module }
 }

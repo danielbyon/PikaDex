@@ -9,43 +9,29 @@
 import PokedexResources
 import SwiftUI
 
+/// A small image loaded by asset name.
 public struct Sprite: View {
+  let spriteName: String
+  let bundle: Bundle?
+  let width: CGFloat
 
-    let spriteName: String
-    let bundle: Bundle?
-    let width: CGFloat
+  /// The original sprite colors with interpolation disabled to preserve pixel edges.
+  public var body: some View {
+    Image(spriteName, bundle: bundle).interpolation(.none).renderingMode(.original).sprite(width: width)
+  }
 
-    public var body: some View {
-        Image(spriteName, bundle: bundle)
-            .interpolation(.none)
-            .renderingMode(.original)
-            .sprite(width: width)
-    }
-
-    public init(
-        _ spriteName: String,
-        bundle: Bundle? = nil,
-        width: CGFloat = 40.0
-    ) {
-        self.spriteName = spriteName
-        self.bundle = bundle
-        self.width = width
-    }
-
+  /// Loads a sprite from the requested bundle at the given width.
+  public init(_ spriteName: String, bundle: Bundle? = nil, width: CGFloat = 40.0) {
+    self.spriteName = spriteName
+    self.bundle = bundle
+    self.width = width
+  }
 }
 
-struct Sprite_Previews: PreviewProvider {
-    static var previews: some View {
-        Sprite("rare-candy", bundle: .resources)
-    }
-}
+struct Sprite_Previews: PreviewProvider { static var previews: some View { Sprite("rare-candy", bundle: .resources) } }
 
-private extension Image {
-
-    func sprite(width: CGFloat?) -> some View {
-        resizable()
-            .scaledToFit()
-            .frame(width: width, height: width)
-    }
-
+extension Image {
+  fileprivate func sprite(width: CGFloat?) -> some View {
+    resizable().scaledToFit().frame(width: width, height: width)
+  }
 }

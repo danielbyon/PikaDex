@@ -9,31 +9,15 @@
 import SwiftUI
 
 struct GameDetail: View {
+  let game: Game
+  let selectAction: () -> Void
 
-    let game: Game
-    let selectAction: () -> Void
-
-    var body: some View {
-        List {
-            Text(game.title)
-
-
-        }
-        .listStyle(GroupedListStyle())
-        .navigationTitle(game.title)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Select", action: selectAction)
-            }
-        }
-    }
-
+  var body: some View {
+    List { Text(game.title) }.listStyle(GroupedListStyle()).navigationTitle(game.title)
+      .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Select", action: selectAction) } }
+  }
 }
 
 struct GameDetail_Previews: PreviewProvider {
-    static var previews: some View {
-        NavigationStack {
-            GameDetail(game: .sword, selectAction: {})
-        }
-    }
+  static var previews: some View { NavigationStack { GameDetail(game: .sword, selectAction: {}) } }
 }

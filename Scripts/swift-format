@@ -1,0 +1,64 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+# Git's default pathspecs and git-format-staged's fnmatch both let * span
+# directory separators. Keep root and nested dependency directories in sync.
+paths=('*.swift')
+patterns=('*.swift')
+exclude() {
+  paths+=(":(exclude)$1")
+  patterns+=("!$1")
+}
+exclude 'Pokedex/Generated/*'
+exclude 'PokedexUITests/*'
+# The move projection manifest authenticates the capture script byte for byte.
+exclude Scripts/DataPipeline/MoveReferenceBaseline/CaptureReads.swift
+for dir in .build .swiftpm build DerivedData Pods Carthage Vendor vendor ThirdParty .cache; do
+  exclude "$dir/*"
+  exclude "*/$dir/*"
+done
+
+case "$1" in
+  staged)
+    command -v git-format-staged >/dev/null || {
+      echo "git-format-staged missing. Run make bootstrap." >&2
+      exit 1
+    }
+    xcrun --find swift-format >/dev/null
+    if ! git show :.swift-format | cmp -s .swift-format -; then
+      echo "Reconcile .swift-format with the commit index before committing." >&2
+      exit 1
+    fi
+
+    # git-format-staged reads line-oriented Git output. A quoted filename
+    # would end in a quote and silently miss the *.swift pattern.
+    names=$(git -c core.quotePath=true diff --cached --no-renames --diff-filter=AM --name-only -- "${paths[@]}")
+    if [[ "$names" == *'"'* ]]; then
+      echo "Cannot format a Git-quoted Swift path. Rename or unstage it before committing." >&2
+      exit 1
+    fi
+    git-format-staged --formatter 'xcrun swift-format format --configuration .swift-format -' "${patterns[@]}"
+    git-format-staged --no-write --formatter 'xcrun swift-format lint --strict --configuration .swift-format - >&2' "${patterns[@]}"
+    # Use the same strict lint as make lint even if the Makefile has local edits.
+    exec bash Scripts/swift-format lint
+    ;;
+  format) options=(format --in-place) ;;
+  lint) options=(lint --strict) ;;
+  *) echo "Expected format, lint or staged." >&2; exit 1 ;;
+esac
+
+# Finish enumerating before writing anything. Pass the paths directly so
+# filenames with spaces stay intact and the formatter owns the exit status.
+list=$(mktemp)
+trap 'rm -f "$list"' EXIT
+git ls-files -z -- "${paths[@]}" > "$list"
+files=()
+while IFS= read -r -d '' path; do
+  files+=("./$path")
+done < "$list"
+if [[ ${#files[@]} == 0 ]]; then
+  echo "No tracked Swift sources found." >&2
+  exit 1
+fi
+xcrun swift-format "${options[@]}" --configuration .swift-format "${files[@]}"

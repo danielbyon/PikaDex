@@ -6,38 +6,39 @@
 //  Copyright © 2020 Daniel Byon. All rights reserved.
 //
 
-import SwiftUI
 import StoreKit
+import SwiftUI
 
 struct StoreCell: View {
+  let product: ProductViewModel
 
-    let product: ProductViewModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8.0) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(product.title)
-                    .monospacedHeadline()
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer()
-                if let price = product.price {
-                    Badge(title: price, fillColor: AppColor.red.uiColor)
-                }
-            }
-            if let description = product.description {
-                Text(description)
-                    .monospacedCaption()
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .contentShape(Rectangle())
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8.0) {
+      HStack(alignment: .firstTextBaseline) {
+        Text(product.title).monospacedHeadline().fixedSize(horizontal: false, vertical: true)
+        Spacer()
+        if let price = product.price { Badge(title: price, fillColor: AppColor.red.uiColor) }
+      }
+      if let description = product.description {
+        Text(description).monospacedCaption().multilineTextAlignment(.leading)
+          .fixedSize(horizontal: false, vertical: true)
+      }
     }
-
+    .contentShape(Rectangle())
+  }
 }
 
 struct StoreCell_Previews: PreviewProvider {
-    static var previews: some View {
-        StoreCell(product: ProductViewModel(description: "Test product Test product Test product Test product Test product Test product Test product Test product ", pokepediaProduct: .allGames, price: "$4.99", product: SKProduct(), title: "All Games"))
-    }
+  static var previews: some View {
+    StoreCell(
+      product: ProductViewModel(
+        description:
+          "Test product Test product Test product Test product Test product Test product Test product Test product ",
+        pokepediaProduct: .allGames,
+        price: "$4.99",
+        product: SKProduct(),
+        title: "All Games",
+      )
+    )
+  }
 }

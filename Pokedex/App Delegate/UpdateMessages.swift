@@ -9,9 +9,7 @@
 import Foundation
 
 struct UpdateMessages: Codable {
-
-    let bugFixes: [String]
-    let newFeatures: [String]
-    let upcoming: [String]
-
+  let bugFixes: [String]
+  let newFeatures: [String]
+  let upcoming: [String]
 }

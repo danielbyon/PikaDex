@@ -9,7 +9,6 @@
 import Foundation
 
 extension PokemonType {
-
-    public var abbreviation: String { String(rawValue.prefix(3)) }
-
+  /// Short label for an elemental type.
+  public var abbreviation: String { String(rawValue.prefix(3)) }
 }

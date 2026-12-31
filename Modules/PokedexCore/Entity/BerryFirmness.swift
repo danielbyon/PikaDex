@@ -8,16 +8,15 @@
 
 import Foundation
 
+/// Texture categories used in berry descriptions.
 public enum BerryFirmness: String {
-
-    case verySoft
-    case soft
-    case hard
-    case veryHard
-    case superHard
-
+  case verySoft
+  case soft
+  case hard
+  case veryHard
+  case superHard
 }
 
-extension BerryFirmness: Codable { }
+extension BerryFirmness: Codable {}
 
-extension BerryFirmness: Hashable { }
+extension BerryFirmness: Hashable {}

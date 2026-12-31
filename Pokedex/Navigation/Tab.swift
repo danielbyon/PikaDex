@@ -8,24 +8,22 @@
 
 import Foundation
 
+/// Top-level destination in the app.
 public enum Tab: String, Codable, Hashable {
-
-    case abilities
-    case battleAssistant
-    case dualType
-    case moves
-    case items
-    case locations
-    case machines
-    case natures
-    case pokemon
-    case teams
-    case types
-
+  case abilities
+  case battleAssistant
+  case dualType
+  case moves
+  case items
+  case locations
+  case machines
+  case natures
+  case pokemon
+  case teams
+  case types
 }
 
 extension Tab: Identifiable {
-
-    public var id: String { rawValue }
-
+  /// Uses `rawValue` to identify this value.
+  public var id: String { rawValue }
 }

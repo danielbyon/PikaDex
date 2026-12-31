@@ -9,39 +9,28 @@
 import PokedexUI
 import SwiftUI
 
+/// A browsable list of nature entries.
 public struct NatureList: View {
+  @Environment(\.dynamicTypeSize)
+  private var dynamicTypeSize
 
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  private var natures: [NatureCellViewModel] { Nature.all.map { .init(nature: $0) } }
+  private var minimumColumnWidth: CGFloat { dynamicTypeSize.isAccessibilitySize ? 220 : 160 }
 
-    private var natures: [NatureCellViewModel] { Nature.all.map { .init(nature: $0) } }
-    private var minimumColumnWidth: CGFloat { dynamicTypeSize.isAccessibilitySize ? 220 : 160 }
-
-    public var body: some View {
-        ScrollView {
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: minimumColumnWidth, maximum: 240), spacing: 16.0)],
-                spacing: 16.0
-            ) {
-                ForEach(natures) { nature in
-                    NatureCell(viewModel: nature)
-                }
-            }
-            .padding()
-        }
-        .navigationTitle("Natures")
-        .toolbar {
-            ToolbarItemGroup(placement: .navigationBarLeading) {
-                HomeButton()
-            }
-        }
+  /// An adaptive grid of nature cards.
+  public var body: some View {
+    ScrollView {
+      LazyVGrid(
+        columns: [GridItem(.adaptive(minimum: minimumColumnWidth, maximum: 240), spacing: 16.0)],
+        spacing: 16.0,
+      ) { ForEach(natures) { nature in NatureCell(viewModel: nature) } }
+      .padding()
     }
+    .navigationTitle("Natures").toolbar { ToolbarItemGroup(placement: .navigationBarLeading) { HomeButton() } }
+  }
 
-    public init() { }
-
+  /// Lists the available natures.
+  public init() {}
 }
 
-struct NatureList_Previews: PreviewProvider {
-    static var previews: some View {
-        NatureList()
-    }
-}
+struct NatureList_Previews: PreviewProvider { static var previews: some View { NatureList() } }

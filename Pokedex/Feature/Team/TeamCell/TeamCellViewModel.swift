@@ -1,6 +1,6 @@
 ////
 ////  TeamCellViewModel.swift
-////  
+////
 ////
 ////  Created by Daniel Byon on 10/28/22.
 ////

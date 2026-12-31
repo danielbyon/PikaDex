@@ -8,26 +8,17 @@
 
 import SwiftUI
 
+/// A button that runs the supplied completion action.
 public struct DoneButton: View {
+  let action: () -> Void
 
-    let action: () -> Void
+  /// A Done button wired to the completion action.
+  public var body: some View { Button(action: action) { Text("Done") } }
 
-    public var body: some View {
-        Button(action: action) {
-            Text("Done")
-        }
-    }
-
-    public init(action: @escaping () -> Void) {
-        self.action = action
-    }
-
+  /// Runs the action when the user taps Done.
+  public init(action: @escaping () -> Void) { self.action = action }
 }
 
 struct DoneButton_Previews: PreviewProvider {
-    static var previews: some View {
-        DoneButton {
-            print("Button tapped!")
-        }
-    }
+  static var previews: some View { DoneButton { print("Button tapped!") } }
 }

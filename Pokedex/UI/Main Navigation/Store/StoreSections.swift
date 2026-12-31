@@ -6,48 +6,64 @@
 //  Copyright © 2020 Daniel Byon. All rights reserved.
 //
 
-import SwiftUI
 import StoreKit
+import SwiftUI
 
 struct StoreSections: View {
+  let consoleProducts: [ProductViewModel]
+  let tipProducts: [ProductViewModel]
+  let isPurchasing: Bool
+  let onTap: (ProductViewModel) -> Void
 
-    let consoleProducts: [ProductViewModel]
-    let tipProducts: [ProductViewModel]
-    let isPurchasing: Bool
-    let onTap: (ProductViewModel) -> Void
+  private var tipFooter: String {
+    """
+    Tips are greatly appreciated!
 
-    private var tipFooter: String {
-        """
-        Tips are greatly appreciated!
+    All proceeds go to supporting updates and new features!
+    """
+  }
 
-        All proceeds go to supporting updates and new features!
-        """
+  var body: some View {
+    VStack(alignment: .leading, spacing: 44.0) {
+      StoreSection(header: nil, footer: nil, products: consoleProducts, isPurchasing: isPurchasing) { self.onTap($0) }
+      StoreSection(header: "Tips", footer: tipFooter, products: tipProducts, isPurchasing: isPurchasing) {
+        self.onTap($0)
+      }
     }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 44.0) {
-            StoreSection(header: nil, footer: nil, products: consoleProducts, isPurchasing: isPurchasing) {
-                self.onTap($0)
-            }
-            StoreSection(header: "Tips", footer: tipFooter, products: tipProducts, isPurchasing: isPurchasing) {
-                self.onTap($0)
-            }
-        }
-    }
-
+  }
 }
 
 struct StoreSections_Previews: PreviewProvider {
-    static var previews: some View {
-        StoreSections(
-            consoleProducts: [
-                ProductViewModel(description: "Test product Test product Test product Test product Test product Test product Test product Test product ", pokepediaProduct: .allGames, price: "$4.99", product: SKProduct(), title: "All Games"),
-                ProductViewModel(description: "Test product", pokepediaProduct: .all3DSGames, price: "$1.99", product: SKProduct(), title: "All 3DS Games")
-            ],
-            tipProducts: [
-                ProductViewModel(description: nil, pokepediaProduct: .smallTip, price: "$0.99", product: SKProduct(), title: "Small Tip")
-            ],
-            isPurchasing: false,
-            onTap: { _ in })
-    }
+  static var previews: some View {
+    StoreSections(
+      consoleProducts: [
+        ProductViewModel(
+          description:
+            "Test product Test product Test product Test product Test product Test product Test product Test product ",
+          pokepediaProduct: .allGames,
+          price: "$4.99",
+          product: SKProduct(),
+          title: "All Games",
+        ),
+        ProductViewModel(
+          description: "Test product",
+          pokepediaProduct: .all3DSGames,
+          price: "$1.99",
+          product: SKProduct(),
+          title: "All 3DS Games",
+        ),
+      ],
+      tipProducts: [
+        ProductViewModel(
+          description: nil,
+          pokepediaProduct: .smallTip,
+          price: "$0.99",
+          product: SKProduct(),
+          title: "Small Tip",
+        )
+      ],
+      isPurchasing: false,
+      onTap: { _ in },
+    )
+  }
 }

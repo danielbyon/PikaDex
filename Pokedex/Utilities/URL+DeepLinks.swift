@@ -10,60 +10,48 @@ import Foundation
 import PokedexCore
 
 extension URL {
+  // MARK: General
 
-    // MARK: General
+  var isDeepLink: Bool { scheme == "pikadex" }
 
-    var isDeepLink: Bool {
-        scheme == "pikadex"
+  var game: Game? {
+    let components = URLComponents(url: self, resolvingAgainstBaseURL: false)
+    guard let rawValue = components?.queryItems?.first(where: { $0.name == "game" })?.value,
+      let game = Game(rawValue: rawValue)
+    else { return nil }
+    return game
+  }
+
+  // MARK: App Sections
+
+  var supportedHost: SupportedHost? {
+    switch host {
+    case "pokemon": return .pokemon
+    case "teams": return .teams
+    default: return nil
     }
+  }
 
-    var game: Game? {
-        let components = URLComponents(url: self, resolvingAgainstBaseURL: false)
-        guard let rawValue = components?.queryItems?.first(where: { $0.name == "game" })?.value,
-           let game = Game(rawValue: rawValue) else {
-            return nil
-        }
-        return game
-    }
+  enum SupportedHost: String {
+    case pokemon
+    case teams
+  }
 
-    // MARK: App Sections
+  // MARK: Pokemon
 
-    var supportedHost: SupportedHost? {
-        switch host {
-        case "pokemon":
-            return .pokemon
-        case "teams":
-            return .teams
-        default:
-            return nil
-        }
-    }
+  init?(pokemon: String) { self.init(string: "pikadex://pokemon/\(pokemon)") }
 
-    enum SupportedHost: String {
-        case pokemon
-        case teams
-    }
+  var pokemon: String? {
+    guard case .pokemon = supportedHost else { return nil }
+    return lastPathComponent
+  }
 
-    // MARK: Pokemon
+  // MARK: Teams
 
-    init?(pokemon: String) {
-        self.init(string: "pikadex://pokemon/\(pokemon)")
-    }
+  init?(teamID: String, game: String?) { self.init(string: "pikadex://teams/\(teamID)?game=\(game ?? "")") }
 
-    var pokemon: String? {
-        guard case .pokemon = supportedHost else { return nil }
-        return lastPathComponent
-    }
-
-    // MARK: Teams
-
-    init?(teamID: String, game: String?) {
-        self.init(string: "pikadex://teams/\(teamID)?game=\(game ?? "")")
-    }
-
-    var teamID: String? {
-        guard case .teams = supportedHost else { return nil }
-        return lastPathComponent
-    }
-
+  var teamID: String? {
+    guard case .teams = supportedHost else { return nil }
+    return lastPathComponent
+  }
 }

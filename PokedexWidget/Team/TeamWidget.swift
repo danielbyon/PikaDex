@@ -6,18 +6,16 @@
 //  Copyright © 2020 Daniel Byon. All rights reserved.
 //
 
-import WidgetKit
 import SwiftUI
+import WidgetKit
 
 struct TeamWidget: Widget {
-    let kind: String = "TeamWidget"
+  let kind: String = "TeamWidget"
 
-    var body: some WidgetConfiguration {
-        IntentConfiguration(kind: kind, intent: TeamConfigurationIntent.self, provider: TeamProvider()) { entry in
-            TeamWidgetEntryView(entry: entry)
-        }
-        .configurationDisplayName("My Teams")
-        .description("Shows one of your teams.")
-        .supportedFamilies([.systemMedium])
+  var body: some WidgetConfiguration {
+    IntentConfiguration(kind: kind, intent: TeamConfigurationIntent.self, provider: TeamProvider()) { entry in
+      TeamWidgetEntryView(entry: entry)
     }
+    .configurationDisplayName("My Teams").description("Shows one of your teams.").supportedFamilies([.systemMedium])
+  }
 }

@@ -9,17 +9,16 @@
 import Foundation
 
 extension LevelingRate {
-
-    public var title: String {
-        switch self {
-        case .erratic: return "Erratic"
-        case .fast: return "Fast"
-        case .fluctuating: return "Fluctuating"
-        case .mediumFast: return "Medium Fast"
-        case .mediumSlow: return "Medium Slow"
-        case .slow: return "Slow"
-        case .unknown: return "Unknown"
-        }
+  /// Display title for this leveling rate.
+  public var title: String {
+    switch self {
+    case .erratic: return "Erratic"
+    case .fast: return "Fast"
+    case .fluctuating: return "Fluctuating"
+    case .mediumFast: return "Medium Fast"
+    case .mediumSlow: return "Medium Slow"
+    case .slow: return "Slow"
+    case .unknown: return "Unknown"
     }
-
+  }
 }

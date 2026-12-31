@@ -11,13 +11,13 @@ import SwiftUI
 /// Main-actor owner of the mutable navigation path consumed by SwiftUI.
 @MainActor
 public final class NavigationStore: ObservableObject {
+  /// Destinations currently on the navigation stack.
+  @Published
+  public var path = NavigationPath()
 
-    @Published public var path = NavigationPath()
+  /// Starts with an empty navigation path.
+  public init() {}
 
-    public init() { }
-
-    public func clear() {
-        path = .init()
-    }
-
+  /// Removes all destinations from the navigation stack.
+  public func clear() { path = .init() }
 }

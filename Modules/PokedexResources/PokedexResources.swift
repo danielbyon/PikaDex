@@ -9,9 +9,8 @@
 import Foundation
 
 extension Bundle {
-
-    public static var resources: Bundle { Bundle(for: BundleMarker.self) }
-
+  /// Bundle containing the shared PikaDex assets.
+  public static var resources: Bundle { Bundle(for: BundleMarker.self) }
 }
 
-private final class BundleMarker { }
+private final class BundleMarker {}

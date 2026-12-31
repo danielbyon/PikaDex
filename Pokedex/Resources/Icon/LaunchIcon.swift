@@ -8,20 +8,13 @@
 
 import SwiftUI
 
-struct LaunchIcon: View {
-    var body: some View {
-        IconStack { canvas in
-            Icon(canvas: canvas)
-        }
-    }
-}
+struct LaunchIcon: View { var body: some View { IconStack { canvas in Icon(canvas: canvas) } } }
 
 struct LaunchIcon_Previews: PreviewProvider {
-    static var previews: some View {
-        Group {
-            LaunchIcon()
-            LaunchIcon()
-                .environment(\.colorScheme, .dark)
-        }
+  static var previews: some View {
+    Group {
+      LaunchIcon()
+      LaunchIcon().environment(\.colorScheme, .dark)
     }
+  }
 }

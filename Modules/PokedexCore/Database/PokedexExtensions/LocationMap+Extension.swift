@@ -6,27 +6,32 @@
 //  Copyright © 2020 Daniel Byon. All rights reserved.
 //
 
-import Foundation
 import CoreData
+import Foundation
 
 // MARK: - Values
-public extension StoredLocationMap {
+extension StoredLocationMap {
+  // These accessors expect populated records and trap on missing or invalid data.
+  // swift-format-ignore: NeverForceUnwrap
+  /// Name of the area shown on the map.
+  public var areaName: String {
+    get { z_areaName! }
+    set { z_areaName = newValue }
+  }
 
-    var areaName: String {
-        get { z_areaName! }
-        set { z_areaName = newValue }
-    }
+  // swift-format-ignore: NeverForceUnwrap
+  /// Filename of the map image.
+  public var filename: String {
+    get { z_filename! }
+    set { z_filename = newValue }
+  }
 
-    var filename: String {
-        get { z_filename! }
-        set { z_filename = newValue }
-    }
-
-    var location: StoredLocation {
-        get { z_location! }
-        set { z_location = newValue }
-    }
-
+  // swift-format-ignore: NeverForceUnwrap
+  /// Location associated with this record.
+  public var location: StoredLocation {
+    get { z_location! }
+    set { z_location = newValue }
+  }
 }
 
 //// MARK: Identifiable

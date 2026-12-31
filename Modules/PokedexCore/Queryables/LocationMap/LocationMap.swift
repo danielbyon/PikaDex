@@ -1,40 +1,39 @@
 //
 //  LocationMap.swift
-//  
+//
 //
 //  Created by Daniel Byon on 10/19/22.
 //
 
 import Foundation
 
+/// Map image for an area within a location.
 public struct LocationMap {
+  /// Name of the area shown on the map.
+  public let areaName: String
+  /// Filename of the map image.
+  public let filename: String
+  /// Game or aggregate dataset this entry belongs to.
+  public let game: Game
 
-    public let areaName: String
-    public let filename: String
-    public let game: Game
-
-    public init(result: StoredLocationMap) {
-        areaName = result.areaName
-        filename = result.filename
-        game = result.location.game
-    }
-
+  /// Copies the stored record into a location map value.
+  public init(result: StoredLocationMap) {
+    areaName = result.areaName
+    filename = result.filename
+    game = result.location.game
+  }
 }
 
-extension LocationMap: Codable { }
+extension LocationMap: Codable {}
 
 extension LocationMap: Comparable {
-
-    public static func < (lhs: LocationMap, rhs: LocationMap) -> Bool {
-        return lhs.areaName < rhs.areaName
-    }
-
+  /// Orders maps by area name.
+  public static func < (lhs: LocationMap, rhs: LocationMap) -> Bool { return lhs.areaName < rhs.areaName }
 }
 
-extension LocationMap: Hashable { }
+extension LocationMap: Hashable {}
 
 extension LocationMap: Identifiable {
-
-    public var id: String { areaName }
-
+  /// Uses `areaName` to identify this value.
+  public var id: String { areaName }
 }

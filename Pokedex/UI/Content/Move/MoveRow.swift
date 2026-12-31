@@ -9,27 +9,25 @@
 import SwiftUI
 
 struct MoveCell: View {
+  let move: Move
+  let game: Game
 
-    let move: Move
-    let game: Game
-
-    var body: some View {
-        HStack {
-            Text(move.name)
-                .font(.body)
-            Spacer()
-            VStack(spacing: 2.0) {
-                Badge(pokemonType: move.type, equalWidths: true)
-                if move.info(forGame: game) != nil {
-                    Badge(moveCategory: move.info(forGame: game)!.category, equalWidths: true)
-                }
-            }
+  var body: some View {
+    HStack {
+      Text(move.name).font(.body)
+      Spacer()
+      VStack(spacing: 2.0) {
+        Badge(pokemonType: move.type, equalWidths: true)
+        if move.info(forGame: game) != nil {
+          // The row requires move data for this game.
+          // swift-format-ignore: NeverForceUnwrap
+          Badge(moveCategory: move.info(forGame: game)!.category, equalWidths: true)
         }
+      }
     }
+  }
 }
 
 struct MoveRow_Previews: PreviewProvider {
-    static var previews: some View {
-        MoveCell(move: Move.generateThunderShock(), game: .sword)
-    }
+  static var previews: some View { MoveCell(move: Move.generateThunderShock(), game: .sword) }
 }

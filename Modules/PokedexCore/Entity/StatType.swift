@@ -8,13 +8,12 @@
 
 import Foundation
 
+/// A stat affected by training, genetics or nature.
 public enum StatType: String, Codable, Equatable, Hashable, Sendable {
-
-    case hp
-    case attack
-    case defense
-    case specialAttack
-    case specialDefense
-    case speed
-
+  case hp
+  case attack
+  case defense
+  case specialAttack
+  case specialDefense
+  case speed
 }

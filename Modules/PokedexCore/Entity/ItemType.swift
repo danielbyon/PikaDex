@@ -8,11 +8,12 @@
 
 import Foundation
 
+/// Distinguishes ordinary bag items from berries.
 public enum ItemType: Int {
-    case item
-    case berry
+  case item
+  case berry
 }
 
-extension ItemType: Codable { }
+extension ItemType: Codable {}
 
-extension ItemType: Hashable { }
+extension ItemType: Hashable {}

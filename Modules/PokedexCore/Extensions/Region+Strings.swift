@@ -9,23 +9,11 @@
 import Foundation
 
 extension Region {
-
-    public var name: String {
-        switch self {
-        case .kanto,
-             .johto,
-             .hoenn,
-             .sinnoh,
-             .unova,
-             .kalos,
-             .alola,
-             .galar,
-             .hisui,
-             .paldea:
-            return rawValue.capitalized
-        case .seviiIslands:
-            return "Sevii Islands"
-        }
+  /// Name used to identify this region.
+  public var name: String {
+    switch self {
+    case .kanto, .johto, .hoenn, .sinnoh, .unova, .kalos, .alola, .galar, .hisui, .paldea: return rawValue.capitalized
+    case .seviiIslands: return "Sevii Islands"
     }
-
+  }
 }

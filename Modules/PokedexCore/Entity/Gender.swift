@@ -8,12 +8,12 @@
 
 import Foundation
 
+/// Gender options for a Pokémon.
 public enum Gender: String, CaseIterable, Codable, Hashable, Identifiable, Equatable {
+  case male
+  case female
+  case unspecified
 
-    case male
-    case female
-    case unspecified
-
-    public var id: String { rawValue }
-
+  /// Uses `rawValue` to identify this value.
+  public var id: String { rawValue }
 }

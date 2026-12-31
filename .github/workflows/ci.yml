@@ -205,3 +205,19 @@ jobs:
           path: ${{ runner.temp }}/PikaDex-A2/evidence/
           if-no-files-found: error
           retention-days: 14
+
+  swift-format-lint:
+    runs-on: xcode-27
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check the bundled formatter
+        run: |
+          test "$(xcodebuild -version)" = $'Xcode 27.2\nBuild version 27B52'
+          xcrun swift-format --version
+      - run: make lint

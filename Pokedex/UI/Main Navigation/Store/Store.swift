@@ -6,99 +6,81 @@
 //  Copyright © 2020 Daniel Byon. All rights reserved.
 //
 
-import SwiftUI
 import StoreKit
+import SwiftUI
 
 struct Store: View {
+  @Environment(\.presentationMode)
+  var presentation
+  @StateObject
+  private var storeViewModel: StoreViewModel
+  @State
+  private var thanksMessage: String?
 
-    @Environment(\.presentationMode) var presentation
-    @StateObject private var storeViewModel: StoreViewModel
-    @State private var thanksMessage: String?
+  init(dependencyContext: AppDependencyContext) {
+    _storeViewModel = StateObject(wrappedValue: dependencyContext.withValues { StoreViewModel() })
+  }
 
-    init(dependencyContext: AppDependencyContext) {
-        _storeViewModel = StateObject(
-            wrappedValue: dependencyContext.withValues { StoreViewModel() }
-        )
-    }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 44.0) {
-                if storeViewModel.hasProducts {
-                    StoreSections(
-                        consoleProducts: storeViewModel.allConsoleProducts,
-                        tipProducts: storeViewModel.allTipProducts,
-                        isPurchasing: storeViewModel.isPurchasing) { product in
-                            self.storeViewModel.purchaseProduct(product)
-                        }
-                        .foregroundColor(.primary)
-                    RestorePurchases(onRestoreTriggered: self.storeViewModel.restorePurchases)
-                } else if storeViewModel.error != nil {
-                    VStack {
-                        Text("Unable to load store")
-                        Button(action: self.refreshProducts) {
-                            Text("Refresh")
-                                .padding()
-                        }
-                        .buttonStyle(DefaultButtonStyle())
-                    }
-                    .centered()
-                } else {
-                    Text("Loading store...")
-                        .centered()
-                }
-            }
-            .padding()
-        }
-        .navigationTitle("Store")
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                DoneButton(action: dismiss)
-            }
-        }
-        .onAppear {
-            self.refreshProducts()
-        }
-        .alert(item: $storeViewModel.alertInfo) { alertInfo in
-            Alert(
-                title: Text(alertInfo.title),
-                message: alertInfo.message != nil ? Text(alertInfo.message!) : nil,
-                dismissButton: .default(Text(alertInfo.dismissTitle)))
-        }
-        .onReceive(NotificationCenter.default.publisher(for: StoreClient.purchasedNotification).receive(on: DispatchQueue.main)) { notification in
-            self.handlePurchasedNotification(notification)
-        }
-    }
-
-    private func refreshProducts() {
-        storeViewModel.requestProducts()
-    }
-
-    private func dismiss() {
-        presentation.wrappedValue.dismiss()
-    }
-
-    private func handlePurchasedNotification(_ notification: Notification) {
-        debugPrint("Purchase notification received")
-        if StoreClient.isTipPurchaseNotification(notification) {
-            thanksMessage = "Thanks for the tip! ♥️"
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 44.0) {
+        if storeViewModel.hasProducts {
+          StoreSections(
+            consoleProducts: storeViewModel.allConsoleProducts,
+            tipProducts: storeViewModel.allTipProducts,
+            isPurchasing: storeViewModel.isPurchasing,
+          ) { product in self.storeViewModel.purchaseProduct(product) }
+          .foregroundColor(.primary)
+          RestorePurchases(onRestoreTriggered: self.storeViewModel.restorePurchases)
+        } else if storeViewModel.error != nil {
+          VStack {
+            Text("Unable to load store")
+            Button(action: self.refreshProducts) { Text("Refresh").padding() }.buttonStyle(DefaultButtonStyle())
+          }
+          .centered()
         } else {
-            thanksMessage = "Use \"Choose Game\" on the main screen to select the purchased game(s)."
+          Text("Loading store...").centered()
         }
+      }
+      .padding()
     }
+    .navigationTitle("Store").toolbar { ToolbarItem(placement: .confirmationAction) { DoneButton(action: dismiss) } }
+    .onAppear { self.refreshProducts() }
+    .alert(item: $storeViewModel.alertInfo) { alertInfo in
+      Alert(
+        title: Text(alertInfo.title),
+        message: alertInfo.message.map { Text($0) },
+        dismissButton: .default(Text(alertInfo.dismissTitle)),
+      )
+    }
+    .onReceive(
+      NotificationCenter.default.publisher(for: StoreClient.purchasedNotification).receive(on: DispatchQueue.main)
+    ) { notification in self.handlePurchasedNotification(notification) }
+  }
 
+  private func refreshProducts() { storeViewModel.requestProducts() }
+
+  private func dismiss() { presentation.wrappedValue.dismiss() }
+
+  private func handlePurchasedNotification(_ notification: Notification) {
+    debugPrint("Purchase notification received")
+    if StoreClient.isTipPurchaseNotification(notification) {
+      thanksMessage = "Thanks for the tip! ♥️"
+    } else {
+      thanksMessage = "Use \"Choose Game\" on the main screen to select the purchased game(s)."
+    }
+  }
 }
 
 #if DEBUG
-struct Store_Previews: PreviewProvider {
+  struct Store_Previews: PreviewProvider {
     static var previews: some View {
-        PreviewDependencyRoot { dependencies in
-            Group {
-                Store(dependencyContext: dependencies)
-                Store(dependencyContext: dependencies)
-                    .colorScheme(.dark)
-            }
+      PreviewDependencyRoot { dependencies in
+        Group {
+          Store(dependencyContext: dependencies)
+          Store(dependencyContext: dependencies).colorScheme(.dark)
         }
+      }
     }
-}
+  }
 #endif

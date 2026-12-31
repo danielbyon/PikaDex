@@ -1,6 +1,6 @@
 //
 //  TypeList.swift
-//  
+//
 //
 //  Created by Daniel Byon on 10/21/22.
 //
@@ -8,37 +8,27 @@
 import PokedexUI
 import SwiftUI
 
+/// A browsable list of type entries.
 public struct TypeList: View {
+  let game: Game
 
-    let game: Game
-
-    public var body: some View {
-        ScrollView {
-            LazyVGrid(columns: Array(repeating: .init(spacing: 16.0), count: 2), spacing: 16.0) {
-                ForEach(PokemonType.allTypes(for: game).sorted()) { type in
-                    NavigationLink(value: Route.content(.type(type, game: game))) {
-                        BigColoredButton(title: type.rawValue, fillColor: Color(type.color))
-                    }
-                }
-            }
-            .padding()
+  /// A two-column grid of Pokémon types.
+  public var body: some View {
+    ScrollView {
+      LazyVGrid(columns: Array(repeating: .init(spacing: 16.0), count: 2), spacing: 16.0) {
+        ForEach(PokemonType.allTypes(for: game).sorted()) { type in
+          NavigationLink(value: Route.content(.type(type, game: game))) {
+            BigColoredButton(title: type.rawValue, fillColor: Color(type.color))
+          }
         }
-        .navigationTitle("Types")
-        .toolbar {
-            ToolbarItemGroup(placement: .navigationBarLeading) {
-                HomeButton()
-            }
-        }
+      }
+      .padding()
     }
+    .navigationTitle("Types").toolbar { ToolbarItemGroup(placement: .navigationBarLeading) { HomeButton() } }
+  }
 
-    public init(game: Game) {
-        self.game = game
-    }
-
+  /// Lists types available in the selected game.
+  public init(game: Game) { self.game = game }
 }
 
-struct TypeList_Previews: PreviewProvider {
-    static var previews: some View {
-        TypeList(game: .sword)
-    }
-}
+struct TypeList_Previews: PreviewProvider { static var previews: some View { TypeList(game: .sword) } }
