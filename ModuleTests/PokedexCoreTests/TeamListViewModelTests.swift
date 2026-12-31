@@ -1,6 +1,6 @@
 ////
 ////  TeamListViewModelTests.swift
-////  
+////
 ////
 ////  Created by Daniel Byon on 10/26/22.
 ////

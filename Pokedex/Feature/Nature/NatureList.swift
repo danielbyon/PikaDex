@@ -10,38 +10,24 @@ import PokedexUI
 import SwiftUI
 
 public struct NatureList: View {
+  @Environment(\.dynamicTypeSize)
+  private var dynamicTypeSize
 
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  private var natures: [NatureCellViewModel] { Nature.all.map { .init(nature: $0) } }
+  private var minimumColumnWidth: CGFloat { dynamicTypeSize.isAccessibilitySize ? 220 : 160 }
 
-    private var natures: [NatureCellViewModel] { Nature.all.map { .init(nature: $0) } }
-    private var minimumColumnWidth: CGFloat { dynamicTypeSize.isAccessibilitySize ? 220 : 160 }
-
-    public var body: some View {
-        ScrollView {
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: minimumColumnWidth, maximum: 240), spacing: 16.0)],
-                spacing: 16.0
-            ) {
-                ForEach(natures) { nature in
-                    NatureCell(viewModel: nature)
-                }
-            }
-            .padding()
-        }
-        .navigationTitle("Natures")
-        .toolbar {
-            ToolbarItemGroup(placement: .navigationBarLeading) {
-                HomeButton()
-            }
-        }
+  public var body: some View {
+    ScrollView {
+      LazyVGrid(
+        columns: [GridItem(.adaptive(minimum: minimumColumnWidth, maximum: 240), spacing: 16.0)],
+        spacing: 16.0,
+      ) { ForEach(natures) { nature in NatureCell(viewModel: nature) } }
+      .padding()
     }
+    .navigationTitle("Natures").toolbar { ToolbarItemGroup(placement: .navigationBarLeading) { HomeButton() } }
+  }
 
-    public init() { }
-
+  public init() {}
 }
 
-struct NatureList_Previews: PreviewProvider {
-    static var previews: some View {
-        NatureList()
-    }
-}
+struct NatureList_Previews: PreviewProvider { static var previews: some View { NatureList() } }

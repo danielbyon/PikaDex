@@ -9,19 +9,17 @@
 import Foundation
 
 public enum TimeOfDay: String, CaseIterable {
-    case morning = "Morning"
-    case day = "Day"
-    case night = "Night"
+  case morning = "Morning"
+  case day = "Day"
+  case night = "Night"
 }
 
-extension TimeOfDay: Codable { }
+extension TimeOfDay: Codable {}
 
 extension TimeOfDay: Comparable {
-
-    public static func < (lhs: TimeOfDay, rhs: TimeOfDay) -> Bool {
-        TimeOfDay.allCases.firstIndex(of: lhs) ?? 0 < TimeOfDay.allCases.firstIndex(of: rhs) ?? 0
-    }
-
+  public static func < (lhs: TimeOfDay, rhs: TimeOfDay) -> Bool {
+    TimeOfDay.allCases.firstIndex(of: lhs) ?? 0 < TimeOfDay.allCases.firstIndex(of: rhs) ?? 0
+  }
 }
 
-extension TimeOfDay: Hashable { }
+extension TimeOfDay: Hashable {}

@@ -9,27 +9,18 @@
 import SwiftUI
 
 struct ColorSchemeModifier: ViewModifier {
-    @AppStorage("preferredColorScheme") public var storedPreferredColorScheme = 0
+  @AppStorage("preferredColorScheme")
+  public var storedPreferredColorScheme = 0
 
-    private var preferredColorScheme: ColorScheme? {
-        switch storedPreferredColorScheme {
-        case 1:
-            return .light
-        case 2:
-            return .dark
-        default:
-            return nil
-        }
+  private var preferredColorScheme: ColorScheme? {
+    switch storedPreferredColorScheme {
+    case 1: return .light
+    case 2: return .dark
+    default: return nil
     }
+  }
 
-    func body(content: Content) -> some View {
-        content
-            .preferredColorScheme(preferredColorScheme)
-    }
+  func body(content: Content) -> some View { content.preferredColorScheme(preferredColorScheme) }
 }
 
-extension View {
-    func colorSchemeModifier() -> some View {
-        modifier(ColorSchemeModifier())
-    }
-}
+extension View { func colorSchemeModifier() -> some View { modifier(ColorSchemeModifier()) } }

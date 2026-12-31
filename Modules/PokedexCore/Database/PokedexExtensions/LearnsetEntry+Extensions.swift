@@ -9,41 +9,39 @@
 import Foundation
 
 // MARK: - Values
-public extension StoredLearnsetEntry {
+extension StoredLearnsetEntry {
+  public var game: Game {
+    get { Game(rawValue: z_game!)! }
+    set { z_game = newValue.rawValue }
+  }
 
-    var game: Game {
-        get { Game(rawValue: z_game!)! }
-        set { z_game = newValue.rawValue }
-    }
+  public var form: StoredPokemonForm {
+    get { z_form! }
+    set { z_form = newValue }
+  }
 
-    var form: StoredPokemonForm {
-        get { z_form! }
-        set { z_form = newValue }
-    }
+  public var level: Int {
+    get { Int(z_level) }
+    set { z_level = Int16(newValue) }
+  }
 
-    var level: Int {
-        get { Int(z_level) }
-        set { z_level = Int16(newValue) }
-    }
+  public var move: StoredMove {
+    get { z_move! }
+    set { z_move = newValue }
+  }
 
-    var move: StoredMove {
-        get { z_move! }
-        set { z_move = newValue }
-    }
+  public var learnsetType: LearnsetType {
+    get { LearnsetType(rawValue: z_learnsetType!)! }
+    set { z_learnsetType = newValue.rawValue }
+  }
 
-    var learnsetType: LearnsetType {
-        get { LearnsetType(rawValue: z_learnsetType!)! }
-        set { z_learnsetType = newValue.rawValue }
-    }
+  public var fathers: [StoredPokemon] {
+    get { z_fathers?.allObjects as? [StoredPokemon] ?? [] }
+    set { z_fathers = NSSet(array: newValue) }
+  }
 
-    var fathers: [StoredPokemon] {
-        get { z_fathers?.allObjects as? [StoredPokemon] ?? [] }
-        set { z_fathers = NSSet(array: newValue) }
-    }
-
-    var machine: StoredMachine? {
-        get { z_machine }
-        set { z_machine = newValue }
-    }
-
+  public var machine: StoredMachine? {
+    get { z_machine }
+    set { z_machine = newValue }
+  }
 }

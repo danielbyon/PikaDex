@@ -8,18 +8,6 @@
 
 import Foundation
 
-extension Int32 {
+extension Int32 { public func toInt() -> Int { Int(self) } }
 
-    public func toInt() -> Int {
-        Int(self)
-    }
-
-}
-
-extension Int {
-
-    public func toInt32() -> Int32 {
-        Int32(self)
-    }
-
-}
+extension Int { public func toInt32() -> Int32 { Int32(self) } }

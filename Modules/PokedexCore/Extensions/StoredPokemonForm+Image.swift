@@ -9,9 +9,11 @@
 import Foundation
 
 extension StoredPokemonForm {
+  public var spriteName: String {
+    PokemonImageNameFormatter.menuSpriteName(forPokemonName: pokemon.name, formName: name, index: index)
+  }
 
-    public var spriteName: String { PokemonImageNameFormatter.menuSpriteName(forPokemonName: pokemon.name, formName: name, index: index) }
-
-    public var imageName: String { PokemonImageNameFormatter.imageName(forPokemonName: pokemon.name, formName: name, index: index) }
-
+  public var imageName: String {
+    PokemonImageNameFormatter.imageName(forPokemonName: pokemon.name, formName: name, index: index)
+  }
 }

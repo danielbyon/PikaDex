@@ -10,26 +10,18 @@ import PokedexUI
 import SwiftUI
 
 struct EggGroupsCell: View {
+  let eggGroups: [EggGroup]
 
-    let eggGroups: [EggGroup]
-
-    var body: some View {
-        HStack {
-            Text("Egg Groups")
-                .monospacedBody()
-                .multilineTextAlignment(.leading)
-            Spacer()
-            ForEach(eggGroups, id: \.self) {
-                Badge(eggGroup: $0)
-            }
-        }
-        .padding(.vertical, 4.0)
+  var body: some View {
+    HStack {
+      Text("Egg Groups").monospacedBody().multilineTextAlignment(.leading)
+      Spacer()
+      ForEach(eggGroups, id: \.self) { Badge(eggGroup: $0) }
     }
-
+    .padding(.vertical, 4.0)
+  }
 }
 
 struct EggGroupsCell_Previews: PreviewProvider {
-    static var previews: some View {
-        EggGroupsCell(eggGroups: [.monster, .water1])
-    }
+  static var previews: some View { EggGroupsCell(eggGroups: [.monster, .water1]) }
 }

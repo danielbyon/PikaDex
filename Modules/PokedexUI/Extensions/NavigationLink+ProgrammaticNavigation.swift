@@ -1,6 +1,6 @@
 ////
 ////  NavigationLink+ProgrammaticNavigation.swift
-////  
+////
 ////
 ////  Created by Daniel Byon on 10/16/22.
 ////

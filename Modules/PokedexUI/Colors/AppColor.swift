@@ -10,20 +10,18 @@ import PokedexResources
 import SwiftUI
 
 public enum AppColor: String {
+  case brown
+  case green
+  case gray
+  case orange
+  case yellow
+  case teal
+  case blue
+  case purple
+  case pink
+  case red
 
-    case brown
-    case green
-    case gray
-    case orange
-    case yellow
-    case teal
-    case blue
-    case purple
-    case pink
-    case red
+  public var uiColor: UIColor { UIColor(named: "App/\(rawValue)", in: .resources, compatibleWith: nil)! }
 
-    public var uiColor: UIColor { UIColor(named: "App/\(rawValue)", in: .resources, compatibleWith: nil)! }
-
-    public var color: Color { Color(uiColor) }
-
+  public var color: Color { Color(uiColor) }
 }

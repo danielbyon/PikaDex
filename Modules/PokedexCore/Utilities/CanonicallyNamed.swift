@@ -8,8 +8,4 @@
 
 import Foundation
 
-public protocol CanonicallyNamed {
-
-    var canonicalName: String { get }
-
-}
+public protocol CanonicallyNamed { var canonicalName: String { get } }

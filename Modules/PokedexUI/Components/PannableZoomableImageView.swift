@@ -10,23 +10,17 @@ import SwiftUI
 import WebKit
 
 public struct PannableZoomableImageView: UIViewRepresentable {
+  let image: UIImage?
 
-    let image: UIImage?
+  public init(image: UIImage?) { self.image = image }
 
-    public init(image: UIImage?) {
-        self.image = image
+  public func makeUIView(context: Context) -> WKWebView {
+    let view = WKWebView()
+    if let data = image?.pngData() {
+      view.load(data, mimeType: "image/png", characterEncodingName: "utf8", baseURL: URL(fileURLWithPath: ""))
     }
+    return view
+  }
 
-    public func makeUIView(context: Context) -> WKWebView {
-        let view = WKWebView()
-        if let data = image?.pngData() {
-            view.load(data, mimeType: "image/png", characterEncodingName: "utf8", baseURL: URL(fileURLWithPath: ""))
-        }
-        return view
-    }
-
-    public func updateUIView(_ uiView: WKWebView, context: Context) {
-
-    }
-
+  public func updateUIView(_ uiView: WKWebView, context: Context) {}
 }

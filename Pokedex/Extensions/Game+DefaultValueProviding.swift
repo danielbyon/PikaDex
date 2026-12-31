@@ -9,8 +9,4 @@
 import Foundation
 import PokedexCore
 
-extension Game: DefaultValueProviding {
-
-    public static var defaultValue: Game { .sword }
-
-}
+extension Game: DefaultValueProviding { public static var defaultValue: Game { .sword } }

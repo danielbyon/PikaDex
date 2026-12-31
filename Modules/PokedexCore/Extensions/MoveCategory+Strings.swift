@@ -9,14 +9,12 @@
 import Foundation
 
 extension MoveCategory {
-
-    public var title: String {
-        switch self {
-        case .physical: return "Physical"
-        case .status: return "Status"
-        case .special: return "Special"
-        case .varies: return "Varies"
-        }
+  public var title: String {
+    switch self {
+    case .physical: return "Physical"
+    case .status: return "Status"
+    case .special: return "Special"
+    case .varies: return "Varies"
     }
-
+  }
 }

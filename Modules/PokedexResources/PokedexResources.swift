@@ -8,10 +8,6 @@
 
 import Foundation
 
-extension Bundle {
+extension Bundle { public static var resources: Bundle { Bundle(for: BundleMarker.self) } }
 
-    public static var resources: Bundle { Bundle(for: BundleMarker.self) }
-
-}
-
-private final class BundleMarker { }
+private final class BundleMarker {}

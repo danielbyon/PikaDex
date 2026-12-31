@@ -9,33 +9,24 @@
 import SwiftUI
 
 struct MobileIcon: View {
-
-    var body: some View {
-        IconStack { canvas in
-            Color.white
-                .edgesIgnoringSafeArea(.all)
-            Icon(canvas: canvas)
-        }
+  var body: some View {
+    IconStack { canvas in
+      Color.white.edgesIgnoringSafeArea(.all)
+      Icon(canvas: canvas)
     }
+  }
 }
 
 struct MobileIcon_Previews: PreviewProvider {
-    static var previews: some View {
-        Group {
-            MobileIcon()
-                .previewIcon()
-                .previewLayout(.sizeThatFits)
+  static var previews: some View {
+    Group {
+      MobileIcon().previewIcon().previewLayout(.sizeThatFits)
 
-            MobileIcon()
-                .previewHomescreen()
-                .background(
-                    LinearGradient(
-                        gradient: Gradient(colors: [.purple, .orange]),
-                        startPoint: .bottom,
-                        endPoint: .top
-                    )
-            )
-                .previewLayout(.fixed(width: 500, height: 500))
-        }
+      MobileIcon().previewHomescreen()
+        .background(
+          LinearGradient(gradient: Gradient(colors: [.purple, .orange]), startPoint: .bottom, endPoint: .top)
+        )
+        .previewLayout(.fixed(width: 500, height: 500))
     }
+  }
 }

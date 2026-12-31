@@ -8,8 +8,4 @@
 
 import Foundation
 
-extension Flavor {
-
-    public var title: String { rawValue.capitalized }
-
-}
+extension Flavor { public var title: String { rawValue.capitalized } }

@@ -8,18 +8,6 @@
 
 import Foundation
 
-extension Int64 {
+extension Int64 { func toInt() -> Int { Int(self) } }
 
-    func toInt() -> Int {
-        Int(self)
-    }
-
-}
-
-extension Int {
-
-    func toInt64() -> Int64 {
-        Int64(self)
-    }
-
-}
+extension Int { func toInt64() -> Int64 { Int64(self) } }

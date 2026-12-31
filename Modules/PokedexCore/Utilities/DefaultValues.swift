@@ -9,9 +9,9 @@
 import Foundation
 
 #if DEBUG
-public let _missingString = "🤬 MISSING WTF 🤬"
+  public let _missingString = "🤬 MISSING WTF 🤬"
 #else
-public let _missingString = ""
+  public let _missingString = ""
 #endif
 
 public let _missingInt = -1001

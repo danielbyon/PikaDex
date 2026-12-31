@@ -8,10 +8,4 @@
 
 import SwiftUI
 
-extension View {
-
-    public func centered() -> some View {
-        frame(minWidth: 0, maxWidth: .infinity, alignment: .center)
-    }
-
-}
+extension View { public func centered() -> some View { frame(minWidth: 0, maxWidth: .infinity, alignment: .center) } }

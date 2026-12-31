@@ -9,9 +9,7 @@
 import Foundation
 
 extension Int {
+  public var isEven: Bool { self % 2 == 0 }
 
-    public var isEven: Bool { self % 2 == 0 }
-
-    public var isOdd: Bool { !isEven }
-
+  public var isOdd: Bool { !isEven }
 }

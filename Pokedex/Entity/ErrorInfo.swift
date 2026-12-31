@@ -9,6 +9,6 @@
 import Foundation
 
 struct ErrorInfo: Identifiable {
-    let error: Error?
-    var id: String = UUID().uuidString
+  let error: Error?
+  var id: String = UUID().uuidString
 }

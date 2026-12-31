@@ -1,6 +1,6 @@
 //
 //  TeamMemberView.swift
-//  
+//
 //
 //  Created by Daniel Byon on 10/30/22.
 //
@@ -9,154 +9,114 @@ import PokedexUI
 import SwiftUI
 
 public struct TeamMemberView: View {
+  @Environment(\.horizontalSizeClass)
+  private var horizontalSizeClass
+  @ObservedObject
+  var viewModel: TeamMemberViewModel
+  @State
+  private var isShowingEditMode = false
+  var continuity: ContentViewContinuityProbe? = nil
 
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @ObservedObject var viewModel: TeamMemberViewModel
-    @State private var isShowingEditMode = false
-    var continuity: ContentViewContinuityProbe? = nil
+  public var body: some View {
+    List {
+      Section {
+        NavigationLink(value: Route.content(.pokemonDetailForm(viewModel.pokemonForm, pokedex: .national))) {
+          TeamMemberCell(viewModel: viewModel)
+        }
+      }
 
-    public var body: some View {
-        List {
-            Section {
-                NavigationLink(value: Route.content(.pokemonDetailForm(viewModel.pokemonForm, pokedex: .national))) {
-                    TeamMemberCell(viewModel: viewModel)
-                }
-            }
+      Section {
+        if let ability = viewModel.ability {
+          NavigationLink(value: Route.content(.ability(ability, game: viewModel.teamMember.game, pokedex: .national))) {
+            Text(ability.name)
+          }
+        } else {
+          Text("No ability selected")
+        }
+      } header: {
+        SectionHeader("Ability")
+      }
 
-            Section {
-                if let ability = viewModel.ability {
-                    NavigationLink(value: Route.content(.ability(
-                        ability,
-                        game: viewModel.teamMember.game,
-                        pokedex: .national
-                    ))) {
-                        Text(ability.name)
-                    }
-                } else {
-                    Text("No ability selected")
-                }
-            } header: {
-                SectionHeader("Ability")
-            }
-
-            Section {
-                if viewModel.moves.isEmpty {
-                    Text("No moves")
-                } else {
-                    ForEach(viewModel.moves, id: \.self) { move in
-                        NavigationLink(value: Route.content(.move(move))) {
-                            Text(move.name)
-                        }
-                    }
-                }
-            } header: {
-                SectionHeader("Moves")
-            }
+      Section {
+        if viewModel.moves.isEmpty {
+          Text("No moves")
+        } else {
+          ForEach(viewModel.moves, id: \.self) { move in
+            NavigationLink(value: Route.content(.move(move))) { Text(move.name) }
+          }
         }
-        .navigationTitle(viewModel.pokemonForm.name)
-        .listStyle(.grouped)
-        .toolbar {
-            ToolbarItemGroup(placement: .navigationBarLeading) {
-                HomeButton()
-            }
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button("Edit") {
-                    presentEditor()
-                }
-            }
-        }
-        .navigationDestination(isPresented: $isShowingEditMode) {
-            TeamMemberEditor(viewModel: viewModel, continuity: continuity)
-                .onAppear {
-                    continuity?.onTeamMemberEditorVisibility?(true)
-                }
-                .onDisappear {
-                    continuity?.onTeamMemberEditorVisibility?(false)
-                }
-        }
-        .onAppear {
-            reportContinuity()
-        }
-        .onChange(of: horizontalSizeClass) { _, _ in
-            reportContinuity()
-        }
-        .onChange(of: isShowingEditMode) { _, _ in
-            reportContinuity()
-        }
-        .onChange(of: viewModel.teamMember.nickname) { _, _ in
-            reportContinuity()
-        }
-        .onChange(of: viewModel.level) { _, _ in
-            reportContinuity()
-        }
+      } header: {
+        SectionHeader("Moves")
+      }
     }
-
-    private func reportContinuity() {
-        continuity?.onTeamMemberSnapshot?(
-            TeamMemberContinuitySnapshot(
-                generation: continuity?.transitionGeneration() ?? 0,
-                horizontalSizeClass: horizontalSizeClass,
-                viewModelID: ObjectIdentifier(viewModel),
-                memberID: viewModel.teamMember.internalID,
-                game: viewModel.game,
-                pokemonName: viewModel.teamMember.pokemon,
-                formName: viewModel.teamMember.formName,
-                nickname: viewModel.teamMember.nickname,
-                level: viewModel.level,
-                isEditorPresented: isShowingEditMode
-            )
-        )
-        continuity?.onTeamMemberActionsReady?(
-            TeamMemberContinuityActions(
-                viewModel: viewModel,
-                presentEditor: presentEditor,
-                dismissEditor: dismissEditor
-            )
-        )
+    .navigationTitle(viewModel.pokemonForm.name).listStyle(.grouped)
+    .toolbar {
+      ToolbarItemGroup(placement: .navigationBarLeading) { HomeButton() }
+      ToolbarItemGroup(placement: .primaryAction) { Button("Edit") { presentEditor() } }
     }
-
-    private func presentEditor() {
-        isShowingEditMode = true
+    .navigationDestination(isPresented: $isShowingEditMode) {
+      TeamMemberEditor(viewModel: viewModel, continuity: continuity)
+        .onAppear { continuity?.onTeamMemberEditorVisibility?(true) }
+        .onDisappear { continuity?.onTeamMemberEditorVisibility?(false) }
     }
+    .onAppear { reportContinuity() }.onChange(of: horizontalSizeClass) { _, _ in reportContinuity() }
+    .onChange(of: isShowingEditMode) { _, _ in reportContinuity() }
+    .onChange(of: viewModel.teamMember.nickname) { _, _ in reportContinuity() }
+    .onChange(of: viewModel.level) { _, _ in reportContinuity() }
+  }
 
-    private func dismissEditor() {
-        isShowingEditMode = false
-    }
+  private func reportContinuity() {
+    continuity?.onTeamMemberSnapshot?(
+      TeamMemberContinuitySnapshot(
+        generation: continuity?.transitionGeneration() ?? 0,
+        horizontalSizeClass: horizontalSizeClass,
+        viewModelID: ObjectIdentifier(viewModel),
+        memberID: viewModel.teamMember.internalID,
+        game: viewModel.game,
+        pokemonName: viewModel.teamMember.pokemon,
+        formName: viewModel.teamMember.formName,
+        nickname: viewModel.teamMember.nickname,
+        level: viewModel.level,
+        isEditorPresented: isShowingEditMode,
+      )
+    )
+    continuity?.onTeamMemberActionsReady?(
+      TeamMemberContinuityActions(viewModel: viewModel, presentEditor: presentEditor, dismissEditor: dismissEditor)
+    )
+  }
 
+  private func presentEditor() { isShowingEditMode = true }
+
+  private func dismissEditor() { isShowingEditMode = false }
 }
 
 struct TeamMemberContinuitySnapshot {
-    let generation: Int
-    let horizontalSizeClass: UserInterfaceSizeClass?
-    let viewModelID: ObjectIdentifier
-    let memberID: UUID
-    let game: Game
-    let pokemonName: String
-    let formName: String
-    let nickname: String
-    let level: Double
-    let isEditorPresented: Bool
+  let generation: Int
+  let horizontalSizeClass: UserInterfaceSizeClass?
+  let viewModelID: ObjectIdentifier
+  let memberID: UUID
+  let game: Game
+  let pokemonName: String
+  let formName: String
+  let nickname: String
+  let level: Double
+  let isEditorPresented: Bool
 }
 
 struct TeamMemberContinuityActions {
-    let viewModel: TeamMemberViewModel
-    let presentEditor: () -> Void
-    let dismissEditor: () -> Void
+  let viewModel: TeamMemberViewModel
+  let presentEditor: () -> Void
+  let dismissEditor: () -> Void
 }
 
 #if DEBUG
-struct TeamMemberView_Previews: PreviewProvider {
+  struct TeamMemberView_Previews: PreviewProvider {
     static var previews: some View {
-        PreviewDependencyRoot { context in
-            let team = Team.stub1
-            context.teamStore.saveTeam(team, forGame: .sword)
-            return TeamMemberView(
-                viewModel: .init(
-                    teamMember: team.members[0],
-                    team: team
-                )
-            )
-        }
+      PreviewDependencyRoot { context in
+        let team = Team.stub1
+        context.teamStore.saveTeam(team, forGame: .sword)
+        return TeamMemberView(viewModel: .init(teamMember: team.members[0], team: team))
+      }
     }
-}
+  }
 #endif

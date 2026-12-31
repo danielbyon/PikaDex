@@ -9,16 +9,11 @@
 import Foundation
 
 extension EncounterRate {
-
-    public var string: String {
-        switch self {
-        case .percent(let percent):
-            return "\(percent)%"
-        case .rarity(let rarity):
-            return rarity.rawValue.capitalized
-        case .unknown:
-            return "Unknown"
-        }
+  public var string: String {
+    switch self {
+    case .percent(let percent): return "\(percent)%"
+    case .rarity(let rarity): return rarity.rawValue.capitalized
+    case .unknown: return "Unknown"
     }
-
+  }
 }

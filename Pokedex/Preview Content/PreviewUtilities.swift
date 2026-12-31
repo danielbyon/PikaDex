@@ -10,11 +10,9 @@ import Foundation
 import PokedexCore
 
 extension Machine {
-
-    /// Returns the first machine from an isolated preview bootstrap.
-    static func generateTM1(for game: Game) throws -> Machine? {
-        let stores = try PersistenceBootstrap.preview()
-        return try stores.pokedex.fetch(Machine.self, filter: MachineFilter(game: game)).first
-    }
-
+  /// Returns the first machine from an isolated preview bootstrap.
+  static func generateTM1(for game: Game) throws -> Machine? {
+    let stores = try PersistenceBootstrap.preview()
+    return try stores.pokedex.fetch(Machine.self, filter: MachineFilter(game: game)).first
+  }
 }

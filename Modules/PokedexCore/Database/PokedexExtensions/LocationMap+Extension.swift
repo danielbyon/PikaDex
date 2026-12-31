@@ -6,27 +6,25 @@
 //  Copyright © 2020 Daniel Byon. All rights reserved.
 //
 
-import Foundation
 import CoreData
+import Foundation
 
 // MARK: - Values
-public extension StoredLocationMap {
+extension StoredLocationMap {
+  public var areaName: String {
+    get { z_areaName! }
+    set { z_areaName = newValue }
+  }
 
-    var areaName: String {
-        get { z_areaName! }
-        set { z_areaName = newValue }
-    }
+  public var filename: String {
+    get { z_filename! }
+    set { z_filename = newValue }
+  }
 
-    var filename: String {
-        get { z_filename! }
-        set { z_filename = newValue }
-    }
-
-    var location: StoredLocation {
-        get { z_location! }
-        set { z_location = newValue }
-    }
-
+  public var location: StoredLocation {
+    get { z_location! }
+    set { z_location = newValue }
+  }
 }
 
 //// MARK: Identifiable

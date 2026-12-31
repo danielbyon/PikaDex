@@ -8,18 +8,6 @@
 
 import Foundation
 
-extension Int16 {
+extension Int16 { public func toInt() -> Int { Int(self) } }
 
-    public func toInt() -> Int {
-        Int(self)
-    }
-
-}
-
-extension Int {
-
-    public func toInt16() -> Int16 {
-        Int16(self)
-    }
-
-}
+extension Int { public func toInt16() -> Int16 { Int16(self) } }

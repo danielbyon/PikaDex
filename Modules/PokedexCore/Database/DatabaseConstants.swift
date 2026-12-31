@@ -8,8 +8,4 @@
 
 import Foundation
 
-public enum DatabaseConstants {
-
-    public static let fetchBatchSize = 0
-
-}
+public enum DatabaseConstants { public static let fetchBatchSize = 0 }

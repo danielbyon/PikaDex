@@ -9,27 +9,11 @@
 import SwiftUI
 
 public struct Card<Content>: View where Content: View {
+  let content: Content
 
-    let content: Content
+  public var body: some View { GroupBox { content.foregroundColor(.primary) }.contentShape(Rectangle()) }
 
-    public var body: some View {
-        GroupBox {
-            content
-                .foregroundColor(.primary)
-        }
-        .contentShape(Rectangle())
-    }
-
-    public init(content: () -> Content) {
-        self.content = content()
-    }
-
+  public init(content: () -> Content) { self.content = content() }
 }
 
-struct Card_Previews: PreviewProvider {
-    static var previews: some View {
-        Card {
-            Text("Hello World")
-        }
-    }
-}
+struct Card_Previews: PreviewProvider { static var previews: some View { Card { Text("Hello World") } } }

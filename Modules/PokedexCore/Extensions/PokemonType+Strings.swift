@@ -8,8 +8,4 @@
 
 import Foundation
 
-extension PokemonType {
-
-    public var abbreviation: String { String(rawValue.prefix(3)) }
-
-}
+extension PokemonType { public var abbreviation: String { String(rawValue.prefix(3)) } }

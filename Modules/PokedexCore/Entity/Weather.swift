@@ -9,14 +9,12 @@
 import Foundation
 
 public enum Weather: String, Codable, Hashable {
-
-    case blizzard
-    case clear
-    case cloudy
-    case fog
-    case harshSunlight
-    case rain
-    case snow
-    case thunderstorm
-
+  case blizzard
+  case clear
+  case cloudy
+  case fog
+  case harshSunlight
+  case rain
+  case snow
+  case thunderstorm
 }

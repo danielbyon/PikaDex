@@ -9,13 +9,11 @@
 import UIKit
 
 enum AppConstants {
+  static let tintColor = UIColor(red: 242 / 255, green: 68 / 255, blue: 80 / 255, alpha: 1)
 
-    static let tintColor = UIColor(red: 242 / 255, green: 68 / 255, blue: 80 / 255, alpha: 1)
+  static var appName: String { Bundle.main.infoDictionary?["CFBundleName"] as? String ?? "PocketPedia" }
 
-    static var appName: String { Bundle.main.infoDictionary?["CFBundleName"] as? String ?? "PocketPedia" }
+  static var appVersion: String? { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String }
 
-    static var appVersion: String? { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String }
-
-    static var buildVersion: String? { Bundle.main.infoDictionary?["CFBundleVersion"] as? String }
-
+  static var buildVersion: String? { Bundle.main.infoDictionary?["CFBundleVersion"] as? String }
 }

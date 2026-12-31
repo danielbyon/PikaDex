@@ -9,56 +9,40 @@
 import SwiftUI
 
 struct StoreHeader: View {
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 24.0) {
-            StoreHeaderCell(imageSystemName: "gamecontroller", text: "Game data for all games")
-            StoreHeaderCell(imageSystemName: "checkmark.seal", text: "Unlocks advanced features such as Battle Assistant, Teams, Dual Type Checker, and location maps", detailText: "(Maps are fully supported for Generation 5 and earlier games)")
-            StoreHeaderCell(imageSystemName: "nosign", text: "Never see advertisements")
-            StoreHeaderCell(imageSystemName: "heart", text: "Supports the project and future updates")
-        }
-        .padding(.horizontal, 8.0)
+  var body: some View {
+    VStack(alignment: .leading, spacing: 24.0) {
+      StoreHeaderCell(imageSystemName: "gamecontroller", text: "Game data for all games")
+      StoreHeaderCell(
+        imageSystemName: "checkmark.seal",
+        text: "Unlocks advanced features such as Battle Assistant, Teams, Dual Type Checker, and location maps",
+        detailText: "(Maps are fully supported for Generation 5 and earlier games)",
+      )
+      StoreHeaderCell(imageSystemName: "nosign", text: "Never see advertisements")
+      StoreHeaderCell(imageSystemName: "heart", text: "Supports the project and future updates")
     }
-
+    .padding(.horizontal, 8.0)
+  }
 }
 
-struct StoreHeader_Previews: PreviewProvider {
-    static var previews: some View {
-        StoreHeader()
-    }
-}
+struct StoreHeader_Previews: PreviewProvider { static var previews: some View { StoreHeader() } }
 
 private struct StoreHeaderCell: View {
+  let imageSystemName: String
+  let text: String
+  var detailText: String?
 
-    let imageSystemName: String
-    let text: String
-    var detailText: String?
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 24.0) {
-            Image(systemName: imageSystemName)
-                .iconized()
-            VStack(alignment: .leading, spacing: 4.0) {
-                Text(text)
-                    .multilineTextAlignment(.leading)
-                if let detailText = detailText {
-                    Text(detailText)
-                        .font(.caption)
-                        .multilineTextAlignment(.leading)
-                }
-            }
-            Spacer(minLength: 0)
-        }
+  var body: some View {
+    HStack(alignment: .top, spacing: 24.0) {
+      Image(systemName: imageSystemName).iconized()
+      VStack(alignment: .leading, spacing: 4.0) {
+        Text(text).multilineTextAlignment(.leading)
+        if let detailText = detailText { Text(detailText).font(.caption).multilineTextAlignment(.leading) }
+      }
+      Spacer(minLength: 0)
     }
-
+  }
 }
 
-private extension Image {
-
-    func iconized() -> some View {
-        resizable()
-            .scaledToFit()
-            .frame(width: 24.0, height: 24.0)
-    }
-
+extension Image {
+  fileprivate func iconized() -> some View { resizable().scaledToFit().frame(width: 24.0, height: 24.0) }
 }

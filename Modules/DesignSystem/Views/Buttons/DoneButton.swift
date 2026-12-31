@@ -9,25 +9,13 @@
 import SwiftUI
 
 public struct DoneButton: View {
+  let action: () -> Void
 
-    let action: () -> Void
+  public var body: some View { Button(action: action) { Text("Done") } }
 
-    public var body: some View {
-        Button(action: action) {
-            Text("Done")
-        }
-    }
-
-    public init(action: @escaping () -> Void) {
-        self.action = action
-    }
-
+  public init(action: @escaping () -> Void) { self.action = action }
 }
 
 struct DoneButton_Previews: PreviewProvider {
-    static var previews: some View {
-        DoneButton {
-            print("Button tapped!")
-        }
-    }
+  static var previews: some View { DoneButton { print("Button tapped!") } }
 }

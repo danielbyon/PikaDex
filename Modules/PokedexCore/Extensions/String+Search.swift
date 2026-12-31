@@ -8,8 +8,8 @@
 
 import Foundation
 
-public extension String {
-
-    var normalizedForSearch: String { applyingTransform(StringTransform("Any-Latin; Latin-ASCII; Lower"), reverse: false) ?? self }
-
+extension String {
+  public var normalizedForSearch: String {
+    applyingTransform(StringTransform("Any-Latin; Latin-ASCII; Lower"), reverse: false) ?? self
+  }
 }

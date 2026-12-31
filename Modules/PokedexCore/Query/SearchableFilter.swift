@@ -8,22 +8,17 @@
 
 import Foundation
 
-public protocol SearchableFilter: QueryFilter {
-
-    var query: SearchQuery { get set }
-
-}
+public protocol SearchableFilter: QueryFilter { var query: SearchQuery { get set } }
 
 public enum SearchQuery: Hashable {
-    case contains(String)
-    case exact(String)
+  case contains(String)
+  case exact(String)
 
-    public static var empty: Self { .contains("") }
+  public static var empty: Self { .contains("") }
 
-    public var isEmpty: Bool {
-        switch self {
-        case .contains(let string), .exact(let string):
-            return string.isEmpty
-        }
+  public var isEmpty: Bool {
+    switch self {
+    case .contains(let string), .exact(let string): return string.isEmpty
     }
+  }
 }
