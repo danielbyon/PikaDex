@@ -571,6 +571,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         didConfigureRoot = true
         recorder.rootStore = actions.rootStore
         homeAction = actions.homeAction
+        actions.rootStore.send(.pathChanged([.tab(.types), .tab(.natures)]))
         actions.openURL(teamURL)
       },
       onNavigationDestination: recorder.recordRouteIdentity,
