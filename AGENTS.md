@@ -30,6 +30,8 @@ For stateful features, navigation, dependency composition, previews/snapshots an
 
 ### First snapshot recording
 
+For database snapshots, follow the store inventory and selection guidance in [docs/agents/persistence.md](docs/agents/persistence.md). Keep migration history, typed results, failures and byte-sensitive values in direct assertions. Do not inspect Core Data's private SQLite files.
+
 Preserve the raw evidence from the first run. Treat the expected missing-reference failure as a recording step only when a new assertion successfully writes its first baseline with explicit approval. Never replace an existing baseline automatically.
 
 After recording, turn recording off if enabled. Immediately rerun the same test with recording disabled and report the rerun’s comparison result. Report any unrelated error, failure to write the reference or failed rerun as a failure.

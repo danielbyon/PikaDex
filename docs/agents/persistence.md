@@ -11,6 +11,27 @@ Unmigrated app and widget queries still use Core Data. The writable user store, 
 3. Use independent connections and explicit seeds when exercising schema or database behavior. Share immutable values where useful. Static view fixtures may use a controlled client and fresh state when no database contract is under test. Reject unexpected live access. Limit destructive schema erasure to proven disposable stores. For generated catalogs and migration use the generated file or a representative shipped legacy fixture.
 4. Across formats, resolve a stable reference in the receiving catalog. In particular, resolve an ability by name and verify the destination title and associated Pokémon when the same numeric index means different abilities. Treat an ambiguous or missing match explicitly. Catalog-local IDs cannot identify a Caught Record. Resolve the species and dataset from original saved values and validated historical mappings before deduplication. Retain unresolved references and the mixed-origin 917 cases described in the ADR. #61 must choose a stable single-column logical identity compatible with the selected library's synchronization constraints. A random primary key and a separate unique constraint cannot provide it. Teams, preferences and purchases keep their own authorities. Synchronization and Teams consolidation require the future CloudKit design.
 
+5. Snapshot the fresh schema of each first-party native SQLite store independently. Today, `PokemonReference.sqlite` is the only GRDB/SQLiteData-managed store. `Pokedex` and `UserData` remain Core Data stores, and team data uses app-group `UserDefaults` with JSON. Do not inspect Core Data's private SQLite files or treat a team JSON snapshot as a database schema. #61 owns the future caught-store migration and its import and recovery evidence.
+
+   Use GRDBSnapshotTesting 0.4.2 in the macOS `DatabasePipelineTests` target. For an empty catalog migrated with the production migrator, `.dumpContent()` records first-party schema definitions and table contents in one readable baseline:
+
+   ```swift
+   try writer.read { db in
+     XCTAssertEqual(try migrator.appliedIdentifiers(db), [
+       NativeCatalogSchema.migrationV1,
+       NativeCatalogSchema.migrationV2,
+       NativeCatalogSchema.migrationV3,
+     ])
+   }
+   assertSnapshot(of: writer, as: .dumpContent(), named: "empty-v3-catalog-schema", record: .never)
+   ```
+
+   Keep the database empty when the snapshot is meant to describe schema. The dump includes table definitions, constraints, indexes, triggers and views, but omits SQLite and GRDB internal objects. It does not replace migration-history, typed-query, exhaustive catalog, failure or exact-byte checks. Its SQL literal formatter can lose bytes after an embedded NUL, so keep direct byte assertions where the value's bytes matter.
+
+   Keep `testReaderRejectsMissingUnknownAndReorderedMigrations` as a separate migration-history check. The dump omits `grdb_` objects. The [production move readback](../../Scripts/DatabasePipeline/MoveReferenceReadback.swift) keeps National and Sword Ice Beam lookups at index 406 separate, with distinct expected arrays in [`typed-reads.json`](../../Scripts/DataPipeline/MoveReferenceBaseline/typed-reads.json). Retain the direct wrong-game, ordering, tie and row-frequency assertions alongside that readback.
+
+   Decide migration obligations from releases and explicit compatibility promises. A migration's existence alone does not make every intermediate populated schema a supported start. Run the production migrator for each supported populated on-disk start and verify both the resulting schema and preserved application data. Keep populated v1 and v2 regeneration guards covered; v2 must retain its data and must not apply v3 when rejected. The empty v2-to-v3 path still gets a complete fresh-schema comparison.
+
 ## Catalog verification
 
 1. Record the pinned reviewed inputs, transformation semantics, relationships, exclusions and validation claims for each family. Before changing a shared transformation, freeze the original legacy loader's semantic output and diagnostic findings with source, inputs, tool, model and artifact identities. Use the same frozen evidence for later issues only where inputs and projection coverage match. An intentional content change requires a reviewed disposition.

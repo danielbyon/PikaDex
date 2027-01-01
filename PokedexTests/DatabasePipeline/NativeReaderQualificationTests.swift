@@ -2,7 +2,9 @@ import CoreData
 import CryptoKit
 import Foundation
 import GRDB
+import GRDBSnapshotTesting
 import SQLiteData
+import SnapshotTesting
 import XCTest
 
 @testable import DatabasePipelineSupport
@@ -390,6 +392,32 @@ final class NativeReaderQualificationTests: XCTestCase {
     }
   }
 
+  func testPopulatedV2MustBeRegenerated() throws {
+    try withCatalogURL { url in
+      let writer = try DatabaseQueue(path: url.path)
+      let migrator = NativeCatalogSchema.migrator()
+      try migrator.migrate(writer, upTo: NativeCatalogSchema.migrationV2)
+      try writer.write { db in try db.execute(sql: "INSERT INTO dataset VALUES ('sword',30)") }
+
+      XCTAssertThrowsError(try migrator.migrate(writer)) { error in
+        guard case .validation(let message) = error as? NativeCatalogError else {
+          return XCTFail("Expected a native catalog validation error, got \(error)")
+        }
+        XCTAssertEqual(message, "Regenerate the populated v2 catalog from its reviewed inputs")
+      }
+
+      try writer.read { db in
+        XCTAssertEqual(try NativeDataset.fetchAll(db).map(\.game), ["sword"])
+        XCTAssertEqual(
+          try migrator.appliedIdentifiers(db),
+          [NativeCatalogSchema.migrationV1, NativeCatalogSchema.migrationV2],
+        )
+        XCTAssertFalse(try db.tableExists("item"))
+      }
+      try writer.close()
+    }
+  }
+
   func testReaderRequiresExactMetadataAndPairedIdentities() throws {
     try withCatalogURL { url in
       let writer = try DatabaseQueue(path: url.path)
@@ -564,12 +592,8 @@ final class NativeReaderQualificationTests: XCTestCase {
         try migrator.appliedIdentifiers(db),
         [NativeCatalogSchema.migrationV1, NativeCatalogSchema.migrationV2, NativeCatalogSchema.migrationV3],
       )
-      let metadata = try Row.fetchAll(db, sql: "PRAGMA table_info(catalogMetadata)")
-      XCTAssertTrue(metadata.contains { ($0["name"] as String?) == "generationID" })
-      for table in ["location", "locationMap", "locationPokemon", "item", "bagItemInfo", "berryItemInfo"] {
-        XCTAssertTrue(try db.tableExists(table), table)
-      }
     }
+    assertSnapshot(of: writer, as: .dumpContent(), named: "empty-v3-catalog-schema", record: .never)
     try writer.close()
   }
 

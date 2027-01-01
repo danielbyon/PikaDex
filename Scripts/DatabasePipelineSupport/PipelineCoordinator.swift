@@ -487,7 +487,7 @@ public struct PipelineCoordinator {
         under: options.repositoryRoot,
       )
       let baseline = try PipelinePath.resolve(
-        "Scripts/DataPipeline/PokemonReferenceBaseline/manifest.json",
+        "Scripts/DataPipeline/PokemonReferenceBaseline/projection-manifest.json",
         under: options.repositoryRoot,
       )
       let networkDeniedRunner = try PipelinePath.resolve(

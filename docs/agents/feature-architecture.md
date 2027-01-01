@@ -29,6 +29,10 @@ Use the existing test runner. Don’t add tooling to isolate app dependencies.
 
 Snapshot individual views by default. Use a full-screen snapshot only when the behavior under test depends on how the views work together across the screen.
 
+For a first-party native SQLite schema, use GRDBSnapshotTesting 0.4.2 from the macOS `DatabasePipelineTests` target. Run the production migrations on a fresh empty store and snapshot with `.dumpContent()`. Keep migration IDs, typed query results, exhaustive catalog comparisons, error behavior and byte-sensitive values in direct assertions. The dump omits SQLite and GRDB internal objects and formats values as SQL literals, which can lose bytes after an embedded NUL. Do not inspect Core Data's private SQLite layout or use a database dump for the `UserDefaults` and JSON team store.
+
+When a future issue changes a store, link this guide and the applicable ADR while keeping that issue's scope and ownership in place.
+
 ## Retirement and sign-off
 
 Before retiring an owner or test, show which production control, adapter, rendering check or executable test covers each claim. #70 supplies the owner-approved mapping for retained and replacement tests, including the detailed #54 claims, and records any exceptions. Its technical Release inspection checks for one complete native catalog, the supported caught-store importer and the absence of development fixtures and legacy catalog resources. [Persistence retirement scope](../adr/0009-sqlitedata-persistence.md#catalog-preparation-and-production-adoption)

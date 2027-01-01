@@ -204,6 +204,8 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 		D73000000000000000000013 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = D73000000000000000000012 /* GRDB */; };
 		D73000000000000000000015 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = D73000000000000000000014 /* GRDB */; };
 		D73000000000000000000017 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = D73000000000000000000016 /* GRDB */; };
+		161003F1A8B6434781FC296F /* GRDBSnapshotTesting in Frameworks */ = {isa = PBXBuildFile; productRef = 170BEBAFE0F74908AF81AFC8 /* GRDBSnapshotTesting */; };
+		2654486A677A4D95A0FE591A /* SnapshotTesting in Frameworks */ = {isa = PBXBuildFile; productRef = 903D59F35668429BB1206201 /* SnapshotTesting */; };
 		FFC66B3799F5462995F33B6F /* SQLiteData in Frameworks */ = {isa = PBXBuildFile; productRef = 8BF50BCBD7CF455DA76E226A /* SQLiteData */; };
 		F60000000000000000000030 /* PipelineManifest.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000020 /* PipelineManifest.swift */; };
 		F60000000000000000000031 /* PipelinePath.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000000000000000000021 /* PipelinePath.swift */; };
@@ -1524,6 +1526,8 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 				3996FC6C41ECC6377B79F371,
 				D73000000000000000000013 /* GRDB in Frameworks */,
 				C72000000000000000000005 /* StructuredQueriesSQLite in Frameworks */,
+				161003F1A8B6434781FC296F /* GRDBSnapshotTesting in Frameworks */,
+				2654486A677A4D95A0FE591A /* SnapshotTesting in Frameworks */,
 				F60000000000000000000044 /* DatabasePipelineSupport.framework in Frameworks */,
 				F60000000000000000000047 /* PokedexCore.framework in Frameworks */,
 			);
@@ -3486,6 +3490,8 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 				FBC732ACD4DBBCD09254D538,
 				D73000000000000000000012 /* GRDB */,
 				C72000000000000000000006 /* StructuredQueriesSQLite */,
+				170BEBAFE0F74908AF81AFC8 /* GRDBSnapshotTesting */,
+				903D59F35668429BB1206201 /* SnapshotTesting */,
 			);
 			productName = DatabasePipelineTests;
 			productReference = F60000000000000000000003 /* DatabasePipelineTests.xctest */;
@@ -3615,6 +3621,7 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 				E59BB78D017B411B90718DA1 /* XCRemoteSwiftPackageReference "sqlite-data" */,
 				5DC2BB6D404745D1A03F00D4 /* XCRemoteSwiftPackageReference "swift-structured-queries" */,
 				D73000000000000000000007 /* XCRemoteSwiftPackageReference "GRDB.swift" */,
+				09B26A83954C4B2BA3494EF5 /* XCRemoteSwiftPackageReference "GRDBSnapshotTesting" */,
 				65D6A68123DB07E200542D6C /* XCRemoteSwiftPackageReference "Convert" */,
 				659C7CEE24695FF100E92C1C /* XCRemoteSwiftPackageReference "AppSupport" */,
 				65B83115258229A00035B0B5 /* XCRemoteSwiftPackageReference "SwiftUIExtensions" */,
@@ -5560,6 +5567,14 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 				version = 7.12.1;
 			};
 		};
+		09B26A83954C4B2BA3494EF5 /* XCRemoteSwiftPackageReference "GRDBSnapshotTesting" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/groue/GRDBSnapshotTesting";
+			requirement = {
+				kind = exactVersion;
+				version = 0.4.2;
+			};
+		};
 		E59BB78D017B411B90718DA1 /* XCRemoteSwiftPackageReference "sqlite-data" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/pointfreeco/sqlite-data";
@@ -5633,6 +5648,8 @@ F90000000000000000000001 = { isa = "PBXNativeTarget"; buildConfigurationList = "
 		D73000000000000000000010 /* GRDB */ = {isa = XCSwiftPackageProductDependency; package = D73000000000000000000007 /* XCRemoteSwiftPackageReference "GRDB.swift" */; productName = GRDB; };
 		D73000000000000000000012 /* GRDB */ = {isa = XCSwiftPackageProductDependency; package = D73000000000000000000007 /* XCRemoteSwiftPackageReference "GRDB.swift" */; productName = GRDB; };
 		D73000000000000000000014 /* GRDB */ = {isa = XCSwiftPackageProductDependency; package = D73000000000000000000007 /* XCRemoteSwiftPackageReference "GRDB.swift" */; productName = GRDB; };
+		170BEBAFE0F74908AF81AFC8 /* GRDBSnapshotTesting */ = {isa = XCSwiftPackageProductDependency; package = 09B26A83954C4B2BA3494EF5 /* XCRemoteSwiftPackageReference "GRDBSnapshotTesting" */; productName = GRDBSnapshotTesting; };
+		903D59F35668429BB1206201 /* SnapshotTesting */ = {isa = XCSwiftPackageProductDependency; package = F59000000000000000000002 /* XCRemoteSwiftPackageReference "swift-snapshot-testing" */; productName = SnapshotTesting; };
 		D73000000000000000000016 /* GRDB */ = {isa = XCSwiftPackageProductDependency; package = D73000000000000000000007 /* XCRemoteSwiftPackageReference "GRDB.swift" */; productName = GRDB; };
 		8BF50BCBD7CF455DA76E226A /* SQLiteData */ = {
 			isa = XCSwiftPackageProductDependency;
