@@ -9,12 +9,12 @@ struct DualTypeChecker: View {
   @StateObject
   private var session: DualTypeSession
 
-  init(game: Game, stores: PersistenceStores, navigation: NavigationStore) {
+  init(game: Game, stores: PersistenceStores, navigationCommands: RootNavigationCommands) {
     self.game = game
     self.stores = stores
     _session = StateObject(
       wrappedValue: DualTypeSession(game: game, stores: stores) { row, catalog in
-        Self.open(row, in: catalog, navigation: navigation)
+        Self.open(row, in: catalog, openRoute: navigationCommands.openRoute)
       }
     )
   }
@@ -22,10 +22,10 @@ struct DualTypeChecker: View {
   static func open(
     _ row: PokemonReferenceQueries.TypeMatch,
     in catalog: DataStore,
-    navigation: NavigationStore,
+    openRoute: (Route) -> Void,
   ) -> Bool {
     guard let form = try? catalog.resolveDetailForm(for: row) else { return false }
-    navigation.path.append(Route.content(.pokemonDetailForm(form, pokedex: .national)))
+    openRoute(.content(.pokemonDetailForm(form, pokedex: .national)))
     return true
   }
 

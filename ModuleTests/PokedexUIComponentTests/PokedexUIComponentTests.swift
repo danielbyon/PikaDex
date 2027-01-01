@@ -24,6 +24,17 @@ final class PokedexUIComponentTests: XCTestCase {
   }
 
   @MainActor
+  func testHomeActionEnvironmentInjectionForwardsAction() {
+    var callCount = 0
+    var environment = EnvironmentValues()
+    environment.homeAction = { callCount += 1 }
+
+    environment.homeAction()
+
+    XCTAssertEqual(callCount, 1)
+  }
+
+  @MainActor
   func testSelectPokemonFormActionForwardsSelectedForm() {
     var selectedForm: PokemonDetailForm?
     let action = SelectPokemonFormAction { selectedForm = $0 }

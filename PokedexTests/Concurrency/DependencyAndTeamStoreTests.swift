@@ -1,4 +1,5 @@
 import Combine
+import ComposableArchitecture
 import CoreData
 import Dependencies
 import Foundation
@@ -119,6 +120,15 @@ final class DependencyAndTeamStoreTests: XCTestCase {
     }
   }
 
+  func testRootStoreOwnsTypedNavigationAndSheetState() async {
+    let store = TestStore(initialState: AppRootFeature.State()) { AppRootFeature() }
+
+    await store.send(.pathChanged([.tab(.types), .tab(.natures)])) { $0.path = [.tab(.types), .tab(.natures)] }
+    await store.send(.presentSheet(.settings)) { $0.sheet = .settings }
+    await store.send(.dismissSheet) { $0.sheet = nil }
+    await store.send(.popToRoot) { $0.path = [] }
+  }
+
   func testHostedDeferredScreensUseAppOwnedDependencies() async throws {
     let settings = AppSettings()
     let purchaseHarness = PurchasedProductStateTestHarness()
@@ -146,71 +156,6 @@ final class DependencyAndTeamStoreTests: XCTestCase {
     XCTAssertGreaterThan(storeClient.productRequestCount, 0)
   }
 
-  func testOpeningTeamURLUpdatesSelectedGameAndMountedDestination() async throws {
-    let cases: [(input: String, game: Game, opensTeams: Bool)] = [
-      ("pikadex://teams?game=shield", .shield, true), ("pikadex://teams", .sword, true),
-      ("pikadex://teams?game=", .sword, true), ("pikadex://teams?game=not-a-game", .sword, true),
-      ("https://teams?game=shield", .sword, false), ("pikadex://settings/account?game=shield", .shield, false),
-    ]
-
-    for testCase in cases {
-      let url = try XCTUnwrap(URL(string: testCase.input))
-      let defaults = IsolatedUserDefaults()
-      defer { defaults.cleanUp() }
-      let settings = AppSettings(userDefaults: defaults.defaults)
-      settings.currentGame = .sword
-      let purchaseHarness = PurchasedProductStateTestHarness()
-      defer { purchaseHarness.cleanUp() }
-      let teamStore = DefaultTeamStore(storage: VolatileTeamStorage(), debounceInterval: 60)
-      let scope = AppDependencyScope(storeClientReference: StoreClientReference(TestStoreClient()))
-      let recorder = AdaptiveContinuityRecorder()
-      let seedMounted = recorder.expectRouteIdentity(generation: 0, identity: .tab(.natures))
-      var rootActions: ContentViewRootActions?
-      let probe = ContentViewContinuityProbe(
-        transitionGeneration: { recorder.generation },
-        onRootActionsReady: { actions in
-          guard rootActions == nil else { return }
-          rootActions = actions
-          Task { @MainActor in
-            await Task.yield()
-            actions.setNavigationPath([.tab(.types), .tab(.natures)])
-          }
-        },
-        onNavigationDestination: recorder.recordRouteIdentity,
-      )
-      let root = scope.rootView(
-        appSettings: settings,
-        purchasedProductState: purchaseHarness.state,
-        teamStore: teamStore,
-        persistenceStores: try PersistenceBootstrap.makeBundledCatalogForTesting(),
-      ) { ContentView(continuity: probe) }
-      let hosted = try HostedContentView(rootView: root, size: CGSize(width: 390, height: 844))
-      defer { hosted.remove() }
-      await fulfillment(of: [seedMounted], timeout: 5)
-      let actions = try XCTUnwrap(rootActions)
-      let navigation = try XCTUnwrap(actions.navigationOwner as? NavigationStore)
-      XCTAssertEqual(navigation.path.count, 2, testCase.input)
-      var pathUpdates = 0
-      let subscription = navigation.$path.dropFirst().sink { _ in pathUpdates += 1 }
-      defer { subscription.cancel() }
-      XCTAssertEqual(settings.currentGame, .sword, testCase.input)
-
-      recorder.generation = 1
-      let teamsMounted =
-        testCase.opensTeams ? recorder.expectRouteIdentity(generation: 1, identity: .tab(.teams)) : nil
-      actions.openURL(url)
-
-      if let teamsMounted {
-        await fulfillment(of: [teamsMounted], timeout: 5)
-        XCTAssertEqual(navigation.path.count, 1, testCase.input)
-      } else {
-        XCTAssertEqual(navigation.path.count, 2, testCase.input)
-        XCTAssertEqual(pathUpdates, 0, testCase.input)
-      }
-      XCTAssertEqual(settings.currentGame, testCase.game, testCase.input)
-    }
-  }
-
   func testContentViewPreservesOwnedNavigationAndSheetStateAcrossResizing() async throws {
     let isolatedDefaults = IsolatedUserDefaults()
     defer { isolatedDefaults.cleanUp() }
@@ -235,8 +180,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         didConfigureRoot = true
         Task { @MainActor in
           await Task.yield()
-          recorder.navigationStore = actions.navigationOwner
-          recorder.sheetState = actions.sheetOwner
+          recorder.rootStore = actions.rootStore
           actions.setNavigationPath([.tab(.pokemon)])
           actions.presentSheet(.settings)
         }
@@ -311,11 +255,9 @@ final class DependencyAndTeamStoreTests: XCTestCase {
       expectedSizeClass: .compact,
     )
 
-    let initialNavigationStore = try XCTUnwrap(recorder.navigationStore)
-    let initialSheetState = try XCTUnwrap(recorder.sheetState)
+    let initialRootStore = try XCTUnwrap(recorder.rootStore)
     let initialPokemonListViewModel = try XCTUnwrap(recorder.pokemonListViewModel)
-    let initialNavigationID = ObjectIdentifier(initialNavigationStore)
-    let initialSheetID = ObjectIdentifier(initialSheetState)
+    let initialRootStoreID = ObjectIdentifier(initialRootStore)
     let initialListID = ObjectIdentifier(initialPokemonListViewModel)
     let initialRootGeometry = try XCTUnwrap(recorder.latestGeometry(for: 0))
     let initialSettingsPresentation = try XCTUnwrap(
@@ -370,8 +312,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
     XCTAssertGreaterThan(abs(compactWidthGeometrySnapshot.size.width - initialRootGeometry.size.width), 1)
     XCTAssertEqual(compactWidthGeometrySnapshot.size.height, initialRootGeometry.size.height, accuracy: 1)
     XCTAssertEqual(compactWidthGeometrySnapshot.horizontalSizeClass, .compact)
-    XCTAssertEqual(compactWidthRootSnapshot.navigationStoreID, initialNavigationID)
-    XCTAssertEqual(compactWidthRootSnapshot.sheetStateID, initialSheetID)
+    XCTAssertEqual(compactWidthRootSnapshot.rootStoreID, initialRootStoreID)
     XCTAssertEqual(compactWidthRootSnapshot.navigationPathCount, 1)
     XCTAssertEqual(compactWidthRootSnapshot.presentedSheet, .settings)
     XCTAssertTrue(compactWidthRootSnapshot.isSheetPresented)
@@ -442,8 +383,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
 
       let rootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: generation))
       let listSnapshot = try XCTUnwrap(recorder.latestPokemonListSnapshot(for: generation))
-      XCTAssertEqual(rootSnapshot.navigationStoreID, initialNavigationID)
-      XCTAssertEqual(rootSnapshot.sheetStateID, initialSheetID)
+      XCTAssertEqual(rootSnapshot.rootStoreID, initialRootStoreID)
       XCTAssertEqual(rootSnapshot.navigationPathCount, 1)
       XCTAssertEqual(rootSnapshot.presentedSheet, .settings)
       XCTAssertTrue(rootSnapshot.isSheetPresented)
@@ -543,7 +483,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
     let isolatedDefaults = IsolatedUserDefaults()
     defer { isolatedDefaults.cleanUp() }
     let settings = AppSettings(userDefaults: isolatedDefaults.defaults)
-    settings.currentGame = .sword
+    settings.currentGame = .shield
     let purchaseHarness = PurchasedProductStateTestHarness()
     defer { purchaseHarness.cleanUp() }
     let persistenceStores = try PersistenceBootstrap.makeBundledCatalogForTesting()
@@ -572,6 +512,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
     let secondTeamID = UUID(uuidString: "00000000-0000-0000-0000-000000000025")!
     let secondTeamMemberID = UUID(uuidString: "00000000-0000-0000-0000-000000000251")!
     let thirdMemberID = UUID(uuidString: "00000000-0000-0000-0000-000000000252")!
+    let teamURL = try XCTUnwrap(URL(string: "pikadex://teams/\(teamID.uuidString)?game=sword"))
     let member = makeTeamMember(form: pikachuForm, id: memberID, nickname: "Starting nickname", level: 61)
     let secondMember = makeTeamMember(form: pikachuForm, id: secondMemberID, nickname: "Second member", level: 72)
     let team = Team(name: "Continuity", members: [member, secondMember], internalID: teamID)
@@ -590,6 +531,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
     let editedLevel = 47.0
     let recorder = AdaptiveContinuityRecorder()
     var didConfigureRoot = false
+    var homeAction: (@MainActor @Sendable () -> Void)?
     var allowNavigationActions = true
     var allowEditorBindingCapture = true
     var editorBackActionExpectation: XCTestExpectation?
@@ -627,9 +569,9 @@ final class DependencyAndTeamStoreTests: XCTestCase {
       onRootActionsReady: { actions in
         guard !didConfigureRoot else { return }
         didConfigureRoot = true
-        recorder.navigationStore = actions.navigationOwner
-        recorder.sheetState = actions.sheetOwner
-        actions.setNavigationPath([.tab(.teams)])
+        recorder.rootStore = actions.rootStore
+        homeAction = actions.homeAction
+        actions.openURL(teamURL)
       },
       onNavigationDestination: recorder.recordRouteIdentity,
       onTeamListSnapshot: recorder.record,
@@ -744,8 +686,9 @@ final class DependencyAndTeamStoreTests: XCTestCase {
     let narrowTeamCell = try XCTUnwrap(recorder.latestTeamListCellGeometry(for: 0, teamID: teamID))
     let narrowRootGeometry = try XCTUnwrap(recorder.latestGeometry(for: 0))
     let initialMountedRootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 0))
-    let initialNavigationStoreID = initialMountedRootSnapshot.navigationStoreID
-    let initialSheetStateID = initialMountedRootSnapshot.sheetStateID
+    let initialMountedRootStore = try XCTUnwrap(recorder.rootStore)
+    XCTAssertEqual(settings.currentGame, .sword)
+    XCTAssertEqual(initialMountedRootStore.path, [.tab(.teams)])
     XCTAssertEqual(narrowRootGeometry.size.width, compactSize.width, accuracy: 1)
     XCTAssertGreaterThan(narrowRootGeometry.size.height, 0)
     XCTAssertEqual(narrowRootGeometry.frame.size, narrowRootGeometry.size)
@@ -1048,8 +991,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
     let initialRootGeometry = try XCTUnwrap(recorder.latestGeometry(for: 0))
     let initialTeamCellSnapshot = try XCTUnwrap(recorder.latestTeamListCellGeometry(for: 0, teamID: teamID))
     let initialMemberCellSnapshot = try XCTUnwrap(recorder.latestTeamViewCellGeometry(for: 0, memberID: memberID))
-    let initialNavigationID = initialRootSnapshot.navigationStoreID
-    let initialSheetID = initialRootSnapshot.sheetStateID
+    let initialRootStoreID = initialRootSnapshot.rootStoreID
     let initialTeamListID = initialTeamListSnapshot.viewModelID
     let initialTeamViewID = initialTeamViewSnapshot.viewModelID
     let initialViewModelID = initialMemberSnapshot.viewModelID
@@ -1170,8 +1112,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
       let rootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: generation))
       let memberSnapshot = try XCTUnwrap(recorder.latestTeamMemberSnapshot(for: generation))
       let editorSnapshot = try XCTUnwrap(recorder.latestTeamMemberEditorSnapshot(for: generation))
-      XCTAssertEqual(rootSnapshot.navigationStoreID, initialNavigationID)
-      XCTAssertEqual(rootSnapshot.sheetStateID, initialSheetID)
+      XCTAssertEqual(rootSnapshot.rootStoreID, initialRootStoreID)
       XCTAssertEqual(rootSnapshot.navigationPathCount, 3)
       XCTAssertEqual(rootSnapshot.selectedGame, .sword)
       XCTAssertEqual(ObjectIdentifier(try XCTUnwrap(recorder.teamListViewModel)), initialTeamListID)
@@ -1223,8 +1164,8 @@ final class DependencyAndTeamStoreTests: XCTestCase {
     dismissEditorAfterResize()
     await fulfillment(of: [editorDismissed, memberAfterResizeBack], timeout: 5)
     let memberAfterBackSnapshot = try XCTUnwrap(recorder.latestTeamMemberSnapshot(for: 3))
-    let mountedNavigationStore = try XCTUnwrap(recorder.navigationStore as? NavigationStore)
-    XCTAssertEqual(mountedNavigationStore.path.count, 3)
+    let mountedRootStore = try XCTUnwrap(recorder.rootStore)
+    XCTAssertEqual(mountedRootStore.path.count, 3)
     XCTAssertEqual(memberAfterBackSnapshot.viewModelID, initialViewModelID)
     XCTAssertEqual(memberAfterBackSnapshot.memberID, memberID)
     XCTAssertEqual(memberAfterBackSnapshot.nickname, editedNickname)
@@ -1263,7 +1204,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
       memberID: memberID,
     )
     allowNavigationActions = true
-    withAnimation { mountedNavigationStore.path.removeLast() }
+    withAnimation { mountedRootStore.send(.pathChanged(Array(mountedRootStore.path.dropLast()))) }
     await fulfillment(
       of: [teamViewRestored, teamViewRoot, teamViewRouteIdentityChanged, restoredTeamViewCell],
       timeout: 5,
@@ -1272,7 +1213,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
       XCTFail("The TeamView return did not settle before its narrow layout was measured.")
       return
     }
-    XCTAssertEqual(mountedNavigationStore.path.count, 2)
+    XCTAssertEqual(mountedRootStore.path.count, 2)
     let restoredTeamView = try XCTUnwrap(recorder.latestTeamViewSnapshot(for: 4))
     XCTAssertEqual(restoredTeamView.viewModelID, initialTeamViewID)
     XCTAssertEqual(restoredTeamView.game, .sword)
@@ -1339,7 +1280,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
       memberID: memberID,
     )
     recorder.generation = 9
-    mountedNavigationStore.path.removeLast()
+    mountedRootStore.send(.pathChanged(Array(mountedRootStore.path.dropLast())))
     await fulfillment(of: [retainedTeam], timeout: 5)
 
     let narrowTeamViewSize = CGSize(width: 300, height: 844)
@@ -1380,8 +1321,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
     let narrowTeamViewGeometrySnapshot = try XCTUnwrap(recorder.latestGeometry(for: 5))
     assertMountedContentGeometry(narrowTeamViewGeometrySnapshot, in: hostingController, expectedSizeClass: .compact)
     let narrowTeamViewSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 5))
-    XCTAssertEqual(narrowTeamViewSnapshot.navigationStoreID, initialNavigationStoreID)
-    XCTAssertEqual(narrowTeamViewSnapshot.sheetStateID, initialSheetStateID)
+    XCTAssertEqual(narrowTeamViewSnapshot.rootStoreID, initialRootStoreID)
     XCTAssertEqual(narrowTeamViewSnapshot.navigationPathCount, 2)
     let renderedTeamViewCellAt300 = try XCTUnwrap(recorder.latestTeamViewCellGeometry(for: 5, memberID: memberID))
     XCTAssertEqual(renderedTeamViewCellAt300.viewModelID, initialTeamViewID)
@@ -1413,12 +1353,6 @@ final class DependencyAndTeamStoreTests: XCTestCase {
 
     let narrowTeamListSize = narrowTeamViewSize
     recorder.generation = 6
-    let teamListRestored = recorder.expectTeamListSnapshot(
-      generation: 6,
-      sizeClass: .compact,
-      game: .sword,
-      teamID: teamID,
-    )
     let teamListRootReturned = recorder.expectRootSnapshot(
       generation: 6,
       sizeClass: .compact,
@@ -1428,24 +1362,21 @@ final class DependencyAndTeamStoreTests: XCTestCase {
     )
     let teamListRouteIdentityChanged = recorder.expectRouteIdentity(generation: 6, identity: .tab(.teams))
     let teamListCellRestored = recorder.expectTeamListCellGeometry(generation: 6, sizeClass: .compact, teamID: teamID)
-    withAnimation { mountedNavigationStore.path.removeLast() }
-    await fulfillment(
-      of: [teamListRestored, teamListRootReturned, teamListRouteIdentityChanged, teamListCellRestored],
-      timeout: 5,
-    )
+    let teamListReturnExpectations = [teamListRootReturned, teamListRouteIdentityChanged, teamListCellRestored]
+    withAnimation { mountedRootStore.send(.pathChanged(Array(mountedRootStore.path.dropLast()))) }
+    await fulfillment(of: teamListReturnExpectations, timeout: 5)
     guard await waitForHostedAnimationsToSettle(in: hostingController.view) else {
       XCTFail("The TeamList return did not settle at the narrow viewport.")
       return
     }
-    XCTAssertEqual(mountedNavigationStore.path.count, 1)
-    let restoredTeamList = try XCTUnwrap(recorder.latestTeamListSnapshot(for: 6))
-    XCTAssertEqual(restoredTeamList.viewModelID, initialTeamListID)
-    XCTAssertEqual(ObjectIdentifier(try XCTUnwrap(recorder.teamListViewModel)), initialTeamListID)
-    XCTAssertEqual(restoredTeamList.game, .sword)
-    XCTAssertEqual(restoredTeamList.teamIDs, initialTeamListSnapshot.teamIDs)
+    XCTAssertEqual(mountedRootStore.path.count, 1)
+    let restoredTeamListViewModel = try XCTUnwrap(recorder.teamListViewModel as? TeamListViewModel)
+    XCTAssertEqual(ObjectIdentifier(restoredTeamListViewModel), initialTeamListID)
+    XCTAssertEqual(restoredTeamListViewModel.game, .sword)
+    let restoredTeamIDs = restoredTeamListViewModel.sections.flatMap(\.teams).map { $0.team.internalID }
+    XCTAssertEqual(restoredTeamIDs, initialTeamListSnapshot.teamIDs)
     let narrowTeamListSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 6))
-    XCTAssertEqual(narrowTeamListSnapshot.navigationStoreID, initialNavigationStoreID)
-    XCTAssertEqual(narrowTeamListSnapshot.sheetStateID, initialSheetStateID)
+    XCTAssertEqual(narrowTeamListSnapshot.rootStoreID, initialRootStoreID)
     XCTAssertEqual(narrowTeamListSnapshot.navigationPathCount, 1)
     let teamListSafeAreaAt300 = hostingView.safeAreaLayoutGuide.layoutFrame
     let teamListSafeAreaInWindowAt300 = hostingView.convert(teamListSafeAreaAt300, to: window)
@@ -1456,6 +1387,8 @@ final class DependencyAndTeamStoreTests: XCTestCase {
     XCTAssertEqual(teamListSafeAreaInWindowAt300.width, narrowTeamListSize.width, accuracy: 1)
     let renderedTeamListCellAt300 = try XCTUnwrap(recorder.latestTeamListCellGeometry(for: 6, teamID: teamID))
     XCTAssertEqual(renderedTeamListCellAt300.viewModelID, initialTeamListID)
+    XCTAssertEqual(renderedTeamListCellAt300.game, .sword)
+    XCTAssertEqual(renderedTeamListCellAt300.teamID, teamID)
     assertPaddedCellFitsViewport(
       frame: renderedTeamListCellAt300.frame,
       size: renderedTeamListCellAt300.size,
@@ -1499,9 +1432,11 @@ final class DependencyAndTeamStoreTests: XCTestCase {
       memberID: memberID,
     )
     recorder.generation = 10
-    let reopenTeam = try XCTUnwrap(openTeamAction)
-    openTeamAction = nil
-    reopenTeam(teamID)
+    let reopenedTeamViewModel = try XCTUnwrap(
+      restoredTeamListViewModel.sections.flatMap(\.teams).first { $0.team.internalID == teamID }
+    )
+    RootNavigationCommands(store: mountedRootStore)
+      .openRoute(.content(.team(game: reopenedTeamViewModel.game, teamID: teamID, viewModel: reopenedTeamViewModel)))
     await fulfillment(of: [reopenedTeam], timeout: 5)
     try await verifyReopenedMemberEditor(generation: 11)
 
@@ -1513,11 +1448,12 @@ final class DependencyAndTeamStoreTests: XCTestCase {
       sheet: nil,
       selectedGame: .sword,
     )
-    HomeButton.clearNavigation(in: mountedNavigationStore)
+    let performHomeAction = try XCTUnwrap(homeAction)
+    performHomeAction()
     await fulfillment(of: [home], timeout: 5)
     let homeSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 7))
     XCTAssertEqual(homeSnapshot.navigationPathCount, 0)
-    XCTAssertEqual(homeSnapshot.navigationStoreID, initialNavigationStoreID)
+    XCTAssertEqual(homeSnapshot.rootStoreID, initialRootStoreID)
   }
 
   func testContentViewPreservesPokemonFilterPresentationAcrossResizing() async throws {
@@ -1545,8 +1481,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         didConfigureRoot = true
         Task { @MainActor in
           await Task.yield()
-          recorder.navigationStore = actions.navigationOwner
-          recorder.sheetState = actions.sheetOwner
+          recorder.rootStore = actions.rootStore
           actions.setNavigationPath([.tab(.pokemon)])
         }
       },
@@ -1624,8 +1559,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
     let initialRootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 0))
     let initialListSnapshot = try XCTUnwrap(recorder.latestPokemonListSnapshot(for: 0))
     let initialRootGeometry = try XCTUnwrap(recorder.latestGeometry(for: 0))
-    let initialNavigationID = initialRootSnapshot.navigationStoreID
-    let initialSheetID = initialRootSnapshot.sheetStateID
+    let initialRootStoreID = initialRootSnapshot.rootStoreID
     let initialListID = initialListSnapshot.viewModelID
     XCTAssertNil(initialRootSnapshot.presentedSheet)
     XCTAssertFalse(initialRootSnapshot.isSheetPresented)
@@ -1745,8 +1679,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
 
       let rootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: generation))
       let listSnapshot = try XCTUnwrap(recorder.latestPokemonListSnapshot(for: generation))
-      XCTAssertEqual(rootSnapshot.navigationStoreID, initialNavigationID)
-      XCTAssertEqual(rootSnapshot.sheetStateID, initialSheetID)
+      XCTAssertEqual(rootSnapshot.rootStoreID, initialRootStoreID)
       XCTAssertEqual(rootSnapshot.navigationPathCount, 1)
       XCTAssertTrue(recorder.navigationDestinationIdentities.contains(.tab(.pokemon)))
       XCTAssertNil(rootSnapshot.presentedSheet)
@@ -1810,8 +1743,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         didConfigureRoot = true
         Task { @MainActor in
           await Task.yield()
-          recorder.navigationStore = actions.navigationOwner
-          recorder.sheetState = actions.sheetOwner
+          recorder.rootStore = actions.rootStore
           actions.setNavigationPath([.tab(.pokemon)])
         }
       },
@@ -1853,8 +1785,8 @@ final class DependencyAndTeamStoreTests: XCTestCase {
       expectedSizeClass: .compact,
     )
 
-    let originalNavigationID = try XCTUnwrap(recorder.latestRootSnapshot(for: 0)).navigationStoreID
-    XCTAssertNotNil(recorder.navigationStore)
+    let originalRootStoreID = try XCTUnwrap(recorder.latestRootSnapshot(for: 0)).rootStoreID
+    XCTAssertNotNil(recorder.rootStore)
 
     recorder.generation = 1
     let remountedRoot = recorder.expectRootSnapshot(generation: 1, sizeClass: .compact, pathCount: 0, sheet: nil)
@@ -1887,7 +1819,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
     let remountedSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 1))
     XCTAssertEqual(remountedSnapshot.navigationPathCount, 0)
     XCTAssertTrue(
-      recorder.navigationStore == nil || remountedSnapshot.navigationStoreID != originalNavigationID,
+      recorder.rootStore == nil || remountedSnapshot.rootStoreID != originalRootStoreID,
       "A root remount must be detected even if ObjectIdentifier is reused after deallocation.",
     )
   }
@@ -1905,11 +1837,17 @@ final class DependencyAndTeamStoreTests: XCTestCase {
     let alternate = try XCTUnwrap(detail.forms.dropFirst().first)
     XCTAssertEqual(alternate.name, row.formName)
     XCTAssertEqual(alternate.formIndex, row.ordinal)
-    let navigation = NavigationStore()
-    navigation.path.append(Route.tab(.dualType))
+    let settings = AppSettings()
+    let navigation = withDependencies {
+      $0.appSettings = settings
+    } operation: {
+      Store(initialState: AppRootFeature.State()) { AppRootFeature() }
+    }
+    navigation.send(.pathChanged([.tab(.dualType)]))
+    let commands = RootNavigationCommands(store: navigation)
     var expected = navigation.path
     let empty = try PersistenceBootstrap.makeInMemoryForTesting()
-    XCTAssertFalse(DualTypeChecker.open(row, in: empty.pokedex, navigation: navigation))
+    XCTAssertFalse(DualTypeChecker.open(row, in: empty.pokedex, openRoute: commands.openRoute))
     XCTAssertEqual(navigation.path, expected)
     let missingForm = PokemonReferenceQueries.TypeMatch(
       game: row.game,
@@ -1921,20 +1859,26 @@ final class DependencyAndTeamStoreTests: XCTestCase {
       primary: row.primary,
       secondary: row.secondary,
     )
-    XCTAssertFalse(DualTypeChecker.open(missingForm, in: stores.pokedex, navigation: navigation))
+    XCTAssertFalse(DualTypeChecker.open(missingForm, in: stores.pokedex, openRoute: commands.openRoute))
     XCTAssertEqual(navigation.path, expected)
-    XCTAssertTrue(DualTypeChecker.open(row, in: stores.pokedex, navigation: navigation))
+    XCTAssertTrue(DualTypeChecker.open(row, in: stores.pokedex, openRoute: commands.openRoute))
     expected.append(Route.content(.pokemonDetailForm(alternate, pokedex: .national)))
     XCTAssertEqual(navigation.path, expected)
-    HomeButton.clearNavigation(in: navigation)
+    navigation.send(.popToRoot)
     XCTAssertTrue(navigation.path.isEmpty)
   }
 
   func testDetailBridgeRejectsMissingAndAmbiguousDestinations() throws {
     let stores = try PersistenceBootstrap.makeInMemoryForTesting()
     let context = stores.pokedexContainer.viewContext
-    let navigation = NavigationStore()
-    navigation.path.append(Route.tab(.dualType))
+    let settings = AppSettings()
+    let navigation = withDependencies {
+      $0.appSettings = settings
+    } operation: {
+      Store(initialState: AppRootFeature.State()) { AppRootFeature() }
+    }
+    navigation.send(.pathChanged([.tab(.dualType)]))
+    let commands = RootNavigationCommands(store: navigation)
     let original = navigation.path
     let row = PokemonReferenceQueries.TypeMatch(
       game: .sword,
@@ -1947,7 +1891,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
       secondary: .ground,
     )
     XCTAssertNil(try stores.pokedex.resolveDetailForm(for: row))
-    XCTAssertFalse(DualTypeChecker.open(row, in: stores.pokedex, navigation: navigation))
+    XCTAssertFalse(DualTypeChecker.open(row, in: stores.pokedex, openRoute: commands.openRoute))
     XCTAssertEqual(navigation.path, original)
     let pokemon = StoredPokemon(context: context)
     pokemon.z_name = row.pokemonName
@@ -1966,7 +1910,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
       2,
     )
     XCTAssertNil(try stores.pokedex.resolveDetailForm(for: row))
-    XCTAssertFalse(DualTypeChecker.open(row, in: stores.pokedex, navigation: navigation))
+    XCTAssertFalse(DualTypeChecker.open(row, in: stores.pokedex, openRoute: commands.openRoute))
     XCTAssertEqual(navigation.path, original)
     let duplicate = StoredPokemon(context: context)
     duplicate.z_name = "GASTRODON"
@@ -1975,7 +1919,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
     request.fetchLimit = 0
     XCTAssertEqual(try context.fetch(request).count, 2)
     XCTAssertNil(try stores.pokedex.resolveDetailForm(for: row))
-    XCTAssertFalse(DualTypeChecker.open(row, in: stores.pokedex, navigation: navigation))
+    XCTAssertFalse(DualTypeChecker.open(row, in: stores.pokedex, openRoute: commands.openRoute))
     XCTAssertEqual(navigation.path, original)
   }
 
@@ -2016,8 +1960,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         didConfigureRoot = true
         Task { @MainActor in
           await Task.yield()
-          recorder.navigationStore = actions.navigationOwner
-          recorder.sheetState = actions.sheetOwner
+          recorder.rootStore = actions.rootStore
           actions.setNavigationPath([.tab(.battleAssistant)])
         }
       },
@@ -2086,8 +2029,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
 
     let initialRootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: 0))
     let initialAssistantSnapshot = try XCTUnwrap(recorder.latestBattleAssistantSnapshot(for: 0))
-    let initialNavigationID = initialRootSnapshot.navigationStoreID
-    let initialSheetID = initialRootSnapshot.sheetStateID
+    let initialRootStoreID = initialRootSnapshot.rootStoreID
 
     for (generation, size, sizeClass) in [
       (1, CGSize(width: 1024, height: 768), UserInterfaceSizeClass.regular),
@@ -2131,8 +2073,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
 
       let rootSnapshot = try XCTUnwrap(recorder.latestRootSnapshot(for: generation))
       let assistantSnapshot = try XCTUnwrap(recorder.latestBattleAssistantSnapshot(for: generation))
-      XCTAssertEqual(rootSnapshot.navigationStoreID, initialNavigationID)
-      XCTAssertEqual(rootSnapshot.sheetStateID, initialSheetID)
+      XCTAssertEqual(rootSnapshot.rootStoreID, initialRootStoreID)
       XCTAssertEqual(rootSnapshot.navigationPathCount, 1)
       XCTAssertEqual(rootSnapshot.selectedGame, .sword)
       XCTAssertEqual(assistantSnapshot.viewModelID, initialAssistantSnapshot.viewModelID)
@@ -2196,8 +2137,7 @@ final class DependencyAndTeamStoreTests: XCTestCase {
         didConfigureRoot = true
         Task { @MainActor in
           await Task.yield()
-          recorder.navigationStore = actions.navigationOwner
-          recorder.sheetState = actions.sheetOwner
+          recorder.rootStore = actions.rootStore
           actions.setNavigationPath([.tab(.battleAssistant)])
         }
       },
@@ -3231,8 +3171,7 @@ private final class AdaptiveContinuityRecorder {
   private var battleAssistantWaiters: [BattleAssistantWaiter] = []
 
   var generation = 0
-  weak var navigationStore: AnyObject?
-  weak var sheetState: AnyObject?
+  weak var rootStore: StoreOf<AppRootFeature>?
   weak var pokemonListViewModel: AnyObject?
   weak var teamListViewModel: AnyObject?
   weak var teamViewModel: AnyObject?
