@@ -11,6 +11,7 @@ final class PipelineCoordinatorTests: XCTestCase {
   private final class ProcessRunner: PipelineProcessRunning {
     var statuses: [Int32]
     private(set) var invocations = [String]()
+    private(set) var argumentLists = [[String]]()
     let onRun: ((URL, [String], URL?, [String: String]) throws -> Void)?
 
     init(statuses: [Int32], onRun: ((URL, [String], URL?, [String: String]) throws -> Void)? = nil) {
@@ -25,6 +26,7 @@ final class PipelineCoordinatorTests: XCTestCase {
       environment: [String: String],
     ) throws -> Int32 {
       invocations.append(executable.lastPathComponent)
+      argumentLists.append(arguments)
       try onRun?(executable, arguments, workingDirectory, environment)
       return statuses.removeFirst()
     }
@@ -84,6 +86,12 @@ final class PipelineCoordinatorTests: XCTestCase {
       withIntermediateDirectories: true,
     )
     try "{}".write(to: baselineDirectory.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+    try "{}"
+      .write(
+        to: baselineDirectory.appendingPathComponent("projection-manifest.json"),
+        atomically: true,
+        encoding: .utf8,
+      )
     try "# fixture verifier\n"
       .write(
         to: root.appendingPathComponent("Scripts/pokemon_reference_verification.py"),
@@ -613,6 +621,10 @@ final class PipelineCoordinatorTests: XCTestCase {
     XCTAssertTrue(FileManager.default.fileExists(atPath: descriptor.path))
     XCTAssertFalse(FileManager.default.fileExists(atPath: URL(fileURLWithPath: installed.path + "-wal").path))
     XCTAssertFalse(FileManager.default.fileExists(atPath: URL(fileURLWithPath: installed.path + "-shm").path))
+    XCTAssertEqual(
+      Self.value(after: "--baseline-manifest", in: try XCTUnwrap(runner.argumentLists.last)),
+      root.appendingPathComponent("Scripts/DataPipeline/PokemonReferenceBaseline/projection-manifest.json").path,
+    )
     let reader = try NativeCatalogReader.openPair(at: descriptor.deletingLastPathComponent())
     try reader.close()
     XCTAssertEqual(runner.invocations, ["DatabaseLoader", "DatabaseValidator", "run-with-network-denied"])

@@ -40,7 +40,7 @@ PROJECT_PATH = REPOSITORY_ROOT / "Pokedex.xcodeproj"
 SCHEME_ROOT = PROJECT_PATH / "xcshareddata" / "xcschemes"
 PIPELINE_MANIFEST = SCRIPT_ROOT / "DataPipeline" / "pipeline-manifest.json"
 CRAWLER_PIN = SCRIPT_ROOT / "DataPipeline" / "crawler-source.json"
-MODULES_LOCK_SHA256 = "9b4d93dbac959344192f4453ad2c8de5c673f4c6e0cd858670fd0deb40436cfc"
+MODULES_LOCK_SHA256 = "62e0eb7be4fe06021331d79a68a4ebc1091678ee5b2d758851adf8e957c0b99d"
 PACKAGE_LOCK = SCRIPT_ROOT / "DataPipeline" / "Package.resolved"
 REFERENCE_BASELINE = SCRIPT_ROOT / "DataPipeline" / "PokemonReferenceBaseline" / "projection-manifest.json"
 PIPELINE_RUNNER = SCRIPT_ROOT / "pokedex-data-pipeline"
@@ -482,7 +482,7 @@ class VerificationRunner:
                 raise VerificationError(f"Unexpected package lock: {lock}")
         pins = json.loads(PACKAGE_LOCK.read_bytes())["pins"]
         checkouts = self.derived_data / "SourcePackages/checkouts"
-        if len(pins) != 24 or checkouts.resolve(strict=True) != checkouts:
+        if len(pins) != 25 or checkouts.resolve(strict=True) != checkouts:
             raise VerificationError("Unexpected dependency graph")
         for pin in pins:
             matches = [path for path in checkouts.iterdir() if path.name.lower() == pin["identity"]]

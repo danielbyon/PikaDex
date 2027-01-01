@@ -1,0 +1,325 @@
+sqlite_master
+CREATE TABLE ability (
+    name TEXT NOT NULL,
+    canonicalName TEXT NOT NULL,
+    generationIntroduced INTEGER NOT NULL,
+    bulbapediaURL TEXT NOT NULL,
+    pokemonDBURL TEXT NOT NULL,
+    PRIMARY KEY (name)
+) STRICT;
+CREATE TABLE abilityDescription (
+    abilityName TEXT NOT NULL,
+    dataset TEXT NOT NULL,
+    description TEXT NOT NULL,
+    PRIMARY KEY (abilityName, dataset),
+    FOREIGN KEY (abilityName) REFERENCES ability(name),
+    FOREIGN KEY (dataset) REFERENCES dataset(game)
+) STRICT;
+CREATE TABLE bagItemInfo (
+    itemID INTEGER NOT NULL PRIMARY KEY REFERENCES item(id),
+    itemDescription TEXT NOT NULL,
+    cost INTEGER,
+    sell INTEGER,
+    pocket TEXT
+) STRICT;
+CREATE TABLE berryItemInfo (
+    itemID INTEGER NOT NULL PRIMARY KEY REFERENCES item(id),
+    itemDescription TEXT NOT NULL,
+    firmness TEXT,
+    spicy INTEGER,
+    dry INTEGER,
+    sweet INTEGER,
+    bitter INTEGER,
+    sour INTEGER,
+    sizeInCm REAL NOT NULL DEFAULT 0.0
+) STRICT;
+CREATE TABLE catalogMetadata (
+    format TEXT NOT NULL PRIMARY KEY,
+    version INTEGER NOT NULL,
+    scope TEXT NOT NULL,
+    inputIdentity TEXT NOT NULL,
+    generationID TEXT NOT NULL,
+    CHECK (format = 'PokemonReference' AND version = 3
+        AND length(inputIdentity) > 0 AND length(generationID) > 0),
+    CHECK (scope = 'dataset,pokemon,formsAndStats,pokedexNumbers,abilities,moves,machines,learnsets,evolutions,locations,maps,encounters,items,bagItems,berryDetails')
+) STRICT;
+CREATE TABLE dataset (
+    game TEXT NOT NULL,
+    databaseIndex INTEGER NOT NULL,
+    PRIMARY KEY (game),
+    UNIQUE (databaseIndex)
+) STRICT;
+CREATE TABLE evolution (
+    id INTEGER PRIMARY KEY,
+    dataset TEXT NOT NULL REFERENCES dataset(game),
+    familyName TEXT NOT NULL,
+    fromFormID INTEGER NOT NULL REFERENCES pokemonForm(id),
+    toFormID INTEGER NOT NULL REFERENCES pokemonForm(id),
+    methodName TEXT NOT NULL CHECK (methodName IN ('completeBattlePerformingAction','friendship',
+        'levelUp','levelUpHoldingItem','levelUpInArea','levelUpKnowingMove','levelUpWithPartyMember',
+        'levelUpWithStats','other','trade','tradeForPokemon','tradeHoldingItem','trainerAction','useItem')),
+    methodData TEXT NOT NULL,
+    conditionName TEXT CHECK (conditionName IN ('deviceHeldUpsideDown','gender','haveAbility','other',
+        'partyMemberType','region','timeOfDay','weather')),
+    conditionData TEXT,
+    conditionName2 TEXT CHECK (conditionName2 IN ('deviceHeldUpsideDown','gender','haveAbility','other',
+        'partyMemberType','region','timeOfDay','weather')),
+    conditionData2 TEXT,
+    moveID INTEGER,
+    pokemonID INTEGER REFERENCES pokemon(id),
+    abilityName TEXT REFERENCES ability(name),
+    itemDataset TEXT,
+    itemName TEXT,
+    FOREIGN KEY (moveID, dataset) REFERENCES move(id, dataset),
+    FOREIGN KEY (itemDataset, itemName) REFERENCES item(dataset, name),
+    CHECK ((conditionName IS NULL) = (conditionData IS NULL)),
+    CHECK ((conditionName2 IS NULL) = (conditionData2 IS NULL)),
+    CHECK ((itemDataset IS NULL) = (itemName IS NULL)),
+    CHECK ((methodName IN ('levelUpHoldingItem','tradeHoldingItem','useItem')) = (itemName IS NOT NULL)),
+    CHECK ((methodName = 'levelUpKnowingMove') = (moveID IS NOT NULL)),
+    CHECK ((methodName IN ('levelUpWithPartyMember','tradeForPokemon')) = (pokemonID IS NOT NULL)),
+    CHECK ((conditionName IS 'haveAbility' OR conditionName2 IS 'haveAbility') = (abilityName IS NOT NULL))
+) STRICT;
+CREATE INDEX evolutionByItem ON evolution(itemDataset, itemName) WHERE itemName IS NOT NULL;
+CREATE TABLE formAbility (
+    formID INTEGER NOT NULL,
+    role TEXT NOT NULL,
+    abilityName TEXT NOT NULL,
+    PRIMARY KEY (formID, role),
+    FOREIGN KEY (formID) REFERENCES pokemonForm(id),
+    FOREIGN KEY (abilityName) REFERENCES ability(name),
+    CHECK (role IN ('primary','secondary','hidden'))
+) STRICT;
+CREATE INDEX reverseAbility ON formAbility(abilityName, formID);
+CREATE TABLE formEvolution (
+    formID INTEGER NOT NULL REFERENCES pokemonForm(id),
+    evolutionID INTEGER NOT NULL REFERENCES evolution(id),
+    PRIMARY KEY (formID, evolutionID)
+) STRICT;
+CREATE TABLE formStats (
+    formID INTEGER NOT NULL,
+    role TEXT NOT NULL,
+    hp INTEGER NOT NULL,
+    attack INTEGER NOT NULL,
+    defense INTEGER NOT NULL,
+    specialAttack INTEGER NOT NULL,
+    specialDefense INTEGER NOT NULL,
+    speed INTEGER NOT NULL,
+    PRIMARY KEY (formID, role),
+    FOREIGN KEY (formID) REFERENCES pokemonForm(id),
+    CHECK (role IN ('baseStats', 'evYield'))
+) STRICT;
+CREATE TABLE item (
+    id INTEGER NOT NULL PRIMARY KEY,
+    dataset TEXT NOT NULL REFERENCES dataset(game),
+    nameIndex INTEGER NOT NULL CHECK (nameIndex >= 0),
+    name TEXT NOT NULL,
+    canonicalName TEXT NOT NULL,
+    generationIntroduced INTEGER NOT NULL CHECK (generationIntroduced BETWEEN 1 AND 9),
+    imageName TEXT NOT NULL,
+    itemType INTEGER NOT NULL CHECK (itemType IN (0,1)),
+    itemDescription TEXT NOT NULL,
+    bulbapediaURL TEXT NOT NULL,
+    pokemonDBURL TEXT,
+    UNIQUE (dataset, name),
+    UNIQUE (id, dataset)
+) STRICT;
+CREATE INDEX itemByDatasetName ON item(dataset, nameIndex, generationIntroduced, name);
+CREATE TABLE learnsetEntry (
+    id INTEGER PRIMARY KEY,
+    dataset TEXT NOT NULL REFERENCES dataset(game),
+    method TEXT NOT NULL CHECK (method IN ('Level','Machine','Breeding','Tutoring')),
+    level INTEGER NOT NULL,
+    formID INTEGER NOT NULL REFERENCES pokemonForm(id),
+    moveID INTEGER NOT NULL,
+    machineID INTEGER REFERENCES machine(id),
+    FOREIGN KEY (moveID, dataset) REFERENCES move(id, dataset),
+    CHECK ((method = 'Machine') = (machineID IS NOT NULL)),
+    CHECK ((method = 'Level' AND level > 0) OR (method <> 'Level' AND level = 0))
+) STRICT;
+CREATE INDEX learnsetByForm ON learnsetEntry(formID, method, level);
+CREATE INDEX learnsetByMachine ON learnsetEntry(machineID) WHERE machineID IS NOT NULL;
+CREATE INDEX learnsetByMove ON learnsetEntry(moveID, method, level);
+CREATE TABLE learnsetFather (
+    entryID INTEGER NOT NULL REFERENCES learnsetEntry(id),
+    pokemonID INTEGER NOT NULL REFERENCES pokemon(id),
+    PRIMARY KEY (entryID, pokemonID)
+) STRICT;
+CREATE TABLE location (
+    id INTEGER NOT NULL PRIMARY KEY,
+    dataset TEXT NOT NULL REFERENCES dataset(game),
+    region TEXT NOT NULL,
+    name TEXT NOT NULL,
+    canonicalName TEXT NOT NULL,
+    nameIndex INTEGER NOT NULL CHECK (nameIndex >= 0),
+    bulbapediaURL TEXT,
+    pokemonDBURL TEXT,
+    UNIQUE (id, dataset),
+    UNIQUE (dataset, region, name)
+) STRICT;
+CREATE INDEX locationByDatasetName ON location(dataset, nameIndex, name, region);
+CREATE TABLE locationMap (
+    id INTEGER NOT NULL PRIMARY KEY,
+    locationID INTEGER NOT NULL,
+    dataset TEXT NOT NULL,
+    areaName TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    FOREIGN KEY (locationID, dataset) REFERENCES location(id, dataset)
+) STRICT;
+CREATE INDEX locationMapByLocation ON locationMap(locationID, areaName, filename);
+CREATE TABLE locationPokemon (
+    id INTEGER NOT NULL PRIMARY KEY,
+    dataset TEXT NOT NULL REFERENCES dataset(game),
+    locationID INTEGER NOT NULL,
+    pokemonID INTEGER,
+    detail TEXT,
+    area TEXT NOT NULL,
+    captureMethod TEXT NOT NULL,
+    encounterCondition TEXT NOT NULL,
+    encounterRate TEXT NOT NULL,
+    encounterRateType TEXT NOT NULL CHECK (encounterRateType IN ('percent','rarity','unknown')),
+    levelLow INTEGER NOT NULL,
+    levelHigh INTEGER,
+    timeOfDay TEXT,
+    FOREIGN KEY (locationID, dataset) REFERENCES location(id, dataset),
+    FOREIGN KEY (pokemonID, dataset) REFERENCES pokemon(id, dataset),
+    CHECK (levelLow >= -5),
+    CHECK (levelHigh IS NULL OR levelHigh >= levelLow),
+    CHECK ((encounterRateType = 'unknown') = (encounterRate = ''))
+) STRICT;
+CREATE INDEX encounterByLocation ON locationPokemon(dataset, locationID, area, captureMethod, pokemonID, id);
+CREATE INDEX encounterByPokemon ON locationPokemon(dataset, pokemonID, locationID, area, captureMethod, id);
+CREATE TABLE machine (
+    id INTEGER PRIMARY KEY,
+    dataset TEXT NOT NULL REFERENCES dataset(game),
+    type INTEGER NOT NULL CHECK (type IN (0,1,2)),
+    number INTEGER NOT NULL,
+    moveID INTEGER NOT NULL,
+    UNIQUE (dataset, type, number),
+    FOREIGN KEY (moveID, dataset) REFERENCES move(id, dataset)
+) STRICT;
+CREATE INDEX machineByMove ON machine(moveID);
+CREATE TABLE move (
+    id INTEGER PRIMARY KEY,
+    dataset TEXT NOT NULL REFERENCES dataset(game),
+    moveIndex INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    canonicalName TEXT NOT NULL,
+    type TEXT NOT NULL CHECK (type IN ('Bug','Dark','Dragon','Electric','Fairy','Fighting',
+        'Fire','Flying','Ghost','Grass','Ground','Ice','Normal','Poison','Psychic','Rock','Steel','Water')),
+    category TEXT NOT NULL CHECK (category IN ('physical','special','status','varies')),
+    generationIntroduced INTEGER NOT NULL,
+    accuracy INTEGER,
+    power INTEGER,
+    pp INTEGER,
+    maxPP INTEGER,
+    priority INTEGER NOT NULL,
+    moveDescription TEXT NOT NULL,
+    targetDescription TEXT NOT NULL,
+    targetSelf INTEGER NOT NULL CHECK (targetSelf IN (0,1)),
+    targetAlly1 INTEGER NOT NULL CHECK (targetAlly1 IN (0,1)),
+    targetAlly2 INTEGER NOT NULL CHECK (targetAlly2 IN (0,1)),
+    targetEnemy1 INTEGER NOT NULL CHECK (targetEnemy1 IN (0,1)),
+    targetEnemy2 INTEGER NOT NULL CHECK (targetEnemy2 IN (0,1)),
+    targetEnemy3 INTEGER NOT NULL CHECK (targetEnemy3 IN (0,1)),
+    bulbapediaURL TEXT NOT NULL,
+    pokemonDBURL TEXT NOT NULL,
+    UNIQUE (dataset, moveIndex, name),
+    UNIQUE (id, dataset)
+) STRICT;
+CREATE TABLE pokedexNumber (
+    pokemonID INTEGER NOT NULL,
+    dexKind TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    PRIMARY KEY (pokemonID, dexKind),
+    FOREIGN KEY (pokemonID) REFERENCES pokemon(id),
+    CHECK (number >= 0)
+) STRICT;
+CREATE INDEX dexLookup ON pokedexNumber(dexKind, number, pokemonID);
+CREATE TABLE pokemon (
+    id INTEGER NOT NULL,
+    dataset TEXT NOT NULL,
+    speciesIndex INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    canonicalName TEXT NOT NULL,
+    generationIntroduced INTEGER NOT NULL,
+    overallPrimaryType TEXT NOT NULL,
+    overallSecondaryType TEXT,
+    catchRate INTEGER NOT NULL,
+    levelingRate TEXT NOT NULL,
+    maleRatio REAL,
+    eggGroups TEXT NOT NULL,
+    bulbapediaURL TEXT NOT NULL,
+    pokemonDBURL TEXT NOT NULL,
+    formCount INTEGER NOT NULL,
+    spriteName TEXT NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE (dataset, speciesIndex),
+    FOREIGN KEY (dataset) REFERENCES dataset(game),
+    CHECK (formCount > 0)
+) STRICT;
+CREATE UNIQUE INDEX pokemonByIDDataset ON pokemon(id, dataset);
+CREATE INDEX pokemonSearch ON pokemon(dataset, canonicalName);
+CREATE TABLE pokemonForm (
+    id INTEGER NOT NULL,
+    pokemonID INTEGER NOT NULL,
+    ordinal INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    familyName TEXT NOT NULL,
+    species TEXT NOT NULL,
+    pokedexEntry TEXT NOT NULL,
+    primaryType TEXT NOT NULL,
+    secondaryType TEXT,
+    heightInMeters REAL NOT NULL,
+    weightInKilograms REAL NOT NULL,
+    color TEXT NOT NULL,
+    baseFriendship INTEGER NOT NULL,
+    baseExperienceYield INTEGER NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE (pokemonID, ordinal),
+    UNIQUE (pokemonID, name),
+    FOREIGN KEY (pokemonID) REFERENCES pokemon(id),
+    CHECK (ordinal >= 0)
+) STRICT;
+
+ability
+
+abilityDescription
+
+bagItemInfo
+
+berryItemInfo
+
+catalogMetadata
+
+dataset
+
+evolution
+
+formAbility
+
+formEvolution
+
+formStats
+
+item
+
+learnsetEntry
+
+learnsetFather
+
+location
+
+locationMap
+
+locationPokemon
+
+machine
+
+move
+
+pokedexNumber
+
+pokemon
+
+pokemonForm

@@ -1,5 +1,5 @@
 {
-  "originHash" : "2f45cbe47dbd5c08d713b81829f0d1cee85ebf27e4a2214ad4e47d1ea4632353",
+  "originHash" : "5ac8fb49e4fc6153987bb8b509bc5725d2382b55cf77d4a97e8a4c7bbdf9c18a",
   "pins" : [
     {
       "identity" : "accessibilitysnapshot",
@@ -53,6 +53,15 @@
       "state" : {
         "revision" : "ba709ef3c4976c5bde0eea7e997d6a7e31ac1c8d",
         "version" : "7.12.1"
+      }
+    },
+    {
+      "identity" : "grdbsnapshottesting",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/groue/GRDBSnapshotTesting",
+      "state" : {
+        "revision" : "dc9c6664160558980ebe6a327e2aef60829e7ee4",
+        "version" : "0.4.2"
       }
     },
     {
