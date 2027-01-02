@@ -1839,6 +1839,8 @@ class VerificationRunner:
             args = self._xcode_build_args(suite["scheme"], destination, "test", suite["testPlan"]) + [
                 "-resultBundlePath", str(result_bundle), "-collect-test-diagnostics", "never",
             ]
+            if name == "PokedexTests":
+                args.insert(1, "clean")
             test_environment = None
             if name == "Modules":
                 self._check_modules_inputs()
