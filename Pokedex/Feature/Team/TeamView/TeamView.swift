@@ -15,17 +15,26 @@ public struct TeamView: View {
 
   @Environment(\.horizontalSizeClass)
   private var horizontalSizeClass
-  @Environment(\.navigationStore)
-  private var navigationStore
   @Dependency(\.pokedexDataStore)
   var dataStore
   @ObservedObject
   var viewModel: TeamViewModel
   var continuity: ContentViewContinuityProbe? = nil
+  private let navigationCommands: RootNavigationCommands?
   @State
   private var currentDeletingMember: TeamMember?
   @State
   private var isShowingDeleteMember = false
+
+  init(
+    viewModel: TeamViewModel,
+    continuity: ContentViewContinuityProbe? = nil,
+    navigationCommands: RootNavigationCommands? = nil,
+  ) {
+    self.viewModel = viewModel
+    self.continuity = continuity
+    self.navigationCommands = navigationCommands
+  }
 
   private var memberGridColumns: [GridItem] { [GridItem(.adaptive(minimum: 288, maximum: 520))] }
   /// The selected team with its name and editing controls.
@@ -140,7 +149,7 @@ public struct TeamView: View {
         viewModel: viewModel,
         openMember: { memberID in
           guard let member = viewModel.members.first(where: { $0.teamMember.internalID == memberID }) else { return }
-          navigationStore.path.append(route(for: member))
+          navigationCommands?.openRoute(route(for: member))
         },
       )
     )

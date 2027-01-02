@@ -6,14 +6,9 @@
 //  Copyright © 2019 Daniel Byon. All rights reserved.
 //
 
+import ComposableArchitecture
 import Dependencies
 import SwiftUI
-
-enum ContentViewSheet: Hashable {
-  case selectGame
-  case settings
-  case store
-}
 
 struct ContentView: View {
   /// Leaves room for the grid's horizontal padding in a 320-point compact viewport.
@@ -27,14 +22,10 @@ struct ContentView: View {
   private var dynamicTypeSize
   @Dependency(\.appSettings)
   var settings
-  @SceneStorage("navigationPath")
-  private var navigationData: Data?
   @State
   private var columnVisibility: NavigationSplitViewVisibility = .doubleColumn
-  @StateObject
-  private var navigationStore = NavigationStore()
-  @StateObject
-  private var sheetState = SheetState<ContentViewSheet>()
+  @Bindable
+  private var store: StoreOf<AppRootFeature>
   let continuity: ContentViewContinuityProbe?
   let isTestProfileActive: Bool
 
@@ -63,13 +54,35 @@ struct ContentView: View {
     ]
   }
 
-  init(continuity: ContentViewContinuityProbe? = nil, isTestProfileActive: Bool = false) {
+  init(
+    store: StoreOf<AppRootFeature>? = nil,
+    continuity: ContentViewContinuityProbe? = nil,
+    isTestProfileActive: Bool = false,
+  ) {
+    self.store = store ?? ComposableArchitecture.Store(initialState: AppRootFeature.State()) { AppRootFeature() }
     self.continuity = continuity
     self.isTestProfileActive = isTestProfileActive
   }
 
+  private var navigationPathBinding: Binding<[Route]> { Binding(get: { store.path }, set: setNavigationPath) }
+
+  private var sheetIsPresented: Binding<Bool> { Binding(get: { store.sheet != nil }, set: setSheetIsPresented) }
+
+  private func setNavigationPath(_ path: [Route]) { store.send(.pathChanged(path)) }
+
+  private func setSheetIsPresented(_ isPresented: Bool) { if !isPresented { store.send(.dismissSheet) } }
+
+  private func handleURL(_ url: URL) {
+    AppURLHandler.handle(
+      url,
+      selectGame: { settings.currentGame = $0 },
+      openPokemon: { store.send(.pathChanged([.tab(.pokemon)])) },
+      openTeams: { store.send(.pathChanged([.tab(.teams)])) },
+    )
+  }
+
   var body: some View {
-    NavigationStack(path: $navigationStore.path) {
+    NavigationStack(path: navigationPathBinding) {
       ScrollView {
         LazyVGrid(columns: homeGridColumns, spacing: spacing) {
           Section {
@@ -99,8 +112,7 @@ struct ContentView: View {
       }
       .navigationTitle(AppConstants.appName).navigationBarTitleDisplayMode(.inline)
       .navigationDestination(for: Route.self) { route in dependencyContext.withValues { destination(for: route) } }
-      .sheet(isPresented: $sheetState.isShowing) { sheetDestination().colorSchemeModifier() }
-      .onOpenURL(perform: handleURL)
+      .sheet(isPresented: sheetIsPresented) { sheetDestination().colorSchemeModifier() }.onOpenURL(perform: handleURL)
     }
     .overlay(alignment: .topLeading) {
       if isTestProfileActive {
@@ -108,7 +120,7 @@ struct ContentView: View {
           .accessibilityIdentifier("pokedex.appLaunchProfile.active").opacity(0.01).allowsHitTesting(false)
       }
     }
-    .navigationStore(navigationStore)
+    .onHomeAction(navigationCommands.popToRoot)
     .background {
       if continuity != nil {
         GeometryReader { geometry in
@@ -127,17 +139,17 @@ struct ContentView: View {
       reportRootState()
       continuity?.onRootActionsReady?(
         ContentViewRootActions(
-          navigationOwner: navigationStore,
-          sheetOwner: sheetState,
-          setNavigationPath: { routes in navigationStore.path = NavigationPath(routes) },
-          presentSheet: { sheet in sheetState.state = sheet },
-          dismissSheet: { sheetState.state = nil },
+          rootStore: store,
+          setNavigationPath: { store.send(.pathChanged($0)) },
+          presentSheet: { store.send(.presentSheet($0)) },
+          dismissSheet: { store.send(.dismissSheet) },
           openURL: handleURL,
+          homeAction: navigationCommands.popToRoot,
         )
       )
     }
-    .onChange(of: navigationStore.path.count) { _, _ in reportRootState() }
-    .onChange(of: sheetState.state) { _, _ in reportRootState() }
+    .onChange(of: store.path.count) { _, _ in reportRootState() }
+    .onChange(of: store.sheet) { _, _ in reportRootState() }
     .onChange(of: horizontalSizeClass) { _, _ in reportRootState() }
   }
 
@@ -146,11 +158,10 @@ struct ContentView: View {
       ContentViewRootSnapshot(
         generation: continuity?.transitionGeneration() ?? 0,
         horizontalSizeClass: horizontalSizeClass,
-        navigationStoreID: ObjectIdentifier(navigationStore),
-        navigationPathCount: navigationStore.path.count,
-        sheetStateID: ObjectIdentifier(sheetState),
-        presentedSheet: sheetState.state,
-        isSheetPresented: sheetState.isShowing,
+        rootStoreID: ObjectIdentifier(store),
+        navigationPathCount: store.path.count,
+        presentedSheet: store.sheet,
+        isSheetPresented: store.sheet != nil,
         selectedGame: settings.currentGame,
       )
     )
@@ -211,7 +222,8 @@ struct ContentView: View {
         case .pokemonDetailForm(let pokemonDetailForm, let pokedex):
           PokemonView(pokemonDetailForm: pokemonDetailForm, pokedex: pokedex)
         case .pokemonLocations(let pokemonDetailForm): PokemonLocations(pokemonForm: pokemonDetailForm)
-        case .team(_, _, let team): TeamView(viewModel: team, continuity: continuity)
+        case .team(_, _, let team):
+          TeamView(viewModel: team, continuity: continuity, navigationCommands: navigationCommands)
         case .teamMember(_, _, _, let teamMember): TeamMemberView(viewModel: teamMember, continuity: continuity)
         case .type(let type, let game): TypeView(type: type, game: game)
         }
@@ -227,7 +239,7 @@ struct ContentView: View {
           )
         case .dualType:
           if let stores = dependencyContext.persistenceStores {
-            DualTypeChecker(game: settings.currentGame, stores: stores, navigation: navigationStore)
+            DualTypeChecker(game: settings.currentGame, stores: stores, navigationCommands: navigationCommands)
           } else {
             Text("The Pokémon catalog is unavailable.")
           }
@@ -242,7 +254,13 @@ struct ContentView: View {
             userDefaults: continuity?.pokemonListUserDefaults ?? .standard,
             continuity: continuity,
           )
-        case .teams: TeamList(game: settings.currentGame, dependencyContext: dependencyContext, continuity: continuity)
+        case .teams:
+          TeamList(
+            game: settings.currentGame,
+            dependencyContext: dependencyContext,
+            continuity: continuity,
+            navigationCommands: navigationCommands,
+          )
         case .types: TypeList(game: settings.currentGame)
         }
       case .url(let url): SafariView(url: url)
@@ -319,13 +337,13 @@ struct ContentView: View {
   @ViewBuilder
   private func settingsButtons() -> some View {
     Button {
-      sheetState.state = .store
+      store.send(.presentSheet(.store))
     } label: {
       BigColoredButton(icon: Image(systemName: "cart"), title: "Store", fillColor: Color(.systemBlue))
     }
 
     Button {
-      sheetState.state = .settings
+      store.send(.presentSheet(.settings))
     } label: {
       BigColoredButton(
         icon: Image(systemName: "gear"),
@@ -343,7 +361,7 @@ struct ContentView: View {
 
   private func gameSelectorButton() -> some View {
     Button {
-      sheetState.state = .selectGame
+      store.send(.presentSheet(.selectGame))
     } label: {
       BigColoredButton(icon: Image(systemName: "gamecontroller"), title: "Choose Game", fillColor: Color(.systemBlue))
     }
@@ -354,47 +372,22 @@ struct ContentView: View {
     return appDependencyContext
   }
 
+  private var navigationCommands: RootNavigationCommands { RootNavigationCommands(store: store) }
+
   private func sheetDestination() -> some View {
     Group {
-      switch sheetState.state {
-      case .selectGame: NavigationStack { dependencyContext.withValues { GameSelector() } }
-      case .settings: NavigationStack { dependencyContext.withValues { Settings() } }
-      case .store: NavigationStack { Store(dependencyContext: dependencyContext) }
-      case .none: EmptyView()
+      switch store.sheet {
+      case .some(.selectGame): NavigationStack { dependencyContext.withValues { GameSelector() } }
+      case .some(.settings): NavigationStack { dependencyContext.withValues { Settings() } }
+      case .some(.store): NavigationStack { Store(dependencyContext: dependencyContext) }
+      case nil: EmptyView()
       }
     }
     .onAppear { continuity?.onRootSheetVisibility?(true) }.onDisappear { continuity?.onRootSheetVisibility?(false) }
   }
-
-  private func handleURL(_ url: URL) {
-    AppURLHandler.handle(
-      url,
-      selectGame: { settings.currentGame = $0 },
-      openPokemon: { navigationStore.path = .init([Route.tab(.pokemon)]) },
-      openTeams: { navigationStore.path = .init([Route.tab(.teams)]) },
-    )
-  }
 }
 
-/// Applies the game and section changes used when the app opens a URL.
-enum AppURLHandler {
-  static func handle(_ url: URL, selectGame: (Game) -> Void, openPokemon: () -> Void, openTeams: () -> Void) {
-    guard url.isDeepLink else {
-      debugPrint("Unsupported URL: \(url)")
-      return
-    }
-
-    if let game = url.game { selectGame(game) }
-
-    switch url.supportedHost {
-    case .pokemon: openPokemon()
-    case .teams: openTeams()
-    default: debugPrint("Unsupported host: \(url)")
-    }
-  }
-}
-
-/// Reports root state while leaving its navigation and presentation models owned by SwiftUI.
+/// Reports the app-scoped store's navigation and presentation state to hosted tests.
 struct ContentViewContinuityProbe {
   /// Identifies one probe value so mounted views can refresh callbacks when it changes.
   let identity = UUID()
@@ -489,9 +482,8 @@ struct ContentViewContinuityProbe {
 struct ContentViewRootSnapshot {
   let generation: Int
   let horizontalSizeClass: UserInterfaceSizeClass?
-  let navigationStoreID: ObjectIdentifier
+  let rootStoreID: ObjectIdentifier
   let navigationPathCount: Int
-  let sheetStateID: ObjectIdentifier
   let presentedSheet: ContentViewSheet?
   let isSheetPresented: Bool
   let selectedGame: Game
@@ -532,12 +524,12 @@ struct ContentViewGridGeometrySnapshot {
 
 /// Provides short-lived operations on the root view's current state.
 struct ContentViewRootActions {
-  let navigationOwner: AnyObject
-  let sheetOwner: AnyObject
+  let rootStore: StoreOf<AppRootFeature>
   let setNavigationPath: ([Route]) -> Void
   let presentSheet: (ContentViewSheet) -> Void
   let dismissSheet: () -> Void
-  let openURL: (URL) -> Void
+  let openURL: @MainActor (URL) -> Void
+  let homeAction: @MainActor @Sendable () -> Void
 }
 
 #if DEBUG

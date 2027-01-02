@@ -9,22 +9,37 @@ import SwiftUI
 
 /// Button for returning to the starting screen.
 public struct HomeButton: View {
-  @Environment(\.navigationStore)
-  private var navigationStore
+  @Environment(\.homeAction)
+  private var homeAction
 
-  /// A button that clears the current navigation path.
+  /// A button that returns to the root screen.
   public var body: some View {
     Button {
-      Self.clearNavigation(in: navigationStore)
+      withAnimation { homeAction() }
     } label: {
       Image(systemName: "house").accessibilityLabel("Home")
     }
   }
-
-  static func clearNavigation(in navigationStore: NavigationStore) { withAnimation { navigationStore.clear() } }
 
   /// Creates a button for returning home.
   public init() {}
 }
 
 struct HomeButton_Previews: PreviewProvider { static var previews: some View { HomeButton() } }
+
+private struct HomeActionKey: EnvironmentKey { static let defaultValue: @MainActor @Sendable () -> Void = {} }
+
+extension EnvironmentValues {
+  /// Action used by home buttons in the current view hierarchy.
+  public var homeAction: @MainActor @Sendable () -> Void {
+    get { self[HomeActionKey.self] }
+    set { self[HomeActionKey.self] = newValue }
+  }
+}
+
+extension View {
+  /// Supplies the action used by home buttons in this view hierarchy.
+  public func onHomeAction(_ action: @escaping @MainActor @Sendable () -> Void) -> some View {
+    environment(\.homeAction, action)
+  }
+}

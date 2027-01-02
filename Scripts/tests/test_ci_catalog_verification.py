@@ -630,7 +630,7 @@ class CICatalogVerificationStageTests(unittest.TestCase):
             encoding="utf-8"
         )
         marker_step = workflow.index("- name: Establish release verifier ownership marker")
-        xcode_step = workflow.index("- name: Verify Xcode 27.2")
+        xcode_step = workflow.index("- name: Verify Xcode 27.3")
         python_step = workflow.index("- name: Run release verifier Python tests")
 
         self.assertLess(marker_step, xcode_step)

@@ -7,6 +7,7 @@
 //
 
 import AppSupport
+import ComposableArchitecture
 import Dependencies
 import PokedexCore
 import StoreKit
@@ -174,6 +175,7 @@ struct PokedexApp: App {
     let persistenceStores: PersistenceStores
     let teamStore: DefaultTeamStore
     let appDependencyScope: AppDependencyScope
+    let rootStore: StoreOf<AppRootFeature>
     let storeClientRequestLifetime: StoreClientRequestLifetime
   }
 
@@ -233,14 +235,24 @@ struct PokedexApp: App {
           appLaunchProfile.isIsolatedForTesting
           ? StoreClient.makeIsolatedForTesting(productIdentifiers: PokepediaProduct.allProducts)
           : StoreClient(productIdentifiers: PokepediaProduct.allProducts)
+        let appSettings = AppSettings(userDefaults: appGroupDefaults)
+        let purchasedProductState =
+          isolated
+          ? PurchasedProductState.makeIsolatedForTesting(appGroupDefaults: appGroupDefaults) : PurchasedProductState()
+        let appDependencyScope = AppDependencyScope(storeClientReference: StoreClientReference(storeClient))
+        let rootStore = appDependencyScope.makeRootStore(
+          appSettings: appSettings,
+          purchasedProductState: purchasedProductState,
+          teamStore: teamStore,
+          persistenceStores: persistenceStores,
+        )
         return Session(
-          appSettings: AppSettings(userDefaults: appGroupDefaults),
-          purchasedProductState: isolated
-            ? PurchasedProductState.makeIsolatedForTesting(appGroupDefaults: appGroupDefaults)
-            : PurchasedProductState(),
+          appSettings: appSettings,
+          purchasedProductState: purchasedProductState,
           persistenceStores: persistenceStores,
           teamStore: teamStore,
-          appDependencyScope: AppDependencyScope(storeClientReference: StoreClientReference(storeClient)),
+          appDependencyScope: appDependencyScope,
+          rootStore: rootStore,
           storeClientRequestLifetime: StoreClientRequestLifetime(coordinator: storeClient.coordinator),
         )
       }
@@ -287,7 +299,8 @@ struct PokedexApp: App {
           teamStore: session.teamStore,
           persistenceStores: session.persistenceStores,
         ) {
-          ContentView(isTestProfileActive: appLaunchProfile.isIsolatedForTesting).colorSchemeModifier()
+          ContentView(store: session.rootStore, isTestProfileActive: appLaunchProfile.isIsolatedForTesting)
+            .colorSchemeModifier()
             .sheet(isPresented: $isShowingUpdateMessage) {
               hasDisplayedUpdateMessage = true
             } content: {
@@ -364,6 +377,21 @@ extension EnvironmentValues {
 struct AppDependencyScope {
   /// Reused whenever SwiftUI creates a new dependency scope for the root.
   let storeClientReference: StoreClientReference
+
+  /// Builds the root store while the app's exact dependency instances are active.
+  func makeRootStore(
+    appSettings: AppSettings,
+    purchasedProductState: PurchasedProductState,
+    teamStore: DefaultTeamStore,
+    persistenceStores: PersistenceStores,
+  ) -> StoreOf<AppRootFeature> {
+    withValues(
+      appSettings: appSettings,
+      purchasedProductState: purchasedProductState,
+      teamStore: teamStore,
+      persistenceStores: persistenceStores,
+    ) { ComposableArchitecture.Store(initialState: AppRootFeature.State()) { AppRootFeature() } }
+  }
 
   /// Runs an operation with the exact app-owned dependency instances.
   func withValues<R>(

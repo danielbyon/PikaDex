@@ -12,8 +12,6 @@ import SwiftUI
 public struct TeamList: View {
   @Environment(\.horizontalSizeClass)
   private var horizontalSizeClass
-  @Environment(\.navigationStore)
-  private var navigationStore
   let game: Game
 
   @State
@@ -27,11 +25,18 @@ public struct TeamList: View {
   @StateObject
   private var viewModel: TeamListViewModel
   private let continuity: ContentViewContinuityProbe?
+  private let navigationCommands: RootNavigationCommands?
 
   /// Creates the list model from the dependency instances that belong to this view.
-  init(game: Game, dependencyContext: AppDependencyContext, continuity: ContentViewContinuityProbe? = nil) {
+  init(
+    game: Game,
+    dependencyContext: AppDependencyContext,
+    continuity: ContentViewContinuityProbe? = nil,
+    navigationCommands: RootNavigationCommands? = nil,
+  ) {
     self.game = game
     self.continuity = continuity
+    self.navigationCommands = navigationCommands
     _viewModel = StateObject(wrappedValue: dependencyContext.withValues { TeamListViewModel() })
   }
 
@@ -172,7 +177,7 @@ public struct TeamList: View {
         viewModel: viewModel,
         openTeam: { teamID in
           guard let team = teams.first(where: { $0.team.internalID == teamID }) else { return }
-          navigationStore.path.append(route(for: team))
+          navigationCommands?.openRoute(route(for: team))
         },
       )
     )
