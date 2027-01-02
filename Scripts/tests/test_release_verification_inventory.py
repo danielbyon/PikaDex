@@ -134,7 +134,7 @@ class ModulesNativeExecutionTests(unittest.TestCase):
                 runner._execute_suite(suite, log)
                 command = runner._run_process.call_args.args[0]
                 expected_actions = ["clean", "test"] if suite["name"] == "PokedexTests" else ["test"]
-                self.assertEqual(command[1:1 + len(expected_actions)], expected_actions)
+                self.assertEqual(command[1:command.index("-project")], expected_actions)
                 self.assertEqual(command[command.index("-testPlan") + 1], suite["testPlan"])
                 self.assertEqual(command[command.index("-destination") + 1], runner.simulator_destination)
                 self.assertTrue((evidence / "results" / f"{suite['name']}.xcresult").is_dir())
